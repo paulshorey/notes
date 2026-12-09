@@ -18,19 +18,7 @@
   text-align: center;
 }
 
-.header {
-  display: flex;
-  flex: 0 0 var(--notes-header-height);
-  align-items: center;
-  justify-content: flex-start;
-  height: var(--notes-header-height);
-  gap: 0;
-  overflow: hidden;
-  background: var(--g-color-line-generic);
-}
-
 .content {
-  --notes-header-height: 47px;
   position: relative;
   display: flex;
   gap: 0;
@@ -51,8 +39,11 @@
   overflow: hidden;
 }
 
-.content .workspacePickerTrigger {
+.content button.sidebarPickerTrigger {
   --picker-padding-inline: 6px;
+  width: 100%;
+  max-width: none;
+  justify-content: flex-start;
   border: 1px solid var(--g-color-line-generic-hover);
   border-radius: 4px;
 }
@@ -69,6 +60,7 @@
   background: var(--g-color-line-generic);
 }
 
+.content .showSidebar,
 .resultsOverlay {
   display: none;
 }
@@ -79,18 +71,22 @@
   }
 
   .editorColumn {
+    --notes-navigation-inset: 48px;
     min-width: 0;
   }
 
-  .header {
-    position: relative;
-    z-index: 40;
+  .content .showSidebar {
+    position: absolute;
+    z-index: 10;
+    inset-block-start: 4px;
+    inset-inline-end: 8px;
+    display: inline-flex;
   }
 
   .resultsOverlay {
     position: absolute;
     z-index: 20;
-    top: var(--notes-header-height);
+    top: 0;
     right: 0;
     bottom: 0;
     left: 0;

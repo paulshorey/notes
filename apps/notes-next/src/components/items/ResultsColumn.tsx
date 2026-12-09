@@ -68,7 +68,7 @@ export interface StatusItemGroup {
 interface ResultsColumnProps {
   visible: boolean
   columnStyle: CSSProperties
-  workspacePicker: ReactNode
+  controls: ReactNode
   workspaceId: number | null
   tags: TagRecord[]
   itemsLoading: boolean
@@ -106,7 +106,7 @@ interface ResultsColumnProps {
 export function ResultsColumn({
   visible,
   columnStyle,
-  workspacePicker,
+  controls,
   workspaceId,
   tags,
   itemsLoading,
@@ -302,7 +302,7 @@ export function ResultsColumn({
         inert={!visible}
       >
         <div className={styles.itemResults}>
-          <div className={styles.workspacePicker}>{visible && workspacePicker}</div>
+          <div className={styles.controls}>{controls}</div>
           <AccordionSection
             id="categories"
             title="Categories"

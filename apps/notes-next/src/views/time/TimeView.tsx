@@ -28,12 +28,15 @@ import {
  * What the form is editing: a stored block, or a new one starting at `start`, filed in
  * `categoryId` when the action that asked for it named a category.
  */
-type Editing = {
-  item: ItemRecord | null
-  start: Date
-  categoryId?: number | null
-  subcategoryId?: number | null
-}
+type Editing =
+  | {
+      mode: "add"
+      item: null
+      start: Date
+      categoryId?: number | null
+      subcategoryId?: number | null
+    }
+  | { mode: "edit"; item: ItemRecord; start: Date }
 
 const dayLabel = (day: Date) =>
   day.toLocaleDateString(undefined, { weekday: "short", day: "numeric" })
@@ -71,12 +74,13 @@ export function TimeView() {
 }
 
 function TimeViewContent() {
-  const { categories, handleDeleteItem, handleSaveTimeBlock, viewItems } = useItemsWorkspace()
+  const { activeWorkspaceId, categories, handleDeleteItem, handleSaveTimeBlock, viewItems } =
+    useItemsWorkspace()
   const [range, setRange] = useState<TimeRange>("week")
   const [anchor, setAnchor] = useState(() => new Date())
   const [editing, setEditing] = useState<Editing | null>(null)
-  // One block per click: a second click waits for the first block to be stored.
-  const addingRef = useRef(false)
+
+  useEffect(() => setEditing(null), [activeWorkspaceId])
 
   // The now line and the hours shown around now move while the view stays open.
   const [now, setNow] = useState(() => new Date())
@@ -85,10 +89,8 @@ function TimeViewContent() {
     return () => window.clearInterval(timer)
   }, [])
 
-  // Opening a block from the sidebar or the header shows it here: the timeline moves
-  // to its day and its form opens. Asking for a new item, from the header or from a
-  // category in the sidebar, opens the form for a new block. Every such action counts
-  // as an open request.
+  // An open request from the sidebar brings an existing block's day into view or
+  // opens a new block with the requested filing.
   const openRequestCount = useItemsAppStore((state) => state.openRequestCount)
   const seenOpenRequests = useRef(openRequestCount)
   useEffect(() => {
@@ -101,6 +103,7 @@ function TimeViewContent() {
       // in is a note in progress, and this view has nothing to show for it.
       if (!isBlankItemDraft(entry.form)) return
       setEditing({
+        mode: "add",
         item: null,
         start: roundToHalfHour(new Date()),
         categoryId: entry.form.selectedCategoryId,
@@ -115,7 +118,7 @@ function TimeViewContent() {
     // The Now range shows today only, so a block on another day opens in its own day.
     if (!isSameDay(start, new Date()))
       setRange((current) => (current === "hours" ? "day" : current))
-    setEditing({ item, start })
+    setEditing({ mode: "edit", item, start })
   }, [openRequestCount, viewItems])
 
   // The Now range follows the clock, so it moves to the new day at midnight.
@@ -144,19 +147,7 @@ function TimeViewContent() {
     const minutes = firstHour * 60 + ((event.clientY - bounds.top) / bounds.height) * hours * 60
     const start = new Date(day)
     start.setMinutes(Math.floor(minutes / 30) * 30)
-    // A click makes a block of the default length right away. Clicking the block opens
-    // its form, where the exact times, the text, and the category are set.
-    if (addingRef.current) return
-    addingRef.current = true
-    void handleSaveTimeBlock(null, {
-      timeStart: start.toISOString(),
-      timeEnd: new Date(start.getTime() + DEFAULT_BLOCK_MINUTES * 60_000).toISOString(),
-      description: "",
-      categoryId: null,
-      uid: newPublicUid(),
-    }).finally(() => {
-      addingRef.current = false
-    })
+    setEditing({ mode: "add", item: null, start })
   }
 
   return (
@@ -207,7 +198,9 @@ function TimeViewContent() {
         <Button
           view="action"
           size="s"
-          onClick={() => setEditing({ item: null, start: roundToHalfHour(new Date()) })}
+          onClick={() =>
+            setEditing({ mode: "add", item: null, start: roundToHalfHour(new Date()) })
+          }
         >
           Add time
         </Button>
@@ -289,7 +282,9 @@ function TimeViewContent() {
                   hours={hours}
                   now={now}
                   onAdd={(event) => addAt(day, event)}
-                  onOpen={(item) => setEditing({ item, start: new Date(item.timeStart!) })}
+                  onOpen={(item) =>
+                    setEditing({ mode: "edit", item, start: new Date(item.timeStart!) })
+                  }
                 />
               ))}
             </div>
@@ -403,7 +398,8 @@ function TimeBlockForm({
   ) => Promise<ItemRecord | null>
   onDelete: (itemId: number) => Promise<boolean>
 }) {
-  const { item } = editing
+  const { item, mode } = editing
+  const title = mode === "add" ? "Add time block" : "Edit time block"
   // A new block is the default length until the user says otherwise.
   const [start, setStart] = useState(() => toDateTimeLocalValue(item?.timeStart ?? editing.start))
   const [end, setEnd] = useState(() =>
@@ -413,7 +409,7 @@ function TimeBlockForm({
   )
   const [description, setDescription] = useState(item?.description ?? "")
   const [categoryId, setCategoryId] = useState<number | null>(
-    item ? (item.category?.id ?? null) : (editing.categoryId ?? null),
+    mode === "edit" ? (item.category?.id ?? null) : (editing.categoryId ?? null),
   )
   const [error, setError] = useState<string | null>(null)
   const [pending, setPending] = useState<"save" | "delete" | null>(null)
@@ -459,7 +455,7 @@ function TimeBlockForm({
       categoryId,
       // A new block asked for from a subcategory is filed there, unless the user
       // then chose another category.
-      ...(!item && categoryId === (editing.categoryId ?? null)
+      ...(mode === "add" && categoryId === (editing.categoryId ?? null)
         ? { subcategoryId: editing.subcategoryId ?? null }
         : {}),
       uid,
@@ -493,9 +489,9 @@ function TimeBlockForm({
   }
 
   return (
-    <Modal open onClose={onClose} aria-label={item ? "Edit time block" : "Add time block"}>
+    <Modal open onClose={onClose} aria-label={title}>
       <form className={styles.form} onSubmit={(event) => void submit(event)}>
-        <Text variant="subheader-2">{item ? "Time block" : "New time block"}</Text>
+        <Text variant="subheader-2">{title}</Text>
         <div className={styles.times}>
           <label className={styles.field}>
             Start
@@ -567,7 +563,7 @@ function TimeBlockForm({
         ) : (
           <div className={styles.formActions}>
             <span>
-              {item && (
+              {mode === "edit" && (
                 <Button
                   view="flat-danger"
                   size="m"
@@ -584,7 +580,7 @@ function TimeBlockForm({
                 Cancel
               </Button>{" "}
               <Button view="action" size="m" type="submit" loading={pending === "save"}>
-                Save
+                {mode === "add" ? "Add" : "Edit"}
               </Button>
             </span>
           </div>

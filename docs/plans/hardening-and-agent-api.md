@@ -16,7 +16,7 @@ fields, and both depend on the client writing through one tested path.
    with a fake fetch. The workspace hooks connect the engine to the stores and
    browser events.
 2. **One write function for every caller.**
-   - Change: list actions (`patchStoredItem`), quick-add, and the time form
+   - Change: list actions (`patchStoredItem`) and the time form
      (`handleSaveTimeBlock`) in `useTaxonomyActions.ts` call the engine with a field
      patch and the version they read. Remove their own request code.
    - Done when: `grep -rn '"/api/items"' apps/notes-next/src` finds the engine and the
@@ -82,10 +82,10 @@ Apply these as rules of the redesign, not as a separate refactor.
 
 - A component reads the slice of `workspaceStore` or `itemsAppStore` it needs through a
   selector. `useItemsWorkspace()` carries actions only, so typing does not re-render
-  the header, the sidebar, and the lists.
+  the sidebar and the lists.
 - `ResultsColumn.tsx` is split into its accordions, and `TimeView.tsx` into its
   ranges and its form, one file each.
-- A view declares its editor parts and its quick-add context in
+- A view declares its editor parts in
   `src/views/registry.ts`; `TextCaptureForm` and `useTaxonomyActions` hold no branch
   on a view's kind.
 

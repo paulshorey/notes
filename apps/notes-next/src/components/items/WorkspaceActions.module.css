@@ -1,33 +1,7 @@
-.headerActions {
-  display: flex;
-  width: 100%;
-  align-items: center;
-  gap: 8px;
-  min-width: 0;
-  height: 100%;
-  justify-content: space-between;
-}
-
-.headerBrand {
+.actions {
   display: flex;
   align-items: center;
-  gap: 0;
-  min-width: 0;
-  flex: 0 1 auto;
-}
-
-.headerLogo {
-  flex: 0 0 auto;
-  padding-left: 12px;
-  color: var(--g-color-text-secondary);
-  font-size: 1rem;
-  line-height: 1.25;
-  cursor: pointer;
-  text-shadow: 0 0 3px rgba(0, 0, 0, 0.5);
-}
-
-.viewPickerTrigger {
-  --picker-padding-inline: 4px;
+  gap: 4px;
 }
 
 .saveIndicator {
@@ -46,58 +20,25 @@
   color: var(--g-color-text-danger);
 }
 
-.headerButtons {
-  display: flex;
-  flex: 0 0 auto;
-  align-items: center;
-  justify-content: flex-end;
-  gap: 8px;
-  margin-right: 8px;
-}
-
 .saveIndicator,
-.headerButton {
+.actionButton {
   flex: 0 0 32px;
   width: 32px;
   height: 32px;
-  padding: 0;
 }
 
-.headerButton {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
+.actionButton {
   color: var(--g-color-text-secondary);
 }
 
-.headerIcon {
-  display: block;
-}
-
-.resultsToggleButton {
+.actions .hideSidebar {
   display: none;
-  color: var(--g-color-text-link);
-}
-
-.resultsToggleIcon {
-  transform: scaleX(-1);
-  transition: transform 0.24s ease-in-out;
-}
-
-.resultsToggleIconExpanded {
-  transform: scaleX(1);
+  margin-inline-start: auto;
 }
 
 @media (max-width: 720px) {
-  .resultsToggleButton {
+  .actions .hideSidebar {
     display: inline-flex;
-  }
-}
-
-@media (max-width: 360px) {
-  .headerActions,
-  .headerButtons {
-    gap: 4px;
   }
 }
 

@@ -4,10 +4,11 @@ import { useRouter } from "next/navigation"
 import { isKind } from "@lib/db-items/contracts/item-kinds"
 import type { ReactNode } from "react"
 import { Button, Text } from "@gravity-ui/uikit"
+import { SidebarSimple } from "@phosphor-icons/react"
 import { itemsSelectionPath, readItemsUrlSelection } from "@/lib/itemsUrlSelection"
 import { FeedbackNotifications } from "@/components/items/FeedbackNotifications"
 import { ResultsColumn } from "@/components/items/ResultsColumn"
-import { WorkspaceHeader } from "@/components/items/WorkspaceHeader"
+import { WorkspaceActions } from "@/components/items/WorkspaceActions"
 import { DeleteTagModal } from "@/components/items/modals/DeleteTagModal"
 import { EditTagModal } from "@/components/items/modals/EditTagModal"
 import { DeleteWorkspaceModal } from "@/components/items/modals/DeleteWorkspaceModal"
@@ -17,9 +18,10 @@ import { FilterablePicker } from "@/components/ui/FilterablePicker"
 import { useItemsAppStore } from "@/stores/itemsAppStore"
 import { useItemsWorkspace } from "@/workspace/ItemsWorkspaceProvider"
 import styles from "./AppShell.module.css"
+import { ViewSwitcher } from "./ViewSwitcher"
 
 /**
- * What every view shares: the workspace header, the taxonomy sidebar, notifications,
+ * What every view shares: the workspace sidebar, notifications,
  * and the dialogs that act on the workspace. The active view renders as `children`
  * in the main column.
  */
@@ -41,6 +43,7 @@ export function AppShell({ children }: { children: ReactNode }) {
     categories,
     categoryItemGroups,
     closeDeleteTag,
+    closeIfDrawer,
     closeEditTag,
     contentRef,
     createCategoryPending,
@@ -108,6 +111,7 @@ export function AppShell({ children }: { children: ReactNode }) {
     setErrorMessage,
     setIdentifier,
     setPassword,
+    setResultsListVisible,
     setSearchErrorMessage,
     setStartupRetryKey,
     setStatusMessage,
@@ -181,40 +185,24 @@ export function AppShell({ children }: { children: ReactNode }) {
         ref={contentRef}
         inert={backupOperation !== null || workspaceMoveOpen}
       >
-        <div className={styles.editorColumn}>
-          <div className={styles.header}>
-            <WorkspaceHeader
-              onDownloadBackup={handleDownloadBackup}
-              onRestoreBackup={handleRestoreBackup}
-              onItemRestored={handleItemRestored}
-              user={user}
-              isAnonymous={authSession?.user?.isAnonymous ?? false}
-              resultsListVisible={resultsListVisible}
-              pasteUrlAsMarkdown={pasteUrlAsMarkdown}
-              onPasteUrlAsMarkdownChange={handlePasteUrlAsMarkdownChange}
-              onAddItem={handleCancelEdit}
-              onLogout={handleLogout}
-              maxOpenItems={maxOpenItems}
-              onMaxOpenItemsChange={handleMaxOpenItemsChange}
-              filingLabelFor={filingLabelFor}
-              onSelectOpenItem={activateEntryInStore}
-              onCloseOpenItem={handleCloseOpenItem}
-              embeddingMaintenancePending={embeddingMaintenancePending}
-              onRunEmbeddingMaintenance={(mode) => void handleRunEmbeddingMaintenance(mode)}
-              identifier={identifier}
-              password={password}
-              onIdentifierChange={setIdentifier}
-              onPasswordChange={setPassword}
-              onLoginSubmit={handleLogin}
-              onSignupSubmit={handleSignup}
-              authPending={authPending}
-              loginErrorMessage={authPending ? null : errorMessage}
-              onDismissLoginError={() => setErrorMessage(null)}
-            />
-          </div>
-
+        <div className={styles.editorColumn} inert={resultsOverlayMounted && resultsListVisible}>
           {children}
         </div>
+
+        {!resultsListVisible && (
+          <Button
+            view="normal"
+            size="m"
+            className={styles.showSidebar}
+            aria-label="Show notes list"
+            aria-expanded={false}
+            aria-controls="notes-navigation"
+            title="Show notes list"
+            onClick={() => setResultsListVisible(true)}
+          >
+            <SidebarSimple size={18} aria-hidden />
+          </Button>
+        )}
 
         {resultsOverlayMounted && (
           <button
@@ -222,7 +210,8 @@ export function AppShell({ children }: { children: ReactNode }) {
             className={`${styles.resultsOverlay} ${
               resultsListVisible ? "" : styles.resultsOverlayClosing
             }`}
-            aria-label="Hide notes list"
+            aria-hidden
+            tabIndex={-1}
             onClick={handleResultsOverlayClick}
           />
         )}
@@ -250,26 +239,65 @@ export function AppShell({ children }: { children: ReactNode }) {
           visible={resultsListVisible}
           columnStyle={resultsColumnStyle}
           workspaceId={activeWorkspaceId}
-          workspacePicker={
-            <FilterablePicker
-              variant="prominent"
-              value={workspaceLabel}
-              triggerClassName={styles.workspacePickerTrigger}
-              triggerSuffix="space"
-              triggerAriaLabel={`Current workspace, ${workspaceLabel}`}
-              listboxAriaLabel="Workspace options"
-              options={workspaces}
-              selectedIds={activeWorkspace ? [activeWorkspace.id] : []}
-              onSelectOption={(workspace) => handleSwitchWorkspace(Number(workspace.id))}
-              onCreateOption={handleCreateWorkspace}
-              onDeleteOption={(workspace) =>
-                void handleRequestDeleteWorkspace(Number(workspace.id))
-              }
-              deleteOptionAriaLabel={(workspace) => `Delete workspace ${workspace.label}`}
-              emptyWithoutQueryMessage="No workspaces yet"
-              inputPlaceholder="Enter new workspace..."
-              placement={["bottom-start", "bottom-end", "top-start", "top-end"]}
-            />
+          controls={
+            <>
+              <ViewSwitcher
+                triggerClassName={styles.sidebarPickerTrigger}
+                onChange={closeIfDrawer}
+              />
+              <FilterablePicker
+                variant="prominent"
+                value={workspaceLabel}
+                triggerClassName={styles.sidebarPickerTrigger}
+                triggerSuffix="space"
+                triggerAriaLabel={`Current workspace, ${workspaceLabel}`}
+                listboxAriaLabel="Workspace options"
+                options={workspaces}
+                selectedIds={activeWorkspace ? [activeWorkspace.id] : []}
+                onSelectOption={(workspace) => handleSwitchWorkspace(Number(workspace.id))}
+                onCreateOption={handleCreateWorkspace}
+                onDeleteOption={(workspace) =>
+                  void handleRequestDeleteWorkspace(Number(workspace.id))
+                }
+                deleteOptionAriaLabel={(workspace) => `Delete workspace ${workspace.label}`}
+                emptyWithoutQueryMessage="No workspaces yet"
+                inputPlaceholder="Enter new workspace..."
+                placement={["bottom-start", "bottom-end", "top-start", "top-end"]}
+              />
+              <WorkspaceActions
+                onDownloadBackup={handleDownloadBackup}
+                onRestoreBackup={handleRestoreBackup}
+                onItemRestored={handleItemRestored}
+                user={user}
+                isAnonymous={authSession?.user?.isAnonymous ?? false}
+                pasteUrlAsMarkdown={pasteUrlAsMarkdown}
+                onPasteUrlAsMarkdownChange={handlePasteUrlAsMarkdownChange}
+                onAddItem={() => {
+                  handleCancelEdit()
+                  closeIfDrawer()
+                }}
+                onLogout={handleLogout}
+                maxOpenItems={maxOpenItems}
+                onMaxOpenItemsChange={handleMaxOpenItemsChange}
+                filingLabelFor={filingLabelFor}
+                onSelectOpenItem={(key) => {
+                  activateEntryInStore(key)
+                  closeIfDrawer()
+                }}
+                onCloseOpenItem={handleCloseOpenItem}
+                embeddingMaintenancePending={embeddingMaintenancePending}
+                onRunEmbeddingMaintenance={(mode) => void handleRunEmbeddingMaintenance(mode)}
+                identifier={identifier}
+                password={password}
+                onIdentifierChange={setIdentifier}
+                onPasswordChange={setPassword}
+                onLoginSubmit={handleLogin}
+                onSignupSubmit={handleSignup}
+                authPending={authPending}
+                loginErrorMessage={authPending ? null : errorMessage}
+                onDismissLoginError={() => setErrorMessage(null)}
+              />
+            </>
           }
           tags={tags}
           itemsLoading={itemsLoading}

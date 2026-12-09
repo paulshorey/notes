@@ -48,11 +48,6 @@ export interface ItemView {
    * The parts of an item this view prioritizes in the editor toolbar.
    */
   editorProminent: readonly EditorPart[]
-  /**
-   * What a quick-add in this view puts on the new item besides the typed text, given
-   * where in the view it was added.
-   */
-  quickAddDefaults?: (context: { statusId: number | null }) => Partial<ItemDraft>
 }
 
 /** A part of an item the editor has a control for, besides its text. */
@@ -73,8 +68,7 @@ export const ITEM_VIEWS: readonly ItemView[] = [
     // A note starts once the draft has text.
     canCreate: (draft) => hasText(draft.description),
     alwaysShowsEditor: true,
-    // A note is text that gets organized.
-    editorProminent: ["filing", "tags"],
+    editorProminent: ["filing", "status", "tags"],
   },
   {
     kind: "task",
@@ -86,8 +80,6 @@ export const ITEM_VIEWS: readonly ItemView[] = [
     alwaysShowsEditor: false,
     // A task is tracked by where it stands and when it is due.
     editorProminent: ["status", "schedule"],
-    // A card added to a board column starts with that column's status.
-    quickAddDefaults: ({ statusId }) => ({ selectedStatusId: statusId }),
   },
   {
     kind: "time",

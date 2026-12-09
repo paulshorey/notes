@@ -33,9 +33,7 @@ import {
 } from "@/stores/openItems"
 import { useItemsAppStore } from "@/stores/itemsAppStore"
 import { useWorkspaceStore } from "@/stores/workspaceStore"
-import { createEmptyItemDraft } from "@/capabilities/draftParts"
-import { newItemRequestBody, serializeItemDraft } from "@/lib/itemDraft"
-import { newPublicUid } from "@/lib/publicUid"
+import { serializeItemDraft } from "@/lib/itemDraft"
 import { itemToFormState } from "@/types/items"
 import { timePart } from "@/capabilities/time/draft"
 import { filingPart } from "@/capabilities/taxonomy"
@@ -82,7 +80,6 @@ export function useTaxonomyActions(
 
   const {
     activeKey,
-    activeView,
     activeWorkspaceId,
     activeWorkspaceIdRef,
     applyServerItemToEntry,
@@ -691,50 +688,6 @@ export function useTaxonomyActions(
   const handleSetItemStatus = (item: ItemRecord, statusId: number | null) =>
     changeSidebarItem(item, () => ({ statusId }))
 
-  /**
-   * Create an item from one line typed into a list, with the defaults of the view it
-   * was typed in. It is stored directly and does not open in the editor.
-   */
-  const handleQuickAddItem = (
-    description: string,
-    context: { statusId: number | null },
-  ): Promise<boolean> => {
-    const workspaceId = activeWorkspaceId
-    if (!user || workspaceId === null) return Promise.resolve(false)
-    const draft = {
-      ...createEmptyItemDraft(),
-      ...activeView.quickAddDefaults?.(context),
-      description,
-    }
-    if (!activeView.canCreate(draft)) return Promise.resolve(false)
-    clearMessages()
-    return trackDirectWrite(
-      (async () => {
-        try {
-          // The text lives only in the list's input, so the request must outlive the
-          // page if the tab closes right after Enter. It is sent once and never
-          // replayed from a snapshot, so keepalive cannot create a second item.
-          const response = await fetch("/api/items", {
-            method: "POST",
-            headers: { "Content-Type": "application/json" },
-            body: JSON.stringify({
-              userId: user.id,
-              item: newItemRequestBody(draft, workspaceId, newPublicUid()),
-            }),
-            keepalive: true,
-          })
-          const data = await readJson<{ item: ItemRecord }>(response)
-          mergeSavedItem(user.id, data.item)
-          scheduleTaxonomyRefresh(user.id)
-          return true
-        } catch (error) {
-          setErrorMessage(getErrorMessage(error))
-          return false
-        }
-      })(),
-    )
-  }
-
   const settlePendingItemWrites = useCallback(async () => {
     const settled = await Promise.allSettled([
       ...saveInFlightRef.current.values(),
@@ -1293,7 +1246,6 @@ export function useTaxonomyActions(
     resolveWorkspaceTag,
     changeSidebarItem,
     handleSetItemStatus,
-    handleQuickAddItem,
     prepareItemGroupAction,
     applyItemGroupAction,
     openEditTag,
