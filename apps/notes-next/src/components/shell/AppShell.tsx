@@ -275,29 +275,6 @@ export function AppShell({ children }: { children: ReactNode }) {
           workspaceId={activeWorkspaceId}
           controls={
             <>
-              <ViewSwitcher
-                triggerClassName={styles.sidebarPickerTrigger}
-                onChange={closeIfDrawer}
-              />
-              <FilterablePicker
-                variant="prominent"
-                value={workspaceLabel}
-                triggerClassName={styles.sidebarPickerTrigger}
-                triggerSuffix="space"
-                triggerAriaLabel={`Current workspace, ${workspaceLabel}`}
-                listboxAriaLabel="Workspace options"
-                options={workspaces}
-                selectedIds={activeWorkspace ? [activeWorkspace.id] : []}
-                onSelectOption={(workspace) => handleSwitchWorkspace(Number(workspace.id))}
-                onCreateOption={handleCreateWorkspace}
-                onDeleteOption={(workspace) =>
-                  void handleRequestDeleteWorkspace(Number(workspace.id))
-                }
-                deleteOptionAriaLabel={(workspace) => `Delete workspace ${workspace.label}`}
-                emptyWithoutQueryMessage="No workspaces yet"
-                inputPlaceholder="Enter new workspace..."
-                placement={["bottom-start", "bottom-end", "top-start", "top-end"]}
-              />
               <WorkspaceActions
                 onDownloadBackup={handleDownloadBackup}
                 onRestoreBackup={handleRestoreBackup}
@@ -331,6 +308,30 @@ export function AppShell({ children }: { children: ReactNode }) {
                 authPending={authPending}
                 loginErrorMessage={authPending ? null : errorMessage}
                 onDismissLoginError={() => setErrorMessage(null)}
+              />
+              <ViewSwitcher
+                triggerClassName={styles.sidebarPickerTrigger}
+                onChange={closeIfDrawer}
+              />
+              <FilterablePicker
+                variant="prominent"
+                value={workspaceLabel}
+                triggerClassName={styles.sidebarPickerTrigger}
+                triggerLabel="in"
+                triggerSuffix="space"
+                triggerAriaLabel={`Current workspace, ${workspaceLabel}`}
+                listboxAriaLabel="Workspace options"
+                options={workspaces}
+                selectedIds={activeWorkspace ? [activeWorkspace.id] : []}
+                onSelectOption={(workspace) => handleSwitchWorkspace(Number(workspace.id))}
+                onCreateOption={handleCreateWorkspace}
+                onDeleteOption={(workspace) =>
+                  void handleRequestDeleteWorkspace(Number(workspace.id))
+                }
+                deleteOptionAriaLabel={(workspace) => `Delete workspace ${workspace.label}`}
+                emptyWithoutQueryMessage="No workspaces yet"
+                inputPlaceholder="Enter new workspace..."
+                placement={["bottom-start", "bottom-end", "top-start", "top-end"]}
               />
             </>
           }

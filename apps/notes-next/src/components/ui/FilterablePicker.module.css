@@ -92,6 +92,7 @@
 }
 
 .prominent .triggerLabel {
+  flex: 0 0 auto;
   color: var(--g-color-text-secondary);
 }
 

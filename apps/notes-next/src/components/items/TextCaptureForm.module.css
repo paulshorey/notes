@@ -9,6 +9,33 @@
   overflow: hidden;
 }
 
+.saveIndicator {
+  position: absolute;
+  z-index: 1;
+  top: 4px;
+  left: 50%;
+  display: grid;
+  width: 24px;
+  height: 24px;
+  place-items: center;
+  border-radius: 50%;
+  color: var(--g-color-text-secondary);
+  pointer-events: none;
+  transform: translateX(-50%);
+}
+
+.saveIndicator[data-status] {
+  background: var(--g-color-base-float);
+}
+
+.saveIndicator[data-status="saved"] {
+  color: var(--g-color-text-positive);
+}
+
+.saveIndicator[data-status="error"] {
+  color: var(--g-color-text-warning);
+}
+
 .form {
   display: flex;
   flex: 1 1 auto;
