@@ -28,6 +28,7 @@ import { normalizeLabel, toLowercaseInput } from "@/lib/strings"
 import { useItemsAppStore } from "@/stores/itemsAppStore"
 import {
   type CSSProperties,
+  type KeyboardEvent,
   type MouseEvent,
   type ReactNode,
   type RefObject,
@@ -68,6 +69,8 @@ export interface StatusItemGroup {
 interface ResultsColumnProps {
   visible: boolean
   columnStyle: CSSProperties
+  navigationRef: RefObject<HTMLElement | null>
+  onKeyDown: (event: KeyboardEvent<HTMLElement>) => void
   controls: ReactNode
   workspaceId: number | null
   tags: TagRecord[]
@@ -106,6 +109,8 @@ interface ResultsColumnProps {
 export function ResultsColumn({
   visible,
   columnStyle,
+  navigationRef,
+  onKeyDown,
   controls,
   workspaceId,
   tags,
@@ -296,10 +301,13 @@ export function ResultsColumn({
     >
       <section
         id="notes-navigation"
+        ref={navigationRef}
         aria-label="Notes navigation"
         className={styles.resultsColumn}
         style={columnStyle}
         inert={!visible}
+        tabIndex={-1}
+        onKeyDown={onKeyDown}
       >
         <div className={styles.itemResults}>
           <div className={styles.controls}>{controls}</div>

@@ -46,7 +46,7 @@ export function StatusPicker({
       triggerIcon={menu ? undefined : <Kanban size={16} weight="regular" aria-hidden />}
       triggerClassName={menu ? undefined : selectedLabel ? styles.selected : styles.empty}
       value={selectedLabel ?? (menu ? "No status" : null)}
-      triggerAriaLabel="Status"
+      triggerAriaLabel={`Status, ${selectedLabel ?? "no status"}`}
       listboxAriaLabel="Status options"
       options={[{ id: "", label: "No status" }, ...statuses]}
       selectedIds={[draft.selectedStatusId ?? ""]}

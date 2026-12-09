@@ -34,11 +34,7 @@
   align-items: center;
   justify-content: space-between;
   gap: 8px;
-  padding-inline: 4px;
-}
-
-.group:first-child .groupHeader {
-  padding-inline-end: var(--notes-navigation-inset, 4px);
+  padding-inline: 4px var(--notes-navigation-inset, 4px);
 }
 
 .groupHeader h2 {

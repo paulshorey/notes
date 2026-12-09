@@ -119,10 +119,6 @@ export function useResultsColumnLayout(ctx: WorkspaceStateOutput) {
     }
   }
 
-  const handleResultsOverlayClick = useCallback(() => {
-    setResultsListVisible(false)
-  }, [setResultsListVisible])
-
   useEffect(() => {
     if (resultsListVisible) {
       clearResultsOverlayTimeout()
@@ -151,21 +147,6 @@ export function useResultsColumnLayout(ctx: WorkspaceStateOutput) {
   useEffect(() => clearResultsOverlayTimeout, [clearResultsOverlayTimeout])
 
   useEffect(() => {
-    if (!resultsListVisible) return
-
-    const handleDocumentKeyDown = (event: globalThis.KeyboardEvent) => {
-      if (event.key === "Escape" && isResultsDrawerLayout()) {
-        setResultsListVisible(false)
-      }
-    }
-
-    document.addEventListener("keydown", handleDocumentKeyDown)
-    return () => {
-      document.removeEventListener("keydown", handleDocumentKeyDown)
-    }
-  }, [resultsListVisible, setResultsListVisible])
-
-  useEffect(() => {
     const handleWindowResize = () => {
       setResultsColumnWidth(clampResultsColumnWidth(preferredResultsColumnWidth))
     }
@@ -183,7 +164,6 @@ export function useResultsColumnLayout(ctx: WorkspaceStateOutput) {
     handleResizePointerMove,
     handleResizePointerUp,
     handleResizePointerCancel,
-    handleResultsOverlayClick,
   }
 }
 

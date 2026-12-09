@@ -8,8 +8,7 @@ import { useEffect, useMemo, useRef, useState } from "react"
 import { itemListLabel } from "@/capabilities/draftParts"
 import { ItemEditor } from "@/components/items/ItemEditor"
 import { itemFilingLabel } from "@/lib/itemFiling"
-import { useItemsAppStore } from "@/stores/itemsAppStore"
-import type { OpenItemKey } from "@/stores/openItems"
+import { selectActiveEntry, useItemsAppStore } from "@/stores/itemsAppStore"
 import { useItemsWorkspace } from "@/workspace/ItemsWorkspaceProvider"
 import { dueLabel, isOverdue, taskGroups } from "./taskLists"
 import styles from "./TasksView.module.css"
@@ -24,7 +23,6 @@ const DRAG_TYPE = "application/x-item-id"
 export function TasksView() {
   const {
     activeEntry,
-    activeKey,
     handleCloseOpenItem,
     handleOpenItemFromResults,
     openDraftEntry,
@@ -42,16 +40,18 @@ export function TasksView() {
   // Closing an entry can activate a different one without opening its editor.
   const openRequestCount = useItemsAppStore((state) => state.openRequestCount)
   const seenOpenRequests = useRef(openRequestCount)
-  const [editorKey, setEditorKey] = useState<OpenItemKey | null>(null)
+  const [editorUid, setEditorUid] = useState<string | null>(null)
   useEffect(() => {
     if (openRequestCount === seenOpenRequests.current) return
     seenOpenRequests.current = openRequestCount
-    setEditorKey(useItemsAppStore.getState().activeKey)
+    // A workspace can reuse another workspace's draft key. The UID identifies the draft.
+    setEditorUid(selectActiveEntry(useItemsAppStore.getState())?.uid ?? null)
   }, [openRequestCount])
   // The editor waits for this view to take the entry over. Until edits made under
   // another view are stored, that view's rule still applies to it, so it stays out
   // of this editor and the list stays up.
-  const editorOpen = editorKey !== null && editorKey === activeKey && activeEntry?.view === "task"
+  const editorOpen =
+    editorUid !== null && activeEntry?.uid === editorUid && activeEntry.view === "task"
 
   // Overdue is relative to now, so the clock moves while the view stays open.
   const [now, setNow] = useState(() => Date.now())
@@ -65,7 +65,7 @@ export function TasksView() {
 
   const openTask = (task: ItemRecord) => handleOpenItemFromResults(task)
   const closeEditor = () => {
-    setEditorKey(null)
+    setEditorUid(null)
     if (editorOpen && activeEntry.itemId === null && !hasText(activeEntry.form.description)) {
       handleCloseOpenItem(activeEntry.key)
     }

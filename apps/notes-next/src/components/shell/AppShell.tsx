@@ -2,7 +2,7 @@
 
 import { useRouter } from "next/navigation"
 import { isKind } from "@lib/db-items/contracts/item-kinds"
-import type { ReactNode } from "react"
+import { type KeyboardEvent, type ReactNode, useEffect, useRef } from "react"
 import { Button, Text } from "@gravity-ui/uikit"
 import { SidebarSimple } from "@phosphor-icons/react"
 import { itemsSelectionPath, readItemsUrlSelection } from "@/lib/itemsUrlSelection"
@@ -46,6 +46,7 @@ export function AppShell({ children }: { children: ReactNode }) {
     closeIfDrawer,
     closeEditTag,
     contentRef,
+    drawerMode,
     createCategoryPending,
     createWorkspaceCategory,
     deleteTagPending,
@@ -82,7 +83,6 @@ export function AppShell({ children }: { children: ReactNode }) {
     handleResizePointerUp,
     handleRestoreBackup,
     handleItemRestored,
-    handleResultsOverlayClick,
     handleRunEmbeddingMaintenance,
     handleSaveTag,
     handleSignup,
@@ -129,6 +129,38 @@ export function AppShell({ children }: { children: ReactNode }) {
   const workspaceMoveOpen = useItemsAppStore(
     (state) => state.itemGroupDialog?.intent === "move-to-workspace",
   )
+  const sidebarRef = useRef<HTMLElement>(null)
+  const showSidebarRef = useRef<HTMLButtonElement>(null)
+  const drawerFocusTarget = useRef<"sidebar" | "opener" | null>(null)
+
+  useEffect(() => {
+    const target = drawerFocusTarget.current
+    drawerFocusTarget.current = null
+    if (!target) return
+    const frame = window.requestAnimationFrame(() => {
+      if (target === "sidebar" && resultsListVisible)
+        sidebarRef.current?.focus({ preventScroll: true })
+      if (target === "opener" && !resultsListVisible)
+        showSidebarRef.current?.focus({ preventScroll: true })
+    })
+    return () => window.cancelAnimationFrame(frame)
+  }, [resultsListVisible])
+
+  const closeDrawer = () => {
+    drawerFocusTarget.current = "opener"
+    setResultsListVisible(false)
+  }
+
+  const handleDrawerKeyDown = (event: KeyboardEvent<HTMLElement>) => {
+    if (!drawerMode || !resultsListVisible || event.key !== "Escape" || event.defaultPrevented)
+      return
+    const target = event.target
+    // Portaled popups handle their own Escape, even when it bubbles through this tree.
+    if (!(target instanceof Element) || !sidebarRef.current?.contains(target)) return
+    if (target.closest('[aria-haspopup][aria-expanded="true"]')) return
+    event.preventDefault()
+    closeDrawer()
+  }
 
   if (authStatus === "loading" || sessionLoading || !user) {
     return (
@@ -191,6 +223,7 @@ export function AppShell({ children }: { children: ReactNode }) {
 
         {!resultsListVisible && (
           <Button
+            ref={showSidebarRef}
             view="normal"
             size="m"
             className={styles.showSidebar}
@@ -198,7 +231,10 @@ export function AppShell({ children }: { children: ReactNode }) {
             aria-expanded={false}
             aria-controls="notes-navigation"
             title="Show notes list"
-            onClick={() => setResultsListVisible(true)}
+            onClick={() => {
+              drawerFocusTarget.current = "sidebar"
+              setResultsListVisible(true)
+            }}
           >
             <SidebarSimple size={18} aria-hidden />
           </Button>
@@ -212,7 +248,7 @@ export function AppShell({ children }: { children: ReactNode }) {
             }`}
             aria-hidden
             tabIndex={-1}
-            onClick={handleResultsOverlayClick}
+            onClick={closeDrawer}
           />
         )}
 
@@ -238,6 +274,8 @@ export function AppShell({ children }: { children: ReactNode }) {
         <ResultsColumn
           visible={resultsListVisible}
           columnStyle={resultsColumnStyle}
+          navigationRef={sidebarRef}
+          onKeyDown={handleDrawerKeyDown}
           workspaceId={activeWorkspaceId}
           controls={
             <>
@@ -276,6 +314,7 @@ export function AppShell({ children }: { children: ReactNode }) {
                   handleCancelEdit()
                   closeIfDrawer()
                 }}
+                onCloseDrawer={closeDrawer}
                 onLogout={handleLogout}
                 maxOpenItems={maxOpenItems}
                 onMaxOpenItemsChange={handleMaxOpenItemsChange}

@@ -180,6 +180,7 @@ interface WorkspaceActionsProps {
   pasteUrlAsMarkdown: boolean
   onPasteUrlAsMarkdownChange: (enabled: boolean) => void
   onAddItem: () => void
+  onCloseDrawer: () => void
   onLogout: () => void
   maxOpenItems: number
   onMaxOpenItemsChange: (value: number) => void
@@ -208,6 +209,7 @@ export function WorkspaceActions({
   pasteUrlAsMarkdown,
   onPasteUrlAsMarkdownChange,
   onAddItem,
+  onCloseDrawer,
   onLogout,
   maxOpenItems,
   onMaxOpenItemsChange,
@@ -235,7 +237,6 @@ export function WorkspaceActions({
   const [signupUsername, setSignupUsername] = useState("")
   const [signupEmail, setSignupEmail] = useState("")
   const [signupPassword, setSignupPassword] = useState("")
-  const setResultsListVisible = useItemsAppStore((state) => state.setResultsListVisible)
   const transferPending = useItemsAppStore((state) => state.backupOperation !== null)
 
   const resetAuthPopupState = () => {
@@ -333,6 +334,7 @@ export function WorkspaceActions({
         onClick={() => setMenuOpen((v) => !v)}
         className={styles.actionButton}
         aria-label="Account menu"
+        aria-haspopup="dialog"
         aria-expanded={menuOpen}
       >
         <User size={18} weight="regular" aria-hidden />
@@ -340,7 +342,7 @@ export function WorkspaceActions({
       <Button
         view="flat"
         size="m"
-        onClick={() => setResultsListVisible(false)}
+        onClick={onCloseDrawer}
         aria-label="Hide notes list"
         aria-expanded={true}
         aria-controls="notes-navigation"
