@@ -61,6 +61,8 @@
 }
 
 .content .sidebarToggle {
+  --g-button-background-color: transparent;
+  --g-button-background-color-hover: transparent;
   display: none;
   margin-inline-start: auto;
 }
@@ -124,10 +126,12 @@
 }
 
 @media (max-width: 600px) {
-  .content {
+  .page {
     --notes-sidebar-action-height: 48px;
+    --notes-sidebar-picker-row-height: 44px;
     --notes-sidebar-peek-height: calc(
-      var(--notes-sidebar-action-height) + env(safe-area-inset-bottom, 0px)
+      var(--notes-sidebar-action-height) + var(--notes-sidebar-picker-row-height) +
+        env(safe-area-inset-bottom, 0px)
     );
   }
 
