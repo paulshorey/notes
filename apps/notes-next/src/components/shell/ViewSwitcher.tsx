@@ -6,7 +6,13 @@ import { ITEM_VIEWS, viewForPath } from "@/views/registry"
 
 const viewOptions = ITEM_VIEWS.map(({ route, kind }) => ({ id: route, label: kind }))
 
-export function ViewSwitcher({ triggerClassName }: { triggerClassName?: string }) {
+export function ViewSwitcher({
+  triggerClassName,
+  onChange,
+}: {
+  triggerClassName?: string
+  onChange: () => void
+}) {
   const active = viewForPath(usePathname())
   const router = useRouter()
 
@@ -15,13 +21,15 @@ export function ViewSwitcher({ triggerClassName }: { triggerClassName?: string }
       variant="prominent"
       value={active.kind}
       triggerClassName={triggerClassName}
-      caretPosition="end"
-      triggerAriaLabel={`Content type, ${active.kind}`}
+      triggerLabel="jot.new"
+      triggerAriaLabel={`jot.new ${active.kind}, content type`}
       listboxAriaLabel="Content types"
       options={viewOptions}
       selectedIds={[active.route]}
       onSelectOption={({ id }) => {
-        if (id !== active.route) router.push(String(id))
+        if (id === active.route) return
+        router.push(String(id))
+        onChange()
       }}
       placement={["bottom-start", "bottom-end", "top-start", "top-end"]}
     />

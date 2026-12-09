@@ -61,8 +61,8 @@ src/                        — non-route code (import with "@/..." alias)
   views/
     registry.ts             — `ITEM_VIEWS`: each view's kind, selection rule, and route
     notes/NotesView.tsx     — the `note` view: the editor for the active entry
-    tasks/TasksView.tsx     — the `task` view: board by status, list by due date
-    tasks/taskLists.ts      — pure column and ordering rules for the board and list
+    tasks/TasksView.tsx     — the `task` view: status groups with task cards
+    tasks/taskLists.ts      — pure grouping and ordering rules for tasks
     time/TimeView.tsx       — the `time` view: the timeline at four ranges, and the block form
     time/timeLayout.ts      — pure range, clipping, overlap, and summary rules for the timeline
   capabilities/             — one module per thing an item can hold
@@ -74,11 +74,11 @@ src/                        — non-route code (import with "@/..." alias)
     time/                   — the time block's draft part; the time view's form edits it
   components/
     shell/
-      AppShell.tsx          — header, sidebar, dialogs, and notifications around a view
+      AppShell.tsx          — sidebar, dialogs, and notifications around a view
       AppShell.module.css   — shell layout CSS module
-      ViewSwitcher.tsx      — header picker for the registered views
+      ViewSwitcher.tsx      — sidebar picker for the registered views
     items/                  — components shared by the shell and the views
-      WorkspaceHeader.tsx       — app-wide header (logo, save status, recent notes, user menu, sidebar toggle)
+      WorkspaceActions.tsx      — sidebar add, save status, recent notes, and account controls
       FeedbackNotifications.tsx
       ResultsColumn.tsx     — notes sidebar (categories, tags, note actions)
       ItemResultsList.tsx
@@ -124,43 +124,40 @@ between views, so the session, the open-item ring, and pending saves carry acros
 - **Views.** A view is a screen over some of the workspace's items, named after a kind (`@lib/db-items/contracts/item-kinds`).
   `src/views/registry.ts` lists them: `note` at `/`, `task` at `/tasks`, and `time` at `/time`. To add one,
   give the kind a lowercase, singular name, register its view, and add a page under
-  `app/(workspace)/`. The header picker displays each view's kind key. The workspace keeps every item of the active workspace;
+  `app/(workspace)/`. The content-type picker displays each view's kind key. The workspace keeps every item of the active workspace;
   `useItemLists` selects the main view's items by kind. The sidebar groups and searches
   all workspace items in every view. A task has a calendar icon, a time block has
   a clock, and an item that qualifies for both has both icons. Opening an item
   without a time block from the timeline's sidebar opens the note editor.
   Every view edits through `ItemEditor`, bound to the active entry. The `note` view
-  always shows it. The `task` view opens it in a dialog over the board when the user
+  always shows it. The `task` view opens it in a dialog over the task list when the user
   opens an item. Each view names the parts it prioritizes in `editorProminent`.
-  The `note` view prioritizes filing and tags, and the `task` view prioritizes status and dates.
-- **Tasks.** `views/tasks/taskLists.ts` builds the board (a column per status in
-  position order, then a column for dated tasks with no status) and the due-date list.
-  Dragging a card calls `handleSetItemStatus`; a column's quick-add calls
-  `handleQuickAddItem`, which applies the view's `quickAddDefaults`. Both store
-  directly without opening the item. A list action sends only the fields it changes
-  (`patchStoredItem`), so the text and everything else stay as stored. It first saves the item's open,
-  unsaved edits (`settleOpenEntryFor`), so it never overwrites what the user typed,
-  and registers itself in `directWritesRef`, which `flushAllPendingSaves` waits for.
-  List writes to one item run in the order they were asked for, and each is decided
-  against the item as stored when it runs (`src/lib/listWrites.ts`): a change that
-  would alter nothing is skipped.
-  When a write lands on an item whose open entry was edited meanwhile, the entry keeps
-  those edits and takes only the fields the write changed (`draftAfterListWrite`).
-  A quick-add request uses `keepalive`, since its text exists nowhere else.
-  A card moves only between statuses: the board's last column, for tasks whose status
-  is not in the workspace's list, takes no drop.
+  The `note` view prioritizes filing, status, and tags, and the `task` view prioritizes status and dates.
+- **Tasks.** `views/tasks/taskLists.ts` groups tasks by workspace status in position
+  order. Each group sorts its cards by due date, then modification time. A group's
+  add button opens the shared editor with the status set and empty text. Closing an
+  empty draft drops it. Text saves through the open-item ring.
+  Dragging a card calls `handleSetItemStatus`. A list action sends only the fields it
+  changes (`patchStoredItem`). It first saves the item's open, unsaved edits
+  (`settleOpenEntryFor`) and registers itself in `directWritesRef`, which
+  `flushAllPendingSaves` waits for. List writes to one item run in the order they were
+  asked for and use the item as stored when each write runs (`src/lib/listWrites.ts`).
+  A write that would change nothing is skipped. When a write lands on an item whose
+  open entry was edited meanwhile, the entry keeps those edits and takes only the
+  changed fields (`draftAfterListWrite`). The fallback group for unlisted statuses
+  has no status to add or move tasks to.
 - **Time.** `views/time/timeLayout.ts` decides what the timeline draws: the days of a
   range (a week starts on Monday, a month shows whole weeks), the hours shown, the part
   of each block that falls on a day, and the lanes that put overlapping blocks side by
   side. `TimeView` draws hours, day, and week as one column per day and month as a grid
   of per-day summaries. A block is created and edited in the view's own form, which has
-  a Save button and stores through `handleSaveTimeBlock`: a direct write like a list
-  action, after any open edits to the item are saved, naming the version it changes.
-  A click on the timeline stores a half-hour block there at once; the form is for
-  its exact times, text, and category. The form's Delete trashes a block without text
+  an Add or Edit button and stores through `handleSaveTimeBlock`. An edit saves any
+  open changes to the item first and names the stored version it changes.
+  A click on the timeline opens the add form with a half-hour block at the selected
+  time. The draft lives in the form until submitted. The form's Delete trashes a block without text
   (`handleDeleteItem`). For a block with text it asks: remove the time and keep the
   note, or delete the note too. Asking for a new item while the view is open, from the
-  header or a category in the sidebar, opens the form for a new block in that category.
+  workspace actions or a category in the sidebar, opens the form for a new block in that category.
   A block that starts in the future is drawn with a dashed outline, read from its
   start; nothing stored marks it.
   The shared editor does not show the time block. Its draft part (`capabilities/time`)
@@ -211,16 +208,15 @@ between views, so the session, the open-item ring, and pending saves carry acros
   (`pendingViewClaim`, completed by `finishViewClaim`), so a draft is created by the
   rule of the view it was written in. `openRequestCount` counts opens and activations;
   Tasks shows its editor for the entry of the latest one once it has taken that entry
-  over, and returns to the board when a different entry becomes active without one.
+  over, and returns to the task list when a different entry becomes active without one.
 
 - All database access and embedding logic is in `@lib/db-items`. API routes call `itemsAppService` from `@lib/db-items/services/items-app` — no SQL or Jina calls in this package.
 - Use Zustand stores under `src/stores/` for app-wide UI state. Prefer store actions/selectors over passing state and callbacks through multiple component layers.
 
-The workspace picker row sits above Search in the right sidebar and shares the main
-header's height. Up to 720px, navigation is a collapsed right drawer toggled by the
-top-right header button, and the picker caret and accordion titles share a leading
-inset. Above 720px navigation is a visible,
-resizable right column. There is no bottom trigger or swipe gesture.
+The content-type and workspace pickers sit above the workspace actions and navigation
+accordions in the right sidebar. Up to 720px, navigation is a collapsed right drawer
+with a standalone opener at the top right and a close action inside the drawer.
+Above 720px navigation is a visible, resizable right column.
 `useSidebarDrawer` synchronizes the store when crossing this boundary and preserves
 visibility when resizing within a layout. Keep `SIDEBAR_OVERLAY_MEDIA_QUERY` in
 `src/constants/items.ts` aligned with the notes CSS modules.
@@ -294,7 +290,7 @@ Notes persist through `saveEntry(key, mode)` in `src/lib/saveEngine.ts`, keyed b
 
 `pagehide`/`visibilitychange` write the persistence snapshot **first**, while entries are still dirty and including anything in `detachedSaves`. That snapshot is the durable recovery if keepalive bodies are dropped (browsers share a bounded in-flight quota). Keepalive then sends every pending entry: a POST for a never-saved draft, a PATCH for a stored note, and a DELETE for a stored note that was emptied. PATCH and DELETE carry the version the draft edited. A stored draft without a base version waits for foreground reconciliation. `visibilitychange` then `pagehide` share a sent-keys set so the same request is not fired twice.
 
-**A create is safe to repeat.** Every entry has a `uid` (`src/lib/publicUid.ts`): its item's, or for a draft the one its create will carry (`newItemRequestBody`). The server stores one item per uid, so a create sent again, after a lost answer or by a reload replaying the draft from its snapshot, finds the item the first one stored and answers `200` instead of `201`. On a `200`, matching content acknowledges the draft. If the item matches an earlier unconfirmed create, the client sends the newer draft with a version-checked PATCH. Other content opens the conflict notice. Quick-add sends a uid too. The address bar names the open item by uid (`?item=`); an `?id=` address also opens its item and is rewritten. A link may name an item in a workspace other than the one last open: startup and history navigation resolve the item through authenticated bootstrap before restoring its workspace ring. The item address contains only its UID and any unrelated URL parameters. An unavailable item keeps its address and offers a return to the workspace. The editor's document is named by the entry's uid, because every workspace's ring starts its drafts at the same key.
+**A create is safe to repeat.** Every entry has a `uid` (`src/lib/publicUid.ts`): its item's, or for a draft the one its create will carry (`newItemRequestBody`). The server stores one item per uid, so a create sent again, after a lost answer or by a reload replaying the draft from its snapshot, finds the item the first one stored and answers `200` instead of `201`. On a `200`, matching content acknowledges the draft. If the item matches an earlier unconfirmed create, the client sends the newer draft with a version-checked PATCH. Other content opens the conflict notice. The address bar names the open item by uid (`?item=`); an `?id=` address also opens its item and is rewritten. A link may name an item in a workspace other than the one last open: startup and history navigation resolve the item through authenticated bootstrap before restoring its workspace ring. The item address contains only its UID and any unrelated URL parameters. An unavailable item keeps its address and offers a return to the workspace. The editor's document is named by the entry's uid, because every workspace's ring starts its drafts at the same key.
 
 **Invariant worth protecting:** a form change the _user_ did not make must never leave an entry dirty. Reconciliation and category/tag repair recompute `savedSignature` alongside the form — otherwise autosave immediately pushes the change back to the server.
 
@@ -314,8 +310,8 @@ Writes go through a 500ms debounced `PATCH /api/session`. Its response must also
 
 Anonymous visitors are real `user_v1` rows (`is_anonymous = true`). Two ways they become permanent, both credentials-based (there is no OAuth login):
 
-Anonymous users see a sign-in / create-account toggle in the header popup
-(`WorkspaceHeader.tsx`). Mode-switch buttons use `type="button"` so they never
+Anonymous users see a sign-in / create-account toggle in the sidebar account popup
+(`WorkspaceActions.tsx`). Mode-switch buttons use `type="button"` so they never
 submit the form; the popup closes only after a successful login or signup.
 
 - **Create account (common path, claim-in-place):** `handleSignup` flushes pending saves, POSTs `/api/anon-session/claim` (which sets username/email/hashed password and flips `is_anonymous` on the _same_ row), then re-runs `signIn("credentials")` for the same user id so the JWT's `isAnonymous` flips. No data moves between users, no merge token exists in this path.
@@ -323,10 +319,10 @@ submit the form; the popup closes only after a successful login or signup.
 
 Merge failure handling (no silent loss): if merge-token capture fails in `handleLogin` while the visitor has notes, the sign-in is aborted with an error so the user retries while still anonymous. If the merge POST itself fails transiently (network/5xx), `restoreSession` re-stashes the token so a page reload retries within the token's 10-minute TTL; a 4xx is permanent (token/anon row invalid) and only shows a warning. Server-side, the merge also carries the visitor's explicitly-set preferences into the real account (per-property, anon wins) — see `lib/db-items`.
 
-`itemSaveStatus` in `itemsAppStore` (`idle | unsaved | saving | saved | error`) drives the header save indicator (`SaveStatusIndicator` in `WorkspaceHeader.tsx`). The save routine owns the status while a request is in flight; otherwise an effect derives it from the draft signature. After a failed save the status stays `error` until the draft changes or a save succeeds.
+`itemSaveStatus` in `itemsAppStore` (`idle | unsaved | saving | saved | error`) drives the sidebar save indicator (`SaveStatusIndicator` in `WorkspaceActions.tsx`). The save routine owns the status while a request is in flight; otherwise an effect derives it from the draft signature. After a failed save the status stays `error` until the draft changes or a save succeeds.
 
 - UI uses **Gravity UI** (`@gravity-ui/uikit`) and **Mantine** (`@mantine/core`). No Tailwind. See the Gravity UI agent skills in `.cursor/skills/`, and the "UI" section below for when to use which.
-- `src/components/ui/FilterablePicker.tsx` is the standard content type, workspace, category, subcategory, status, and tag selector. It owns the value-and-icon trigger, popup, optional create input, and selection behavior. `ItemOptionsPanel` serves both the editor and each sidebar row. It offers workspace, category, subcategory, status, tags, Due, Remind, and Delete. Sidebar changes target the row without activating an editor. In the `note` view, the toolbar also shows category and only shows subcategory and tags when selected. The same picker props serve both places. Do not replace these with native selects or prompt dialogs.
+- `src/components/ui/FilterablePicker.tsx` is the standard content type, workspace, category, subcategory, status, and tag selector. It owns the value-and-icon trigger, popup, optional create input, and selection behavior. `ItemOptionsPanel` serves both the editor and each sidebar row. It offers workspace, category, subcategory, status, tags, Due, Remind, and Delete. Sidebar changes target the row without activating an editor. In the `note` view, the toolbar shows category and status. Subcategory and tags appear when selected. The same picker props serve both places. Do not replace these with native selects or prompt dialogs.
 - Routes are wired through `app/api/_lib/items-app-route-handlers.ts` which maps service calls to HTTP responses. Every data route there goes through `route()`: it resolves the user, answers with `Cache-Control: no-store`, and turns a thrown error into `{ error, code }` (`errorResponse`, with the `ErrorCode` values of `@lib/db-items/contracts/items-app`). A server fault answers `500 internal` and is logged. After a create, update, trash restore, or journal combine, the handler embeds the item once the response is sent (`after()`), so a save never waits on Jina. The client calls these routes with plain `fetch`.
 - Backup routes use `_lib/backup-route-handlers.ts`. Before transfers, flush notes
   and pending preference writes. Restore is additive: refresh bootstrap/cache

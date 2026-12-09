@@ -8,6 +8,7 @@ import {
   Check,
   ClockCounterClockwise,
   Cloud,
+  Plus,
   SidebarSimple,
   User,
   WarningCircle,
@@ -15,7 +16,6 @@ import {
 } from "@phosphor-icons/react"
 import type { UserSummary } from "@lib/db-items"
 import { PasswordResetModal } from "@/components/account/PasswordResetModal"
-import { ViewSwitcher } from "@/components/shell/ViewSwitcher"
 import { itemHeadline } from "@/lib/strings"
 import {
   selectActiveSaveStatus,
@@ -24,7 +24,7 @@ import {
 } from "@/stores/itemsAppStore"
 import type { OpenItemKey } from "@/stores/openItems"
 import type { EmbeddingMaintenanceMode, ItemSaveStatus, TextCaptureFormState } from "@/types/items"
-import styles from "./WorkspaceHeader.module.css"
+import styles from "./WorkspaceActions.module.css"
 import { BackupControls, BackupRestoreModal } from "./BackupControls"
 import { TrashModal } from "./modals/TrashModal"
 import type { ItemRecord, RestoreBackupResponse } from "@lib/db-items/contracts/items-app"
@@ -89,9 +89,9 @@ function RecentItemsMenu({
         aria-expanded={open}
         aria-haspopup="menu"
         title="Recent notes"
-        className={`${styles.headerButton} ${styles.recentButton}`}
+        className={`${styles.actionButton} ${styles.recentButton}`}
       >
-        <ClockCounterClockwise size={18} weight="regular" className={styles.headerIcon} />
+        <ClockCounterClockwise size={18} weight="regular" aria-hidden />
         {hasBackgroundActivity && <span className={styles.recentBadge} aria-hidden />}
       </Button>
 
@@ -99,7 +99,7 @@ function RecentItemsMenu({
         anchorRef={triggerRef}
         open={open}
         onClose={() => setOpen(false)}
-        placement={["bottom-start", "bottom-end"]}
+        placement={["bottom-end", "bottom-start"]}
         offset={6}
       >
         <div className={styles.recentMenu} role="menu" aria-label="Recent notes">
@@ -171,16 +171,16 @@ export interface SignupFields {
   password: string
 }
 
-interface WorkspaceHeaderProps {
+interface WorkspaceActionsProps {
   onDownloadBackup: () => Promise<void>
   onRestoreBackup: (file: File) => Promise<RestoreBackupResponse>
   onItemRestored: (item: ItemRecord) => void
   user: UserSummary
   isAnonymous: boolean
-  resultsListVisible: boolean
   pasteUrlAsMarkdown: boolean
   onPasteUrlAsMarkdownChange: (enabled: boolean) => void
   onAddItem: () => void
+  onCloseDrawer: () => void
   onLogout: () => void
   maxOpenItems: number
   onMaxOpenItemsChange: (value: number) => void
@@ -200,16 +200,16 @@ interface WorkspaceHeaderProps {
   onDismissLoginError: () => void
 }
 
-export function WorkspaceHeader({
+export function WorkspaceActions({
   onDownloadBackup,
   onRestoreBackup,
   onItemRestored,
   user,
   isAnonymous,
-  resultsListVisible,
   pasteUrlAsMarkdown,
   onPasteUrlAsMarkdownChange,
   onAddItem,
+  onCloseDrawer,
   onLogout,
   maxOpenItems,
   onMaxOpenItemsChange,
@@ -227,7 +227,7 @@ export function WorkspaceHeader({
   authPending,
   loginErrorMessage,
   onDismissLoginError,
-}: WorkspaceHeaderProps) {
+}: WorkspaceActionsProps) {
   const userBtnRef = useRef<HTMLButtonElement>(null)
   const [menuOpen, setMenuOpen] = useState(false)
   const [passwordResetOpen, setPasswordResetOpen] = useState(false)
@@ -237,7 +237,6 @@ export function WorkspaceHeader({
   const [signupUsername, setSignupUsername] = useState("")
   const [signupEmail, setSignupEmail] = useState("")
   const [signupPassword, setSignupPassword] = useState("")
-  const setResultsListVisible = useItemsAppStore((state) => state.setResultsListVisible)
   const transferPending = useItemsAppStore((state) => state.backupOperation !== null)
 
   const resetAuthPopupState = () => {
@@ -311,64 +310,47 @@ export function WorkspaceHeader({
   )
 
   return (
-    <div className={styles.headerActions}>
-      <div className={styles.headerBrand}>
-        <span
-          className={styles.headerLogo}
-          onClick={onAddItem}
-          onKeyDown={(event) => {
-            if (event.key === "Enter" || event.key === " ") {
-              event.preventDefault()
-              onAddItem()
-            }
-          }}
-          role="button"
-          tabIndex={0}
-        >
-          jot.new
-        </span>
-        <ViewSwitcher triggerClassName={styles.viewPickerTrigger} />
-        <SaveStatusIndicator />
-        <RecentItemsMenu
-          filingLabelFor={filingLabelFor}
-          onSelect={onSelectOpenItem}
-          onClose={onCloseOpenItem}
-        />
-      </div>
-
-      <span className={styles.headerButtons}>
-        <Button
-          ref={userBtnRef}
-          view="flat"
-          size="m"
-          onClick={() => setMenuOpen((v) => !v)}
-          className={styles.headerButton + " " + styles.headerButtonUser}
-          aria-label="Account menu"
-          aria-expanded={menuOpen}
-        >
-          <User size={18} weight="regular" className={styles.headerIcon} />
-        </Button>
-
-        <Button
-          view="flat"
-          size="m"
-          onClick={() => setResultsListVisible(!resultsListVisible)}
-          aria-label={resultsListVisible ? "Hide notes list" : "Show notes list"}
-          aria-pressed={resultsListVisible}
-          aria-expanded={resultsListVisible}
-          aria-controls="notes-navigation"
-          title={resultsListVisible ? "Hide notes list" : "Show notes list"}
-          className={`${styles.headerButton} ${styles.resultsToggleButton}`}
-        >
-          <SidebarSimple
-            size={18}
-            weight="regular"
-            className={`${styles.headerIcon} ${styles.resultsToggleIcon} ${
-              resultsListVisible ? styles.resultsToggleIconExpanded : ""
-            }`}
-          />
-        </Button>
-      </span>
+    <div className={styles.actions}>
+      <Button
+        view="flat"
+        size="m"
+        onClick={onAddItem}
+        aria-label="Add item"
+        title="Add item"
+        className={styles.actionButton}
+      >
+        <Plus size={16} aria-hidden />
+      </Button>
+      <SaveStatusIndicator />
+      <RecentItemsMenu
+        filingLabelFor={filingLabelFor}
+        onSelect={onSelectOpenItem}
+        onClose={onCloseOpenItem}
+      />
+      <Button
+        ref={userBtnRef}
+        view="flat"
+        size="m"
+        onClick={() => setMenuOpen((v) => !v)}
+        className={styles.actionButton}
+        aria-label="Account menu"
+        aria-haspopup="dialog"
+        aria-expanded={menuOpen}
+      >
+        <User size={18} weight="regular" aria-hidden />
+      </Button>
+      <Button
+        view="flat"
+        size="m"
+        onClick={onCloseDrawer}
+        aria-label="Hide notes list"
+        aria-expanded={true}
+        aria-controls="notes-navigation"
+        title="Hide notes list"
+        className={styles.hideSidebar}
+      >
+        <SidebarSimple size={18} aria-hidden />
+      </Button>
       {passwordResetOpen && (
         <PasswordResetModal
           initialIdentifier={identifier}

@@ -4,6 +4,7 @@ import type { StatusRecord } from "@lib/db-items"
 import { Kanban } from "@phosphor-icons/react"
 import { FilterablePicker } from "@/components/ui/FilterablePicker"
 import type { StatusDraft } from "./draft"
+import styles from "./StatusPicker.module.css"
 
 interface StatusPickerProps {
   draft: StatusDraft
@@ -33,8 +34,7 @@ export function StatusPicker({
   onSelectStatusId,
   onCreateStatus,
 }: StatusPickerProps) {
-  const selectedLabel =
-    statuses.find((status) => status.id === draft.selectedStatusId)?.label ?? "No status"
+  const selectedLabel = statuses.find((status) => status.id === draft.selectedStatusId)?.label
 
   const menu = variant === "menu"
 
@@ -44,8 +44,9 @@ export function StatusPicker({
       triggerLabel={menu ? "Status" : undefined}
       triggerRole={menu ? "menuitem" : undefined}
       triggerIcon={menu ? undefined : <Kanban size={16} weight="regular" aria-hidden />}
-      value={selectedLabel}
-      triggerAriaLabel="Status"
+      triggerClassName={menu ? undefined : selectedLabel ? styles.selected : styles.empty}
+      value={selectedLabel ?? (menu ? "No status" : null)}
+      triggerAriaLabel={`Status, ${selectedLabel ?? "no status"}`}
       listboxAriaLabel="Status options"
       options={[{ id: "", label: "No status" }, ...statuses]}
       selectedIds={[draft.selectedStatusId ?? ""]}

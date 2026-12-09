@@ -1,0 +1,14 @@
+.empty {
+  --picker-background: var(--g-color-base-generic);
+  --picker-color: var(--g-color-text-secondary);
+  --picker-hover-background: var(--g-color-base-generic-hover);
+  --picker-hover-color: var(--g-color-text-primary);
+}
+
+.selected {
+  --picker-border: transparent;
+  --picker-background: var(--g-color-base-brand);
+  --picker-color: var(--g-color-text-brand-contrast);
+  --picker-hover-background: var(--g-color-base-brand-hover);
+  --picker-hover-color: var(--g-color-text-brand-contrast);
+}

@@ -18,7 +18,7 @@
   font: inherit;
   line-height: inherit;
   text-align: right;
-  color: var(--g-color-text-link);
+  color: var(--picker-color, var(--g-color-text-link));
 }
 
 .trigger .triggerValue {
@@ -28,7 +28,7 @@
 
 .trigger:hover,
 .trigger:hover .triggerValue {
-  color: var(--g-color-text-link-hover, #7abaff);
+  color: var(--picker-hover-color, var(--g-color-text-link-hover, #7abaff));
 }
 
 .trigger:focus-visible {
@@ -68,10 +68,6 @@
   line-height: 0;
 }
 
-.trigger[data-caret-position="end"] .caret {
-  order: 1;
-}
-
 .inline {
   flex: 0 1 auto;
 }
@@ -80,19 +76,23 @@
   box-sizing: border-box;
   height: 28px;
   padding: 0 6px;
-  border: 1px solid var(--g-color-line-generic);
+  border: 1px solid var(--picker-border, var(--g-color-line-generic));
   border-radius: 9999px;
-  color: var(--g-color-text-link);
+  background: var(--picker-background, transparent);
   font-size: 1rem;
   line-height: 1.25;
 }
 
 .inline .trigger:hover {
-  color: var(--g-color-text-link-hover, #7abaff);
+  background: var(--picker-hover-background, var(--picker-background, transparent));
 }
 
 .prominent {
   flex: 0 1 auto;
+}
+
+.prominent .triggerLabel {
+  color: var(--g-color-text-secondary);
 }
 
 .prominent .trigger {

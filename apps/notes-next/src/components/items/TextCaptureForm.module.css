@@ -28,7 +28,7 @@
   align-items: end;
   justify-content: end;
   min-height: 32px;
-  margin: 0 0.95rem 0 0;
+  margin-inline-end: var(--notes-navigation-inset, 0.95rem);
   gap: 16px;
   flex: 0 0 auto;
 }

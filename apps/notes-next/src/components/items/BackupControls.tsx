@@ -7,7 +7,7 @@ import type { RestoreBackupResponse, UserBackup } from "@lib/db-items/contracts/
 import { parseUserBackup, USER_BACKUP_MAX_BYTES } from "@lib/db-items/contracts/user-backup"
 import { getErrorMessage } from "@/lib/api"
 import { useItemsAppStore } from "@/stores/itemsAppStore"
-import styles from "./WorkspaceHeader.module.css"
+import styles from "./WorkspaceActions.module.css"
 
 export function BackupControls({
   isAnonymous,
