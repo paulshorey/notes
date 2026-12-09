@@ -244,7 +244,7 @@ export function AppShell({ children }: { children: ReactNode }) {
             onClick={openDrawer}
           >
             <Button.Icon>
-              <List size={20} aria-hidden />
+              <List className={styles.showSidebarIcon} size={20} aria-hidden />
             </Button.Icon>
           </Button>
         )}

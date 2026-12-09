@@ -83,9 +83,14 @@
   .content .showSidebar {
     position: absolute;
     z-index: 10;
-    inset-block-start: calc(12px + env(safe-area-inset-top, 0px));
+    inset-block-start: 4px;
     inset-inline-end: 8px;
     display: inline-flex;
+  }
+
+  .showSidebarIcon {
+    /* Lower the icon while keeping the button clear of the editor controls. */
+    transform: translateY(4px);
   }
 
   .content .sidebarToggle {
