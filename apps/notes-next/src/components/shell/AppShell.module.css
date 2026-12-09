@@ -83,7 +83,7 @@
   .content .showSidebar {
     position: absolute;
     z-index: 10;
-    inset-block-start: 4px;
+    inset-block-start: calc(12px + env(safe-area-inset-top, 0px));
     inset-inline-end: 8px;
     display: inline-flex;
   }
