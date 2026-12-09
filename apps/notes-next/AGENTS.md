@@ -78,7 +78,7 @@ src/                        — non-route code (import with "@/..." alias)
       AppShell.module.css   — shell layout CSS module
       ViewSwitcher.tsx      — sidebar picker for the registered views
     items/                  — components shared by the shell and the views
-      WorkspaceActions.tsx      — sidebar add, save status, recent notes, and account controls
+      WorkspaceActions.tsx      — sidebar add, recent notes, and account controls
       FeedbackNotifications.tsx
       ResultsColumn.tsx     — notes sidebar (categories, tags, note actions)
       ItemResultsList.tsx
@@ -213,8 +213,8 @@ between views, so the session, the open-item ring, and pending saves carry acros
 - All database access and embedding logic is in `@lib/db-items`. API routes call `itemsAppService` from `@lib/db-items/services/items-app` — no SQL or Jina calls in this package.
 - Use Zustand stores under `src/stores/` for app-wide UI state. Prefer store actions/selectors over passing state and callbacks through multiple component layers.
 
-The content-type and workspace pickers sit above the workspace actions and navigation
-accordions in the right sidebar. Up to 720px, navigation is a collapsed right drawer
+The right sidebar starts with the workspace actions, followed by the content-type
+picker, workspace picker, and navigation accordions. Up to 720px, navigation is a collapsed right drawer
 with a standalone opener at the top right and a close action inside the drawer.
 Above 720px navigation is a visible, resizable right column.
 `useSidebarDrawer` synchronizes the store when crossing this boundary and preserves
@@ -319,7 +319,7 @@ submit the form; the popup closes only after a successful login or signup.
 
 Merge failure handling (no silent loss): if merge-token capture fails in `handleLogin` while the visitor has notes, the sign-in is aborted with an error so the user retries while still anonymous. If the merge POST itself fails transiently (network/5xx), `restoreSession` re-stashes the token so a page reload retries within the token's 10-minute TTL; a 4xx is permanent (token/anon row invalid) and only shows a warning. Server-side, the merge also carries the visitor's explicitly-set preferences into the real account (per-property, anon wins) — see `lib/db-items`.
 
-`itemSaveStatus` in `itemsAppStore` (`idle | unsaved | saving | saved | error`) drives the sidebar save indicator (`SaveStatusIndicator` in `WorkspaceActions.tsx`). The save routine owns the status while a request is in flight; otherwise an effect derives it from the draft signature. After a failed save the status stays `error` until the draft changes or a save succeeds.
+`itemSaveStatus` in `itemsAppStore` (`idle | unsaved | saving | saved | error`) drives the floating save indicator in `TextCaptureForm.tsx`. The save routine owns the status while a request is in flight; otherwise an effect derives it from the draft signature. After a failed save the status stays `error` until the draft changes or a save succeeds.
 
 - UI uses **Gravity UI** (`@gravity-ui/uikit`) and **Mantine** (`@mantine/core`). No Tailwind. See the Gravity UI agent skills in `.cursor/skills/`, and the "UI" section below for when to use which.
 - `src/components/ui/FilterablePicker.tsx` is the standard content type, workspace, category, subcategory, status, and tag selector. It owns the value-and-icon trigger, popup, optional create input, and selection behavior. `ItemOptionsPanel` serves both the editor and each sidebar row. It offers workspace, category, subcategory, status, tags, Due, Remind, and Delete. Sidebar changes target the row without activating an editor. In the `note` view, the toolbar shows category and status. Subcategory and tags appear when selected. The same picker props serve both places. Do not replace these with native selects or prompt dialogs.

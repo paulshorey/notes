@@ -1,8 +1,18 @@
 "use client"
 
-import { Button, Popup } from "@gravity-ui/uikit"
+import { Button, Popup, Spin } from "@gravity-ui/uikit"
+import { VisuallyHidden } from "@mantine/core"
 import { FilterablePicker } from "@/components/ui/FilterablePicker"
-import { DotsThree, FolderOpen, FolderSimple, Plus, Tag, X } from "@phosphor-icons/react"
+import {
+  Check,
+  DotsThree,
+  FolderOpen,
+  FolderSimple,
+  Plus,
+  Tag,
+  WarningCircle,
+  X,
+} from "@phosphor-icons/react"
 import { type Dispatch, type SetStateAction, useRef, useState } from "react"
 import { useItemPickers, type ItemPickerProps } from "./useItemPickers"
 import { ItemOptionsPanel } from "./ItemOptionsPanel"
@@ -12,6 +22,8 @@ import { ScheduleField, isScheduleFieldExpanded } from "@/capabilities/schedule/
 import type { EditorPart } from "@/views/registry"
 import { StatusPicker } from "@/capabilities/status/StatusPicker"
 import { TextEditorControl } from "@/capabilities/text/TextEditorControl"
+import { SAVE_STATUS_LABELS } from "@/constants/items"
+import { selectActiveSaveStatus, useItemsAppStore } from "@/stores/itemsAppStore"
 import styles from "./TextCaptureForm.module.css"
 
 interface TextCaptureFormProps extends ItemPickerProps {
@@ -40,6 +52,20 @@ interface TextCaptureFormProps extends ItemPickerProps {
 }
 
 const NOTE_PARTS: readonly EditorPart[] = ["filing", "tags"]
+
+function SaveStatusIndicator() {
+  const status = useItemsAppStore(selectActiveSaveStatus)
+  const label = status === "idle" || status === "unsaved" ? "" : SAVE_STATUS_LABELS[status]
+
+  return (
+    <div className={styles.saveIndicator} data-status={label ? status : undefined} role="status">
+      <VisuallyHidden>{label}</VisuallyHidden>
+      {status === "saving" && <Spin size="xs" aria-hidden />}
+      {status === "saved" && <Check size={16} weight="bold" aria-hidden />}
+      {status === "error" && <WarningCircle size={16} weight="bold" aria-hidden />}
+    </div>
+  )
+}
 
 export function TextCaptureForm({
   form,
@@ -122,6 +148,7 @@ export function TextCaptureForm({
 
   return (
     <section className={styles.formColumn}>
+      <SaveStatusIndicator />
       {/* Notes save in the background, so there is no submit action. Enter in a
           date field would otherwise implicitly submit and reload the page. */}
       <form className={styles.form} onSubmit={(event) => event.preventDefault()}>

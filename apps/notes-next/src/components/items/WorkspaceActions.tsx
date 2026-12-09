@@ -2,66 +2,22 @@
 
 import type { FormEvent } from "react"
 import { useRef, useState } from "react"
-import { Button, Checkbox, Popup, Select, Spin, Text, TextInput } from "@gravity-ui/uikit"
+import { Button, Checkbox, Popup, Select, Text, TextInput } from "@gravity-ui/uikit"
 import { Notification } from "@mantine/core"
-import {
-  Check,
-  ClockCounterClockwise,
-  Cloud,
-  Plus,
-  SidebarSimple,
-  User,
-  WarningCircle,
-  X,
-} from "@phosphor-icons/react"
+import { ClockCounterClockwise, Plus, SidebarSimple, User, X } from "@phosphor-icons/react"
 import type { UserSummary } from "@lib/db-items"
 import { PasswordResetModal } from "@/components/account/PasswordResetModal"
+import { SAVE_STATUS_LABELS } from "@/constants/items"
 import { itemHeadline } from "@/lib/strings"
-import {
-  selectActiveSaveStatus,
-  selectHasBackgroundSaveActivity,
-  useItemsAppStore,
-} from "@/stores/itemsAppStore"
+import { selectHasBackgroundSaveActivity, useItemsAppStore } from "@/stores/itemsAppStore"
 import type { OpenItemKey } from "@/stores/openItems"
-import type { EmbeddingMaintenanceMode, ItemSaveStatus, TextCaptureFormState } from "@/types/items"
+import type { EmbeddingMaintenanceMode, TextCaptureFormState } from "@/types/items"
 import styles from "./WorkspaceActions.module.css"
 import { BackupControls, BackupRestoreModal } from "./BackupControls"
 import { TrashModal } from "./modals/TrashModal"
 import type { ItemRecord, RestoreBackupResponse } from "@lib/db-items/contracts/items-app"
 
 const OPEN_ITEMS_CHOICES = [1, 3, 5, 10, 15, 20, 25]
-
-const SAVE_STATUS_LABELS: Record<ItemSaveStatus, string> = {
-  idle: "Ready to save",
-  unsaved: "Unsaved changes",
-  saving: "Saving…",
-  saved: "All changes saved",
-  error: "Could not save — retrying",
-}
-
-function SaveStatusIndicator() {
-  const saveStatus = useItemsAppStore(selectActiveSaveStatus)
-
-  const label = SAVE_STATUS_LABELS[saveStatus]
-
-  return (
-    <span
-      className={styles.saveIndicator}
-      data-status={saveStatus}
-      role="status"
-      aria-live="polite"
-      title={label}
-      aria-label={label}
-    >
-      {saveStatus === "saving" && <Spin size="xs" />}
-      {saveStatus === "saved" && <Check size={14} weight="bold" aria-hidden />}
-      {(saveStatus === "idle" || saveStatus === "unsaved") && (
-        <Cloud size={15} weight="regular" aria-hidden />
-      )}
-      {saveStatus === "error" && <WarningCircle size={15} weight="bold" aria-hidden />}
-    </span>
-  )
-}
 
 function RecentItemsMenu({
   filingLabelFor,
@@ -321,7 +277,6 @@ export function WorkspaceActions({
       >
         <Plus size={16} aria-hidden />
       </Button>
-      <SaveStatusIndicator />
       <RecentItemsMenu
         filingLabelFor={filingLabelFor}
         onSelect={onSelectOpenItem}
