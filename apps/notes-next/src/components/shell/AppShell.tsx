@@ -307,7 +307,7 @@ export function AppShell({ children }: { children: ReactNode }) {
                     onClick={phoneSidebarCollapsed ? openDrawer : closeDrawer}
                     aria-label={toggleLabel}
                     aria-expanded={resultsListVisible}
-                    aria-controls="notes-navigation-body"
+                    aria-controls={phoneMode ? "notes-navigation-body" : "notes-navigation"}
                     title={toggleLabel}
                     className={styles.sidebarToggle}
                   >

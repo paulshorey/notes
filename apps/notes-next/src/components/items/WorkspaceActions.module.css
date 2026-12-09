@@ -10,18 +10,24 @@
   color: var(--g-color-text-secondary);
 }
 
-@media (max-width: 600px) {
-  .actionButton {
-    --g-button-height: 44px;
-  }
-}
-
 .userMenu {
   display: flex;
   flex-direction: column;
   gap: 6px;
   padding: 12px 14px;
   min-width: 180px;
+}
+
+@media (max-width: 600px) {
+  .actionButton {
+    --g-button-height: 44px;
+  }
+
+  .userMenu {
+    /* Leave room for the action row, popup offset, and bottom safe area. */
+    max-height: calc(90dvh - 56px - env(safe-area-inset-bottom, 0px));
+    overflow-y: auto;
+  }
 }
 
 .userMenuSection {
