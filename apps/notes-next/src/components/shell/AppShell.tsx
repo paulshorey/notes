@@ -4,7 +4,7 @@ import { useRouter } from "next/navigation"
 import { isKind } from "@lib/db-items/contracts/item-kinds"
 import { type KeyboardEvent, type ReactNode, useLayoutEffect, useRef } from "react"
 import { Button, Text } from "@gravity-ui/uikit"
-import { SidebarSimple } from "@phosphor-icons/react"
+import { List, SidebarSimple } from "@phosphor-icons/react"
 import { itemsSelectionPath, readItemsUrlSelection } from "@/lib/itemsUrlSelection"
 import { FeedbackNotifications } from "@/components/items/FeedbackNotifications"
 import { ResultsColumn } from "@/components/items/ResultsColumn"
@@ -94,6 +94,7 @@ export function AppShell({ children }: { children: ReactNode }) {
     openDeleteTag,
     openEditTag,
     openItemIds,
+    phoneMode,
     password,
     pasteUrlAsMarkdown,
     preferredResultsColumnWidth,
@@ -131,16 +132,29 @@ export function AppShell({ children }: { children: ReactNode }) {
   )
   const sidebarRef = useRef<HTMLElement>(null)
   const showSidebarRef = useRef<HTMLButtonElement>(null)
+  const sidebarToggleRef = useRef<HTMLButtonElement>(null)
   const drawerFocusTarget = useRef<"sidebar" | "opener" | null>(null)
 
   useLayoutEffect(() => {
     const target = drawerFocusTarget.current
     drawerFocusTarget.current = null
-    if (target === "sidebar" && resultsListVisible)
-      sidebarRef.current?.focus({ preventScroll: true })
-    if (target === "opener" && !resultsListVisible)
-      showSidebarRef.current?.focus({ preventScroll: true })
-  }, [resultsListVisible])
+    if (target === "sidebar" && resultsListVisible) {
+      const sidebarTarget = phoneMode ? sidebarToggleRef.current : sidebarRef.current
+      sidebarTarget?.focus({ preventScroll: true })
+    }
+    if (target === "opener" && !resultsListVisible) {
+      const opener = phoneMode ? sidebarToggleRef.current : showSidebarRef.current
+      opener?.focus({ preventScroll: true })
+    }
+  }, [phoneMode, resultsListVisible])
+
+  const openDrawer = () => {
+    drawerFocusTarget.current = "sidebar"
+    setResultsListVisible(true)
+  }
+
+  const phoneSidebarCollapsed = phoneMode && !resultsListVisible
+  const toggleLabel = phoneSidebarCollapsed ? "Show notes list" : "Hide notes list"
 
   const closeDrawer = () => {
     drawerFocusTarget.current = "opener"
@@ -217,7 +231,7 @@ export function AppShell({ children }: { children: ReactNode }) {
           {children}
         </div>
 
-        {!resultsListVisible && (
+        {drawerMode && !phoneMode && !resultsListVisible && (
           <Button
             ref={showSidebarRef}
             view="normal"
@@ -227,10 +241,7 @@ export function AppShell({ children }: { children: ReactNode }) {
             aria-expanded={false}
             aria-controls="notes-navigation"
             title="Show notes list"
-            onClick={() => {
-              drawerFocusTarget.current = "sidebar"
-              setResultsListVisible(true)
-            }}
+            onClick={openDrawer}
           >
             <SidebarSimple size={18} aria-hidden />
           </Button>
@@ -269,46 +280,67 @@ export function AppShell({ children }: { children: ReactNode }) {
 
         <ResultsColumn
           visible={resultsListVisible}
+          showCollapsedActions={phoneMode}
           columnStyle={resultsColumnStyle}
           navigationRef={sidebarRef}
           onKeyDown={handleDrawerKeyDown}
           workspaceId={activeWorkspaceId}
+          actions={
+            <WorkspaceActions
+              onDownloadBackup={handleDownloadBackup}
+              onRestoreBackup={handleRestoreBackup}
+              onItemRestored={handleItemRestored}
+              user={user}
+              isAnonymous={authSession?.user?.isAnonymous ?? false}
+              pasteUrlAsMarkdown={pasteUrlAsMarkdown}
+              onPasteUrlAsMarkdownChange={handlePasteUrlAsMarkdownChange}
+              onAddItem={() => {
+                handleCancelEdit()
+                closeIfDrawer()
+              }}
+              drawerToggle={
+                drawerMode && (
+                  <Button
+                    ref={sidebarToggleRef}
+                    view="flat"
+                    size="m"
+                    onClick={phoneSidebarCollapsed ? openDrawer : closeDrawer}
+                    aria-label={toggleLabel}
+                    aria-expanded={resultsListVisible}
+                    aria-controls="notes-navigation-body"
+                    title={toggleLabel}
+                    className={styles.sidebarToggle}
+                  >
+                    <Button.Icon>
+                      <List size={20} aria-hidden />
+                    </Button.Icon>
+                  </Button>
+                )
+              }
+              onLogout={handleLogout}
+              maxOpenItems={maxOpenItems}
+              onMaxOpenItemsChange={handleMaxOpenItemsChange}
+              filingLabelFor={filingLabelFor}
+              onSelectOpenItem={(key) => {
+                activateEntryInStore(key)
+                closeIfDrawer()
+              }}
+              onCloseOpenItem={handleCloseOpenItem}
+              embeddingMaintenancePending={embeddingMaintenancePending}
+              onRunEmbeddingMaintenance={(mode) => void handleRunEmbeddingMaintenance(mode)}
+              identifier={identifier}
+              password={password}
+              onIdentifierChange={setIdentifier}
+              onPasswordChange={setPassword}
+              onLoginSubmit={handleLogin}
+              onSignupSubmit={handleSignup}
+              authPending={authPending}
+              loginErrorMessage={authPending ? null : errorMessage}
+              onDismissLoginError={() => setErrorMessage(null)}
+            />
+          }
           controls={
             <>
-              <WorkspaceActions
-                onDownloadBackup={handleDownloadBackup}
-                onRestoreBackup={handleRestoreBackup}
-                onItemRestored={handleItemRestored}
-                user={user}
-                isAnonymous={authSession?.user?.isAnonymous ?? false}
-                pasteUrlAsMarkdown={pasteUrlAsMarkdown}
-                onPasteUrlAsMarkdownChange={handlePasteUrlAsMarkdownChange}
-                onAddItem={() => {
-                  handleCancelEdit()
-                  closeIfDrawer()
-                }}
-                onCloseDrawer={closeDrawer}
-                onLogout={handleLogout}
-                maxOpenItems={maxOpenItems}
-                onMaxOpenItemsChange={handleMaxOpenItemsChange}
-                filingLabelFor={filingLabelFor}
-                onSelectOpenItem={(key) => {
-                  activateEntryInStore(key)
-                  closeIfDrawer()
-                }}
-                onCloseOpenItem={handleCloseOpenItem}
-                embeddingMaintenancePending={embeddingMaintenancePending}
-                onRunEmbeddingMaintenance={(mode) => void handleRunEmbeddingMaintenance(mode)}
-                identifier={identifier}
-                password={password}
-                onIdentifierChange={setIdentifier}
-                onPasswordChange={setPassword}
-                onLoginSubmit={handleLogin}
-                onSignupSubmit={handleSignup}
-                authPending={authPending}
-                loginErrorMessage={authPending ? null : errorMessage}
-                onDismissLoginError={() => setErrorMessage(null)}
-              />
               <ViewSwitcher
                 triggerClassName={styles.sidebarPickerTrigger}
                 onChange={closeIfDrawer}

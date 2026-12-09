@@ -68,9 +68,11 @@ export interface StatusItemGroup {
 
 interface ResultsColumnProps {
   visible: boolean
+  showCollapsedActions: boolean
   columnStyle: CSSProperties
   navigationRef: RefObject<HTMLElement | null>
   onKeyDown: (event: KeyboardEvent<HTMLElement>) => void
+  actions: ReactNode
   controls: ReactNode
   workspaceId: number | null
   tags: TagRecord[]
@@ -108,9 +110,11 @@ interface ResultsColumnProps {
 
 export function ResultsColumn({
   visible,
+  showCollapsedActions,
   columnStyle,
   navigationRef,
   onKeyDown,
+  actions,
   controls,
   workspaceId,
   tags,
@@ -305,11 +309,12 @@ export function ResultsColumn({
         aria-label="Notes navigation"
         className={styles.resultsColumn}
         style={columnStyle}
-        inert={!visible}
+        inert={!visible && !showCollapsedActions}
         tabIndex={-1}
         onKeyDown={onKeyDown}
       >
-        <div className={styles.itemResults}>
+        <div className={styles.actions}>{actions}</div>
+        <div id="notes-navigation-body" className={styles.itemResults} inert={!visible}>
           <div className={styles.controls}>{controls}</div>
           <AccordionSection
             id="categories"

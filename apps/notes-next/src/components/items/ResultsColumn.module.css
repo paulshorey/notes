@@ -38,14 +38,20 @@
   overflow: hidden;
 }
 
+.actions {
+  flex: 0 0 auto;
+  padding: 8px 10px 0 0;
+}
+
 .controls {
   display: flex;
   flex: 0 0 auto;
   flex-direction: column;
   gap: 6px;
-  padding: 8px 10px 4px 0;
+  padding: 6px 10px 4px 0;
 }
 
+.actions button:focus-visible,
 .controls button:focus-visible {
   outline-offset: -2px;
 }
@@ -447,7 +453,7 @@
   opacity: 1;
 }
 
-@media (max-width: 720px) {
+@media (max-width: 1024px) {
   .resultsColumnShell,
   .resultsColumnShellCollapsed {
     position: absolute;
@@ -471,6 +477,7 @@
     transition: none;
   }
 
+  .actions,
   .controls,
   .accordionSection {
     padding-inline-start: 10px;
@@ -486,10 +493,72 @@
   }
 }
 
+@media (max-width: 600px) {
+  .resultsColumnShell,
+  .resultsColumnShellCollapsed {
+    top: auto;
+    left: 0;
+    width: 100%;
+    height: 90%;
+    overflow: hidden;
+    border-radius: 12px 12px 0 0;
+    background: var(--g-color-base-float);
+    transform: translateY(calc(100% - var(--notes-sidebar-peek-height)));
+  }
+
+  .resultsColumnShellOpen {
+    transform: translateY(0);
+  }
+
+  .resultsColumn {
+    background: transparent;
+  }
+
+  .resultsColumnShellCollapsed .resultsColumn {
+    visibility: visible;
+    transition: none;
+  }
+
+  .actions {
+    display: flex;
+    min-height: var(--notes-sidebar-action-height);
+    flex-direction: column;
+    justify-content: center;
+    padding: 0 10px;
+  }
+
+  .itemResults {
+    overflow-y: auto;
+    overscroll-behavior: contain;
+  }
+
+  .resultsColumnShellCollapsed .itemResults {
+    visibility: hidden;
+    transition: visibility 0s 0.4s;
+  }
+
+  .accordionSectionExpanded,
+  .accordionSectionExpanded > .accordionContent {
+    flex: 0 0 auto;
+    overflow: visible;
+  }
+
+  .categoryResults,
+  .categoryResultsScroll {
+    max-height: none;
+    overflow: visible;
+  }
+
+  .categoryResultsFade {
+    display: none;
+  }
+}
+
 @media (prefers-reduced-motion: reduce) {
   .resultsColumnShell,
   .resultsColumnShellCollapsed,
   .resultsColumnShellCollapsed .resultsColumn,
+  .resultsColumnShellCollapsed .itemResults,
   .accordionHeadingIcon,
   .categoryCaret {
     transition: none;

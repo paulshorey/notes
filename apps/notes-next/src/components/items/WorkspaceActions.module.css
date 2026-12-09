@@ -5,23 +5,14 @@
 }
 
 .actionButton {
-  flex: 0 0 32px;
-  width: 32px;
-  height: 32px;
-}
-
-.actionButton {
+  --g-button-height: 32px;
+  flex: 0 0 var(--g-button-height);
   color: var(--g-color-text-secondary);
 }
 
-.actions .hideSidebar {
-  display: none;
-  margin-inline-start: auto;
-}
-
-@media (max-width: 720px) {
-  .actions .hideSidebar {
-    display: inline-flex;
+@media (max-width: 600px) {
+  .actionButton {
+    --g-button-height: 44px;
   }
 }
 
