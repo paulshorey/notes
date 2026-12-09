@@ -129,15 +129,17 @@
   .page {
     --notes-sidebar-action-height: 48px;
     --notes-sidebar-picker-row-height: 44px;
+    --notes-sidebar-top-inset: env(safe-area-inset-top, 0px);
     --notes-sidebar-peek-height: calc(
       var(--notes-sidebar-action-height) + var(--notes-sidebar-picker-row-height) +
-        env(safe-area-inset-bottom, 0px)
+        var(--notes-sidebar-top-inset)
     );
   }
 
   .editorColumn {
     --notes-navigation-inset: initial;
-    margin-block-end: var(--notes-sidebar-peek-height);
+    margin-block-start: var(--notes-sidebar-peek-height);
+    margin-block-end: env(safe-area-inset-bottom, 0px);
   }
 
   .content .showSidebar {

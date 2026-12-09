@@ -68,7 +68,7 @@ export interface StatusItemGroup {
 
 interface ResultsColumnProps {
   visible: boolean
-  showCollapsedControls: boolean
+  phoneMode: boolean
   columnStyle: CSSProperties
   navigationRef: RefObject<HTMLElement | null>
   onKeyDown: (event: KeyboardEvent<HTMLElement>) => void
@@ -111,7 +111,7 @@ interface ResultsColumnProps {
 
 export function ResultsColumn({
   visible,
-  showCollapsedControls,
+  phoneMode,
   columnStyle,
   navigationRef,
   onKeyDown,
@@ -299,6 +299,9 @@ export function ResultsColumn({
     />
   )
 
+  const contentPickerRow = <div className={styles.contentPicker}>{contentPicker}</div>
+  const workspacePickerRow = <div className={styles.workspacePicker}>{workspacePicker}</div>
+
   return (
     <div
       className={`${styles.resultsColumnShell} ${
@@ -311,14 +314,20 @@ export function ResultsColumn({
         aria-label="Notes navigation"
         className={styles.resultsColumn}
         style={columnStyle}
-        inert={!visible && !showCollapsedControls}
+        inert={!visible && !phoneMode}
         tabIndex={-1}
         onKeyDown={onKeyDown}
       >
+        {phoneMode && (
+          <div className={styles.phonePickers}>
+            {contentPickerRow}
+            {workspacePickerRow}
+          </div>
+        )}
         <div className={styles.actions}>{actions}</div>
-        <div className={styles.contentPicker}>{contentPicker}</div>
+        {!phoneMode && contentPickerRow}
         <div id="notes-navigation-body" className={styles.itemResults} inert={!visible}>
-          <div className={styles.workspacePicker}>{workspacePicker}</div>
+          {!phoneMode && workspacePickerRow}
           <AccordionSection
             id="categories"
             title="Categories"

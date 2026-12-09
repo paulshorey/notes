@@ -282,7 +282,7 @@ export function AppShell({ children }: { children: ReactNode }) {
 
         <ResultsColumn
           visible={resultsListVisible}
-          showCollapsedControls={phoneMode}
+          phoneMode={phoneMode}
           columnStyle={resultsColumnStyle}
           navigationRef={sidebarRef}
           onKeyDown={handleDrawerKeyDown}
