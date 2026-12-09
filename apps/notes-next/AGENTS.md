@@ -213,13 +213,15 @@ between views, so the session, the open-item ring, and pending saves carry acros
 - All database access and embedding logic is in `@lib/db-items`. API routes call `itemsAppService` from `@lib/db-items/services/items-app` — no SQL or Jina calls in this package.
 - Use Zustand stores under `src/stores/` for app-wide UI state. Prefer store actions/selectors over passing state and callbacks through multiple component layers.
 
-The right sidebar starts with the workspace actions, followed by the content-type
-picker, workspace picker, and navigation accordions. Up to 720px, navigation is a collapsed right drawer
-with a standalone opener at the top right and a close action inside the drawer.
-Above 720px navigation is a visible, resizable right column.
-`useSidebarDrawer` synchronizes the store when crossing this boundary and preserves
-visibility when resizing within a layout. Keep `SIDEBAR_OVERLAY_MEDIA_QUERY` in
-`src/constants/items.ts` aligned with the notes CSS modules.
+The sidebar starts with the workspace actions, followed by the content-type picker,
+workspace picker, and navigation accordions. Above 1024px it is a visible, resizable
+right column. From 601px through 1024px it opens as a right drawer from the top-right
+button. Up to 600px the sidebar slides up from the bottom. Its action row stays
+visible in both states, and the expanded body scrolls below that row. The hamburger
+inside the drawer and a click on the backdrop close either overlay.
+`useSidebarDrawer` keeps the open state when switching between the two overlay
+layouts and applies their closed default when entering from desktop. Keep the
+media queries in `src/constants/items.ts` aligned with the navigation CSS modules.
 
 ## Startup and service worker
 

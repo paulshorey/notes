@@ -79,7 +79,7 @@ export function useWorkspaceState() {
   // editor included — on every keystroke in any entry.
   const resultsListVisible = useItemsAppStore((state) => state.resultsListVisible)
 
-  const { drawerMode, closeIfDrawer } = useSidebarDrawer()
+  const { drawerMode, phoneMode, closeIfDrawer } = useSidebarDrawer()
 
   const setResultsListVisible = useItemsAppStore((state) => state.setResultsListVisible)
 
@@ -318,6 +318,7 @@ export function useWorkspaceState() {
     fallbackTagId,
     resultsListVisible,
     drawerMode,
+    phoneMode,
     closeIfDrawer,
     setResultsListVisible,
     selectedTagId,

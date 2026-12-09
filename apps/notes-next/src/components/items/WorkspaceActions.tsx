@@ -1,10 +1,10 @@
 "use client"
 
-import type { FormEvent } from "react"
+import type { FormEvent, ReactNode } from "react"
 import { useRef, useState } from "react"
 import { Button, Checkbox, Popup, Select, Text, TextInput } from "@gravity-ui/uikit"
 import { Notification } from "@mantine/core"
-import { ClockCounterClockwise, Plus, SidebarSimple, User, X } from "@phosphor-icons/react"
+import { ClockCounterClockwise, Plus, User, X } from "@phosphor-icons/react"
 import type { UserSummary } from "@lib/db-items"
 import { PasswordResetModal } from "@/components/account/PasswordResetModal"
 import { SAVE_STATUS_LABELS } from "@/constants/items"
@@ -47,15 +47,17 @@ function RecentItemsMenu({
         title="Recent notes"
         className={`${styles.actionButton} ${styles.recentButton}`}
       >
-        <ClockCounterClockwise size={18} weight="regular" aria-hidden />
-        {hasBackgroundActivity && <span className={styles.recentBadge} aria-hidden />}
+        <Button.Icon>
+          <ClockCounterClockwise size={18} weight="regular" aria-hidden />
+          {hasBackgroundActivity && <span className={styles.recentBadge} aria-hidden />}
+        </Button.Icon>
       </Button>
 
       <Popup
         anchorRef={triggerRef}
         open={open}
         onClose={() => setOpen(false)}
-        placement={["bottom-end", "bottom-start"]}
+        placement={["bottom-end", "bottom-start", "top-end", "top-start"]}
         offset={6}
       >
         <div className={styles.recentMenu} role="menu" aria-label="Recent notes">
@@ -136,7 +138,7 @@ interface WorkspaceActionsProps {
   pasteUrlAsMarkdown: boolean
   onPasteUrlAsMarkdownChange: (enabled: boolean) => void
   onAddItem: () => void
-  onCloseDrawer: () => void
+  drawerToggle?: ReactNode
   onLogout: () => void
   maxOpenItems: number
   onMaxOpenItemsChange: (value: number) => void
@@ -165,7 +167,7 @@ export function WorkspaceActions({
   pasteUrlAsMarkdown,
   onPasteUrlAsMarkdownChange,
   onAddItem,
-  onCloseDrawer,
+  drawerToggle,
   onLogout,
   maxOpenItems,
   onMaxOpenItemsChange,
@@ -275,7 +277,9 @@ export function WorkspaceActions({
         title="Add item"
         className={styles.actionButton}
       >
-        <Plus size={16} aria-hidden />
+        <Button.Icon>
+          <Plus size={16} aria-hidden />
+        </Button.Icon>
       </Button>
       <RecentItemsMenu
         filingLabelFor={filingLabelFor}
@@ -292,20 +296,11 @@ export function WorkspaceActions({
         aria-haspopup="dialog"
         aria-expanded={menuOpen}
       >
-        <User size={18} weight="regular" aria-hidden />
+        <Button.Icon>
+          <User size={18} weight="regular" aria-hidden />
+        </Button.Icon>
       </Button>
-      <Button
-        view="flat"
-        size="m"
-        onClick={onCloseDrawer}
-        aria-label="Hide notes list"
-        aria-expanded={true}
-        aria-controls="notes-navigation"
-        title="Hide notes list"
-        className={styles.hideSidebar}
-      >
-        <SidebarSimple size={18} aria-hidden />
-      </Button>
+      {drawerToggle}
       {passwordResetOpen && (
         <PasswordResetModal
           initialIdentifier={identifier}
@@ -320,7 +315,12 @@ export function WorkspaceActions({
         />
       )}
       {trashOpen && <TrashModal onClose={() => setTrashOpen(false)} onRestored={onItemRestored} />}
-      <Popup anchorRef={userBtnRef} open={menuOpen} onClose={closeAuthMenu} placement="bottom-end">
+      <Popup
+        anchorRef={userBtnRef}
+        open={menuOpen}
+        onClose={closeAuthMenu}
+        placement={["bottom-end", "top-end"]}
+      >
         <div className={styles.userMenu}>
           {pasteUrlPreference}
           {openItemsPreference}

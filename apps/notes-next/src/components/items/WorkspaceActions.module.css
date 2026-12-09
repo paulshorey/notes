@@ -5,24 +5,9 @@
 }
 
 .actionButton {
-  flex: 0 0 32px;
-  width: 32px;
-  height: 32px;
-}
-
-.actionButton {
+  --g-button-height: 32px;
+  flex: 0 0 var(--g-button-height);
   color: var(--g-color-text-secondary);
-}
-
-.actions .hideSidebar {
-  display: none;
-  margin-inline-start: auto;
-}
-
-@media (max-width: 720px) {
-  .actions .hideSidebar {
-    display: inline-flex;
-  }
 }
 
 .userMenu {
@@ -31,6 +16,18 @@
   gap: 6px;
   padding: 12px 14px;
   min-width: 180px;
+}
+
+@media (max-width: 600px) {
+  .actionButton {
+    --g-button-height: 44px;
+  }
+
+  .userMenu {
+    /* Leave room for the action row, popup offset, and bottom safe area. */
+    max-height: calc(90dvh - 56px - env(safe-area-inset-bottom, 0px));
+    overflow-y: auto;
+  }
 }
 
 .userMenuSection {

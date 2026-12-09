@@ -60,12 +60,17 @@
   background: var(--g-color-line-generic);
 }
 
+.content .sidebarToggle {
+  display: none;
+  margin-inline-start: auto;
+}
+
 .content .showSidebar,
 .resultsOverlay {
   display: none;
 }
 
-@media (max-width: 720px) {
+@media (max-width: 1024px) {
   .content {
     overflow: hidden;
   }
@@ -80,6 +85,10 @@
     z-index: 10;
     inset-block-start: 4px;
     inset-inline-end: 8px;
+    display: inline-flex;
+  }
+
+  .content .sidebarToggle {
     display: inline-flex;
   }
 
@@ -106,6 +115,28 @@
 
   .resizeHandle {
     display: none;
+  }
+}
+
+@media (max-width: 600px) {
+  .content {
+    --notes-sidebar-action-height: 48px;
+    --notes-sidebar-peek-height: calc(
+      var(--notes-sidebar-action-height) + env(safe-area-inset-bottom, 0px)
+    );
+  }
+
+  .editorColumn {
+    --notes-navigation-inset: initial;
+    margin-block-end: var(--notes-sidebar-peek-height);
+  }
+
+  .content .showSidebar {
+    display: none;
+  }
+
+  .content .sidebarToggle {
+    --g-button-height: 44px;
   }
 }
 
