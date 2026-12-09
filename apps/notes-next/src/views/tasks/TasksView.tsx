@@ -52,6 +52,8 @@ export function TasksView() {
   // of this editor and the list stays up.
   const editorOpen =
     editorUid !== null && activeEntry?.uid === editorUid && activeEntry.view === "task"
+  const editorAction = activeEntry?.itemId == null ? "Add" : "Edit"
+  const editorType = activeEntry?.form.selectedStatusId == null ? "item" : "task"
 
   // Overdue is relative to now, so the clock moves while the view stays open.
   const [now, setNow] = useState(() => Date.now())
@@ -100,7 +102,7 @@ export function TasksView() {
         onClose={closeEditor}
         disableOutsideClick={workspaceMoveOpen}
         disableEscapeKeyDown={workspaceMoveOpen}
-        aria-label={activeEntry?.itemId == null ? "Add task" : "Edit task"}
+        aria-label={`${editorAction} ${editorType}`}
       >
         <div className={styles.editorDialog} inert={workspaceMoveOpen}>
           {editorOpen && <ItemEditor onClose={closeEditor} />}
