@@ -88,6 +88,11 @@
     display: inline-flex;
   }
 
+  .showSidebarIcon {
+    /* Lower the icon while keeping the button clear of the editor controls. */
+    transform: translateY(4px);
+  }
+
   .content .sidebarToggle {
     display: inline-flex;
   }

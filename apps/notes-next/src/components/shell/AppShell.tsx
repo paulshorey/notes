@@ -4,7 +4,7 @@ import { useRouter } from "next/navigation"
 import { isKind } from "@lib/db-items/contracts/item-kinds"
 import { type KeyboardEvent, type ReactNode, useLayoutEffect, useRef } from "react"
 import { Button, Text } from "@gravity-ui/uikit"
-import { List, SidebarSimple } from "@phosphor-icons/react"
+import { List } from "@phosphor-icons/react"
 import { itemsSelectionPath, readItemsUrlSelection } from "@/lib/itemsUrlSelection"
 import { FeedbackNotifications } from "@/components/items/FeedbackNotifications"
 import { ResultsColumn } from "@/components/items/ResultsColumn"
@@ -234,7 +234,7 @@ export function AppShell({ children }: { children: ReactNode }) {
         {drawerMode && !phoneMode && !resultsListVisible && (
           <Button
             ref={showSidebarRef}
-            view="normal"
+            view="flat"
             size="m"
             className={styles.showSidebar}
             aria-label="Show notes list"
@@ -243,7 +243,9 @@ export function AppShell({ children }: { children: ReactNode }) {
             title="Show notes list"
             onClick={openDrawer}
           >
-            <SidebarSimple size={18} aria-hidden />
+            <Button.Icon>
+              <List className={styles.showSidebarIcon} size={20} aria-hidden />
+            </Button.Icon>
           </Button>
         )}
 
