@@ -216,8 +216,8 @@ between views, so the session, the open-item ring, and pending saves carry acros
 The sidebar starts with the workspace actions, followed by the content-type picker,
 workspace picker, and navigation accordions. Above 1024px it is a visible, resizable
 right column. From 601px through 1024px it opens as a right drawer from the top-right
-button. Up to 600px the sidebar slides up from the bottom. Its action row stays
-visible in both states, and the expanded body scrolls below that row. The hamburger
+button. Up to 600px the sidebar slides up from the bottom. Its action row and content-type
+picker stay visible in both states, and the expanded body scrolls below them. The hamburger
 inside the drawer and a click on the backdrop close either overlay.
 `useSidebarDrawer` keeps the open state when switching between the two overlay
 layouts and applies their closed default when entering from desktop. Keep the

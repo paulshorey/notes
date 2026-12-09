@@ -68,12 +68,13 @@ export interface StatusItemGroup {
 
 interface ResultsColumnProps {
   visible: boolean
-  showCollapsedActions: boolean
+  showCollapsedControls: boolean
   columnStyle: CSSProperties
   navigationRef: RefObject<HTMLElement | null>
   onKeyDown: (event: KeyboardEvent<HTMLElement>) => void
   actions: ReactNode
-  controls: ReactNode
+  contentPicker: ReactNode
+  workspacePicker: ReactNode
   workspaceId: number | null
   tags: TagRecord[]
   itemsLoading: boolean
@@ -110,12 +111,13 @@ interface ResultsColumnProps {
 
 export function ResultsColumn({
   visible,
-  showCollapsedActions,
+  showCollapsedControls,
   columnStyle,
   navigationRef,
   onKeyDown,
   actions,
-  controls,
+  contentPicker,
+  workspacePicker,
   workspaceId,
   tags,
   itemsLoading,
@@ -309,13 +311,14 @@ export function ResultsColumn({
         aria-label="Notes navigation"
         className={styles.resultsColumn}
         style={columnStyle}
-        inert={!visible && !showCollapsedActions}
+        inert={!visible && !showCollapsedControls}
         tabIndex={-1}
         onKeyDown={onKeyDown}
       >
         <div className={styles.actions}>{actions}</div>
+        <div className={styles.contentPicker}>{contentPicker}</div>
         <div id="notes-navigation-body" className={styles.itemResults} inert={!visible}>
-          <div className={styles.controls}>{controls}</div>
+          <div className={styles.workspacePicker}>{workspacePicker}</div>
           <AccordionSection
             id="categories"
             title="Categories"

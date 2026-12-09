@@ -43,16 +43,23 @@
   padding: 8px 10px 0 0;
 }
 
-.controls {
-  display: flex;
+.contentPicker,
+.workspacePicker {
   flex: 0 0 auto;
-  flex-direction: column;
-  gap: 6px;
-  padding: 6px 10px 4px 0;
+  padding-inline-end: 10px;
+}
+
+.contentPicker {
+  padding-block: 6px;
+}
+
+.workspacePicker {
+  padding-block-end: 4px;
 }
 
 .actions button:focus-visible,
-.controls button:focus-visible {
+.contentPicker button:focus-visible,
+.workspacePicker button:focus-visible {
   outline-offset: -2px;
 }
 
@@ -478,7 +485,8 @@
   }
 
   .actions,
-  .controls,
+  .contentPicker,
+  .workspacePicker,
   .accordionSection {
     padding-inline-start: 10px;
   }
@@ -525,6 +533,11 @@
     flex-direction: column;
     justify-content: center;
     padding: 0 10px;
+  }
+
+  .contentPicker {
+    box-sizing: border-box;
+    block-size: var(--notes-sidebar-picker-row-height);
   }
 
   .itemResults {
