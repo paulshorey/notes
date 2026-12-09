@@ -2,7 +2,7 @@
 
 import { useRouter } from "next/navigation"
 import { isKind } from "@lib/db-items/contracts/item-kinds"
-import { type KeyboardEvent, type ReactNode, useEffect, useRef } from "react"
+import { type KeyboardEvent, type ReactNode, useLayoutEffect, useRef } from "react"
 import { Button, Text } from "@gravity-ui/uikit"
 import { SidebarSimple } from "@phosphor-icons/react"
 import { itemsSelectionPath, readItemsUrlSelection } from "@/lib/itemsUrlSelection"
@@ -133,17 +133,13 @@ export function AppShell({ children }: { children: ReactNode }) {
   const showSidebarRef = useRef<HTMLButtonElement>(null)
   const drawerFocusTarget = useRef<"sidebar" | "opener" | null>(null)
 
-  useEffect(() => {
+  useLayoutEffect(() => {
     const target = drawerFocusTarget.current
     drawerFocusTarget.current = null
-    if (!target) return
-    const frame = window.requestAnimationFrame(() => {
-      if (target === "sidebar" && resultsListVisible)
-        sidebarRef.current?.focus({ preventScroll: true })
-      if (target === "opener" && !resultsListVisible)
-        showSidebarRef.current?.focus({ preventScroll: true })
-    })
-    return () => window.cancelAnimationFrame(frame)
+    if (target === "sidebar" && resultsListVisible)
+      sidebarRef.current?.focus({ preventScroll: true })
+    if (target === "opener" && !resultsListVisible)
+      showSidebarRef.current?.focus({ preventScroll: true })
   }, [resultsListVisible])
 
   const closeDrawer = () => {
@@ -217,7 +213,7 @@ export function AppShell({ children }: { children: ReactNode }) {
         ref={contentRef}
         inert={backupOperation !== null || workspaceMoveOpen}
       >
-        <div className={styles.editorColumn} inert={resultsOverlayMounted && resultsListVisible}>
+        <div className={styles.editorColumn} inert={drawerMode && resultsListVisible}>
           {children}
         </div>
 
