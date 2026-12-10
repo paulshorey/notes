@@ -154,17 +154,31 @@ test("every open or activation is an open request, even for the active entry", (
   reset()
 })
 
-test("closing the sole open entry counts as an open request so both Recent and corner X focus the fresh draft", () => {
+test("closing the sole open entry counts as an open request in Notes, but not in Tasks", () => {
   reset()
+  store().setActiveView("note", true)
   store().openExistingItem(item(1))
-  const before = store().openRequestCount
+  const beforeNotes = store().openRequestCount
 
   store().closeEntry("note:1")
 
   assert.equal(store().openItems.length, 1)
   assert.equal(store().openItems[0]?.itemId, null)
   assert.equal(store().openItems[0]?.autofocus, true)
-  assert.equal(store().openRequestCount, before + 1)
+  assert.equal(store().openRequestCount, beforeNotes + 1)
+
+  // In Tasks (`alwaysShowsEditor: false`), closing the sole blank draft must not bump
+  // `openRequestCount`, or the task editor modal would immediately reopen.
+  reset()
+  store().setActiveView("task", false)
+  store().openNewDraft()
+  const draftKey = store().activeKey!
+  const beforeTasks = store().openRequestCount
+
+  store().closeEntry(draftKey)
+
+  assert.equal(store().openItems.length, 1)
+  assert.equal(store().openRequestCount, beforeTasks)
   reset()
 })
 
