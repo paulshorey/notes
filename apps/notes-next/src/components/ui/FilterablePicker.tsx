@@ -19,7 +19,6 @@ export interface FilterablePickerProps {
   deleteOptionAriaLabel?: (option: FilterablePickerOption) => string
   triggerClassName?: string
   triggerLabel?: string
-  triggerSuffix?: string
   triggerRole?: "menuitem"
   /** Replaces the default caret. Parents can pass any styled icon markup. */
   triggerIcon?: ReactNode
@@ -53,7 +52,6 @@ export function FilterablePicker({
   deleteOptionAriaLabel,
   triggerClassName,
   triggerLabel,
-  triggerSuffix,
   triggerRole,
   triggerIcon,
   variant = "inline",
@@ -177,7 +175,6 @@ export function FilterablePicker({
         </span>
         {triggerLabel ? <span className={styles.triggerLabel}>{triggerLabel}</span> : null}
         {value ? <span className={styles.triggerValue}>{value}</span> : null}
-        {triggerSuffix ? <span className={styles.triggerSuffix}>{triggerSuffix}</span> : null}
       </button>
 
       <FilterablePickerPopup

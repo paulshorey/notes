@@ -43,10 +43,10 @@ import type { CategoryItemGroup, DisplayItemItem } from "@/lib/itemGroups"
 import styles from "./ResultsColumn.module.css"
 
 const BROWSE_SECTIONS = [
-  { id: "categories", label: "Categories" },
-  { id: "statuses", label: "Statuses" },
-  { id: "tags", label: "Tags" },
-  { id: "search", label: "Search" },
+  { id: "categories", label: "categories" },
+  { id: "statuses", label: "statuses" },
+  { id: "tags", label: "tags" },
+  { id: "search", label: "search" },
 ] as const
 
 type BrowseSection = (typeof BROWSE_SECTIONS)[number]
@@ -82,10 +82,8 @@ interface ResultsColumnProps {
   onKeyDown: (event: KeyboardEvent<HTMLElement>) => void
   actions: ReactNode
   drawerToggle: ReactNode
-  pickerTriggerClassName?: string
   newItemButton: ReactNode
   contentPicker: ReactNode
-  workspacePicker: ReactNode
   workspaceId: number | null
   tags: TagRecord[]
   itemsLoading: boolean
@@ -128,10 +126,8 @@ export function ResultsColumn({
   onKeyDown,
   actions,
   drawerToggle,
-  pickerTriggerClassName,
   newItemButton,
   contentPicker,
-  workspacePicker,
   workspaceId,
   tags,
   itemsLoading,
@@ -339,34 +335,28 @@ export function ResultsColumn({
           {drawerToggle}
         </div>
         <div id="notes-navigation-body" className={styles.itemResults} inert={!visible}>
-          <div className={styles.actionRow}>{actions}</div>
+          {actions}
           <div className={styles.browseControls}>
-            <h2 className={styles.browseHeading}>Browse:</h2>
-            {workspacePicker}
-            <div className={styles.browsePickerRow}>
-              <div className={styles.browsePicker}>
-                <FilterablePicker
-                  variant="prominent"
-                  value={browseSection.label}
-                  triggerClassName={pickerTriggerClassName}
-                  triggerAriaLabel={`Browse section, ${browseSection.label}`}
-                  listboxAriaLabel="Browse sections"
-                  options={[...BROWSE_SECTIONS]}
-                  selectedIds={[browseSection.id]}
-                  onSelectOption={({ id }) => selectBrowseSection(id)}
-                  placement={["bottom-start", "bottom-end", "top-start", "top-end"]}
-                />
-              </div>
-              {visible && browseSection.id === "categories" && workspaceId !== null && (
-                <CreateCategoryButton
-                  key={workspaceId}
-                  categories={categories}
-                  pending={createCategoryPending}
-                  onCreate={onCreateCategory}
-                  onCreated={onAddItemForCategory}
-                />
-              )}
-            </div>
+            <FilterablePicker
+              variant="prominent"
+              value={browseSection.label}
+              triggerClassName={styles.browseTrigger}
+              triggerAriaLabel={`Browse section, ${browseSection.label}`}
+              listboxAriaLabel="Browse sections"
+              options={[...BROWSE_SECTIONS]}
+              selectedIds={[browseSection.id]}
+              onSelectOption={({ id }) => selectBrowseSection(id)}
+              placement={["bottom-start", "bottom-end", "top-start", "top-end"]}
+            />
+            {visible && browseSection.id === "categories" && workspaceId !== null && (
+              <CreateCategoryButton
+                key={workspaceId}
+                categories={categories}
+                pending={createCategoryPending}
+                onCreate={onCreateCategory}
+                onCreated={onAddItemForCategory}
+              />
+            )}
           </div>
           {browseSection.id === "categories" && (
             <div className={styles.browsePanel} role="list" aria-label="Notes by category">
@@ -980,7 +970,7 @@ function SectionAddItemButton({
   return (
     <button
       type="button"
-      className={`${styles.sectionAddItemButton} ${active ? styles.sectionAddItemButtonActive : ""} ${selected ? styles.sectionAddItemButtonSelected : ""}`}
+      className={`${styles.sectionAddItemButton} ${selected ? styles.sectionAddItemButtonSelected : ""}`}
       onClick={(event) => {
         event.stopPropagation()
         onClick()

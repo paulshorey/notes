@@ -40,7 +40,7 @@
   overflow: hidden;
 }
 
-.content button.sidebarPickerTrigger {
+.content button.outlinedSidebarControl {
   --picker-padding-inline: 6px;
   display: flex;
   width: 100%;
@@ -48,6 +48,10 @@
   justify-content: flex-start;
   border: 1px solid var(--g-color-line-generic-hover);
   border-radius: var(--notes-sidebar-radius);
+}
+
+.content button.outlinedSidebarControl:focus-visible {
+  outline-offset: -2px;
 }
 
 .content button.newItemButton {
@@ -70,12 +74,6 @@
 
 .content button.newItemButton:focus-visible {
   outline: 2px solid var(--g-color-line-focus);
-  outline-offset: -2px;
-}
-
-.contentTypePicker {
-  --picker-color: var(--g-color-text-secondary);
-  --picker-hover-color: var(--picker-color);
 }
 
 .resizeHandle {
@@ -84,7 +82,6 @@
   align-self: stretch;
   padding: 0;
   border: 0;
-  background: transparent;
   cursor: col-resize;
   touch-action: none;
   background: var(--g-color-line-generic);

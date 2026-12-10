@@ -13,6 +13,8 @@
 
 .resultsColumn {
   --g-button-border-radius: var(--notes-sidebar-radius);
+  --picker-color: var(--g-color-text-secondary);
+  --picker-hover-color: var(--picker-color);
   position: relative;
   margin: 0;
   display: flex;
@@ -20,7 +22,6 @@
   min-height: 0;
   flex: 0 0 auto;
   flex-direction: column;
-  gap: 0;
   overflow: hidden;
   padding: 0;
   transition:
@@ -48,7 +49,7 @@
   flex: 0 0 auto;
   align-items: center;
   gap: 6px;
-  padding: 6px 10px;
+  padding: 6px 6px 6px 0;
 }
 
 .primaryControls > * {
@@ -56,41 +57,22 @@
   min-width: 0;
 }
 
-.actionRow {
-  flex: 0 0 auto;
-  padding-inline: 10px;
-}
-
 .browseControls {
   display: flex;
   flex: 0 0 auto;
-  flex-direction: column;
+  align-items: center;
+  justify-content: space-between;
   gap: 6px;
-  margin-block-start: 4px;
-  padding: 16px 10px 4px;
+  padding: 16px 6px 4px 0;
   border-block-start: 1px solid var(--g-color-line-generic-hover);
 }
 
-.browseHeading {
-  margin: 0 0 4px;
-  color: var(--g-color-text-secondary);
-  font-size: 1rem;
-  font-weight: 600;
+.browseControls button.browseTrigger {
+  padding: 0;
+  border: 0;
 }
 
-.browsePickerRow {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-}
-
-.browsePicker {
-  flex: 1 1 0;
-  min-width: 0;
-}
-
-.browseControls button:focus-visible,
-.primaryControls button:focus-visible {
+.browseControls .browseTrigger:focus-visible {
   outline-offset: -2px;
 }
 
@@ -102,14 +84,6 @@
   overflow-x: hidden;
   overflow-y: auto;
   overscroll-behavior: contain;
-}
-
-.categoryCaret {
-  transition: transform 0.15s ease;
-}
-
-.categoryToggle[aria-expanded="true"] .categoryCaret {
-  transform: rotate(90deg);
 }
 
 .searchField {
@@ -169,7 +143,6 @@
   display: flex;
   min-width: 0;
   align-items: center;
-  padding-right: 2px;
 }
 
 .categoryRow:hover {
@@ -182,7 +155,7 @@
   flex: 1 1 auto;
   align-items: center;
   min-height: 0;
-  padding: 0 4px 0 12px;
+  padding: 0 6px 0 2px;
   border: 0;
   background: none;
   color: inherit;
@@ -204,9 +177,6 @@
   gap: 4px;
   overflow: hidden;
   white-space: nowrap;
-  /* text-transform: uppercase; */
-  /* line-height: 26px; */
-  /* font-size: 90%; */
   font-size: 1rem;
   padding-bottom: 5px;
 }
@@ -218,6 +188,11 @@
 .categoryCaret {
   margin-inline-end: 2px;
   vertical-align: middle;
+  transition: transform 0.15s ease;
+}
+
+.categoryToggle[aria-expanded="true"] .categoryCaret {
+  transform: rotate(90deg);
 }
 
 .categoryCountTextSup {
@@ -228,22 +203,16 @@
 .categoryNameText {
   min-width: 0;
   overflow: hidden;
-  /* color: var(--g-color-text-secondary); */
-  /* font-weight: 700; */
   text-overflow: ellipsis;
   white-space: nowrap;
-}
-
-.categoryNameTextActive {
-  /* color: var(--g-color-base-brand); */
 }
 
 .sectionTitleActions {
   display: flex;
   flex: 0 0 auto;
   align-items: center;
-  /* color: var(--g-color-text-secondary); */
 }
+
 .sectionTitleActions * {
   display: inline-flex;
   align-items: center;
@@ -272,7 +241,6 @@
   min-width: 132px;
   flex-direction: column;
   padding: 4px;
-  /* border: 1px solid var(--g-color-line-generic, rgba(255, 255, 255, 0.12)); */
   border-radius: 6px;
   background: var(--g-color-base-float, #1f1f1f);
   box-shadow: 0 12px 32px rgba(0, 0, 0, 0.32);
@@ -287,7 +255,6 @@
   border: 0;
   border-radius: 4px;
   background: transparent;
-  /* color: var(--g-color-text-primary); */
   cursor: pointer;
   font: inherit;
   text-align: left;
@@ -318,7 +285,6 @@
   min-width: 0;
   max-height: 200px;
   padding-left: 10px;
-  /* color: var(--g-color-text-primary); */
 }
 
 .categoryResultsScroll {
@@ -353,7 +319,6 @@
 }
 
 .categoryResultsMoreHint {
-  /* color: var(--g-color-text-hint, #8a8a8a); */
   font-size: 14px;
   font-weight: 700;
   letter-spacing: 0.12em;
@@ -381,12 +346,6 @@
   background: var(--g-color-base-simple-hover, rgba(255, 255, 255, 0.06));
   color: inherit;
   outline: none;
-}
-
-.sectionAddItemButtonActive,
-.sectionAddItemButtonActive:hover,
-.sectionAddItemButtonActive:focus-visible {
-  /* color: var(--g-color-base-brand); */
 }
 
 .sectionAddItemButtonSelected,
@@ -419,8 +378,6 @@
   cursor: default;
 }
 
-.itemItem:hover .categoryActionButton,
-.itemItem:focus-within .categoryActionButton,
 .categoryActionButton[aria-expanded="true"] {
   opacity: 1;
 }
@@ -478,7 +435,8 @@
   }
 
   .resultsColumn {
-    padding-bottom: 0;
+    box-sizing: border-box;
+    padding: 0 0 0 10px;
     background: transparent;
   }
 
