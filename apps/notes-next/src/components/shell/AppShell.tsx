@@ -354,7 +354,10 @@ export function AppShell({ children }: { children: ReactNode }) {
             </button>
           }
           contentPicker={
-            <ViewSwitcher triggerClassName={styles.sidebarPickerTrigger} onChange={closeIfDrawer} />
+            <ViewSwitcher
+              triggerClassName={`${styles.sidebarPickerTrigger} ${styles.contentTypePicker}`}
+              onChange={closeIfDrawer}
+            />
           }
           workspacePicker={
             <FilterablePicker

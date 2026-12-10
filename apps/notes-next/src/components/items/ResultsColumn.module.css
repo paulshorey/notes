@@ -67,12 +67,12 @@
   flex-direction: column;
   gap: 6px;
   margin-block-start: 4px;
-  padding: 12px 10px 4px;
+  padding: 16px 10px 4px;
   border-block-start: 1px solid var(--g-color-line-generic-hover);
 }
 
 .browseHeading {
-  margin: 0 0 2px;
+  margin: 0 0 4px;
   color: var(--g-color-text-secondary);
   font-size: 1rem;
   font-weight: 600;
