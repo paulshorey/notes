@@ -9,6 +9,7 @@ import {
 } from "../src/lib/detachedTaxonomy"
 import { stateWithDetachedSaves } from "../src/lib/openItemsExit"
 import { reconcileOpenItems, toSnapshot } from "../src/lib/openItemsStorage"
+import { markItemDeletedByUser, unmarkItemDeletedByUser } from "../src/lib/userDeletedItems"
 import { createSaveAttempts } from "../src/lib/saveAttempts"
 import { createSaveEngine, openItemWithDetachedSave } from "../src/lib/saveEngine"
 import {
@@ -206,6 +207,7 @@ function setup(item: ItemRecord | null = original) {
       openItemWithDetachedSave(item, {
         ...shared,
         ...engine,
+        getPendingTaxonomyCount: (uid) => pendingTaxonomyByUid.get(uid) ?? 0,
         openExistingItem: (item) => {
           const opened = openExistingItem(ring, item)
           ring = opened.state
@@ -1161,4 +1163,176 @@ test("reopening a conflicted closed note restores error status until resolved", 
   assert.equal(h.active().conflict, null)
   assert.equal(h.active().saveStatus, "saved")
   assert.equal(h.active().form.description, "remote change")
+})
+
+test("a failed trash DELETE preserves a completed tag on a closed note, while successful DELETE drops it", async () => {
+  for (const deleteSucceeds of [false, true]) {
+    const h = setup()
+    const item = h.active()
+    const deps = {
+      getOpenItems: h.getOpenItems,
+      detachedSaves: h.detachedSaves,
+      pendingTaxonomyByUid: h.pendingTaxonomyByUid,
+      directWrites: h.directWrites,
+      isSameScope: () => true,
+      patchEntry: h.patchEntry,
+      persistOpenItems: () => {},
+      saveEntry: h.engine.saveEntry,
+    }
+
+    h.patchEntry(item.key, { pendingTagLabels: ["urgent"] })
+    let resolveTag!: (tagId: number) => void
+    const pendingTag = new Promise<number>((resolve) => {
+      resolveTag = resolve
+    })
+    const tracked = runTrackedTaxonomy(deps, item.key, item.uid, async () => {
+      const tagId = await pendingTag
+      applyTaxonomyToOpenOrDetached(
+        deps,
+        item.key,
+        item.uid,
+        (entry) => ({
+          pendingTagLabels: [],
+          form: { ...entry.form, selectedTagIds: [tagId] },
+        }),
+        (record) => ({
+          ...record,
+          pendingTagLabels: [],
+          form: { ...record.form, selectedTagIds: [tagId] },
+        }),
+      )
+      return true
+    })
+
+    const closedKey = h.close()
+    assert.ok(h.detachedSaves.has(closedKey))
+
+    // Trash handler marks item deleted while waiting for directWrites; tag POST succeeds during that window.
+    markItemDeletedByUser(original.id)
+    resolveTag(42)
+    assert.equal(await tracked, true)
+    assert.equal(h.requests.length, 0, "must not PATCH while trash DELETE is in flight")
+    assert.deepEqual(h.detachedSaves.get(closedKey)?.pendingTagLabels, [])
+    assert.deepEqual(h.detachedSaves.get(closedKey)?.form.selectedTagIds, [42])
+
+    if (deleteSucceeds) {
+      h.detachedSaves.delete(closedKey)
+      assert.equal(await h.engine.flushAllPendingSaves(), true)
+      assert.equal(h.requests.length, 0)
+      unmarkItemDeletedByUser(original.id)
+    } else {
+      // Trash DELETE failed: unmark and flush saves the completed tag against the item's revision.
+      unmarkItemDeletedByUser(original.id)
+      const tagged: ItemRecord = { ...revision("original", 2), tags: [{ id: 42, label: "urgent" }] }
+      h.replies.push(saved(tagged))
+      assert.equal(await h.engine.flushAllPendingSaves(), true)
+      assert.equal(h.requests.length, 1)
+      assert.equal(h.requests[0]?.body.expectedRevision, original.revision)
+      assert.deepEqual(h.requests[0]?.body.item.tagIds, [42])
+      assert.equal(h.detachedSaves.has(closedKey), false)
+    }
+  }
+})
+
+test("reopening while a category request is pending preserves pendingTaxonomyCount across deletion into a blank draft", async () => {
+  const h = setup()
+  const deps = {
+    getOpenItems: h.getOpenItems,
+    detachedSaves: h.detachedSaves,
+    pendingTaxonomyByUid: h.pendingTaxonomyByUid,
+    directWrites: h.directWrites,
+    isSameScope: () => true,
+    patchEntry: h.patchEntry,
+    persistOpenItems: () => {},
+    saveEntry: h.engine.saveEntry,
+  }
+
+  const first = h.active()
+  let resolveCategory!: (categoryId: number) => void
+  const pendingCategory = new Promise<number>((resolve) => {
+    resolveCategory = resolve
+  })
+  const tracked = runTrackedTaxonomy(deps, first.key, first.uid, async () => {
+    const categoryId = await pendingCategory
+    applyTaxonomyToOpenOrDetached(
+      deps,
+      first.key,
+      first.uid,
+      (entry) => ({ form: { ...entry.form, selectedCategoryId: categoryId } }),
+      (record) => ({ ...record, form: { ...record.form, selectedCategoryId: categoryId } }),
+    )
+    return true
+  })
+
+  // Close and reopen the card while category creation is still in flight.
+  h.close()
+  h.reopen(original)
+  assert.equal(h.active().pendingTaxonomyCount, 1)
+
+  // Clear text and acknowledge DELETE: the entry becomes a blank draft with the same UID,
+  // but pendingTaxonomyCount still blocks reuse and keeps X visible.
+  h.edit("")
+  h.replies.push(Response.json({ deleted: true }, { status: 200 }))
+  assert.equal(await h.save(), true)
+  assert.equal(h.active().itemId, null)
+  assert.equal(isEmptyDraft(h.active()), false)
+
+  h.newDraft()
+  const fresh = h.active()
+  assert.notEqual(fresh.key, first.key)
+  assert.notEqual(fresh.uid, first.uid)
+
+  resolveCategory(9)
+  assert.equal(await tracked, true)
+  assert.equal(h.entry(first.key)?.form.selectedCategoryId, 9)
+  assert.equal(h.entry(first.key)?.pendingTaxonomyCount, 0)
+  assert.equal(h.entry(fresh.key)?.form.selectedCategoryId, null)
+})
+
+test("a clean saved note closed with only a pending taxonomy request is omitted from reload snapshots", async () => {
+  const h = setup()
+  const item = h.active()
+  const deps = {
+    getOpenItems: h.getOpenItems,
+    detachedSaves: h.detachedSaves,
+    pendingTaxonomyByUid: h.pendingTaxonomyByUid,
+    directWrites: h.directWrites,
+    isSameScope: () => true,
+    patchEntry: h.patchEntry,
+    persistOpenItems: () => {},
+    saveEntry: h.engine.saveEntry,
+  }
+
+  let resolveCategory!: (categoryId: number) => void
+  const pendingCategory = new Promise<number>((resolve) => {
+    resolveCategory = resolve
+  })
+  const tracked = runTrackedTaxonomy(deps, item.key, item.uid, async () => {
+    const categoryId = await pendingCategory
+    applyTaxonomyToOpenOrDetached(
+      deps,
+      item.key,
+      item.uid,
+      (entry) => ({ form: { ...entry.form, selectedCategoryId: categoryId } }),
+      (record) => ({ ...record, form: { ...record.form, selectedCategoryId: categoryId } }),
+    )
+    return true
+  })
+
+  const closedKey = h.close()
+  assert.ok(h.detachedSaves.has(closedKey), "kept in memory for the live callback")
+
+  // Reloading before the callback settles must not include the clean closed note in the persisted ring.
+  const snapshot = toSnapshot(1, 1, stateWithDetachedSaves(h.getRing(), h.detachedSaves))
+  const { state: restored } = reconcileOpenItems(snapshot, (id) => (id === original.id ? original : undefined))
+  assert.equal(
+    restored.openItems.some((entry) => entry.itemId === original.id),
+    false,
+  )
+
+  // Clean up the pending promise.
+  h.replies.push(saved({ ...revision("original", 2), category: { id: 9, label: "work" } }))
+  resolveCategory(9)
+  assert.equal(await tracked, true)
+  assert.equal(await h.engine.flushAllPendingSaves(), true)
 })

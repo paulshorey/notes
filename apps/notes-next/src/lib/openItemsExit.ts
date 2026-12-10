@@ -1,9 +1,11 @@
+import { serializeItemDraft } from "@/lib/itemDraft"
 import {
   isEmptyDraft,
   type OpenItemEntry,
   type OpenItemKey,
   type OpenItemsState,
 } from "@/stores/openItems"
+import { canSaveEntry } from "@/views/registry"
 
 export type DetachedSaveSnapshot = Pick<
   OpenItemEntry,
@@ -64,12 +66,18 @@ export const collectSessionFlushEntries = (
       canSave(entry),
   )
 
+const hasRecoverableDetachedEdit = (save: DetachedSaveSnapshot): boolean =>
+  Boolean(save.needsReconcile || save.deferredCreateLookup || save.conflict) ||
+  (serializeItemDraft(save.itemId, save.form) !== save.savedSignature && canSaveEntry(save))
+
 /**
  * Fold detached dirty notes back into ring state for a localStorage write.
  *
  * Eviction removes them from `openItems`, so a snapshot of the ring alone
  * would drop the very text the exit path claims to recover. Entries already
- * in the ring win — they are the live draft.
+ * in the ring win — they are the live draft. Detached records kept solely for
+ * an in-memory taxonomy callback with no recoverable item edit stay out of the
+ * persisted snapshot so reload never revives a clean closed note.
  */
 export const stateWithDetachedSaves = (
   state: OpenItemsState,
@@ -81,6 +89,7 @@ export const stateWithDetachedSaves = (
 
   for (const [key, save] of detached) {
     if (existing.has(key)) continue
+    if (!hasRecoverableDetachedEdit(save)) continue
     extras.push({
       key,
       savedSignature: save.savedSignature,

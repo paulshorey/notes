@@ -26,6 +26,7 @@ import { normalizeLabel } from "@/lib/strings"
 import { type TextCaptureFormState } from "@/types/items"
 import { updateItemsCacheList, writeItemsCache } from "@/lib/itemsCache"
 import {
+  type OpenItemEntry,
   type OpenItemKey,
   createEmptyOpenItemsState,
   isEmptyDraft,
@@ -1412,6 +1413,14 @@ export function useTaxonomyActions(
       return true
     } catch (error) {
       unmarkItemDeletedByUser(itemId)
+      if (userRef.current?.id === user.id && activeWorkspaceIdRef.current === workspaceId) {
+        for (const [key, entry] of detachedSavesRef.current) {
+          if (entry.itemId !== itemId) continue
+          if (isEntryDirty({ ...entry, key } as OpenItemEntry) && canSaveEntry(entry)) {
+            void saveEntry(key, "detached")
+          }
+        }
+      }
       setErrorMessage(getErrorMessage(error))
       return false
     } finally {

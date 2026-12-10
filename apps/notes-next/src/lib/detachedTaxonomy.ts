@@ -112,7 +112,6 @@ export function applyTaxonomyToOpenOrDetached(
   const found = findDetachedEntry(deps.detachedSaves, targetKey, targetUid)
   if (!found) return
   const [detachedKey, existing] = found
-  if (existing.itemId !== null && wasItemDeletedByUser(existing.itemId)) return
 
   const next = applyDetached(existing)
   if (!next) return
@@ -126,7 +125,8 @@ export function applyTaxonomyToOpenOrDetached(
 
   deps.detachedSaves.set(detachedKey, next)
   deps.persistOpenItems()
-  if (isEntryDirty({ ...next, key: detachedKey } as OpenItemEntry) && canSaveEntry(next)) {
+  const isDeleted = next.itemId !== null && wasItemDeletedByUser(next.itemId)
+  if (!isDeleted && isEntryDirty({ ...next, key: detachedKey } as OpenItemEntry) && canSaveEntry(next)) {
     void deps.saveEntry(detachedKey, "detached")
   }
 }
@@ -147,9 +147,7 @@ export function releasePendingTaxonomy(
   const remaining = decrementPendingTaxonomy(deps.pendingTaxonomyByUid, targetUid)
   const openEntry = findOpenEntry(deps.getOpenItems(), targetKey, targetUid)
   if (openEntry) {
-    deps.patchEntry(openEntry.key, (entry) => ({
-      pendingTaxonomyCount: Math.max(0, (entry.pendingTaxonomyCount ?? 1) - 1),
-    }))
+    deps.patchEntry(openEntry.key, { pendingTaxonomyCount: remaining })
     return
   }
   if (remaining > 0) return
@@ -175,11 +173,10 @@ export function runTrackedTaxonomy(
   work: () => Promise<boolean>,
 ): Promise<boolean> {
   incrementPendingTaxonomy(deps.pendingTaxonomyByUid, targetUid)
+  const nextCount = deps.pendingTaxonomyByUid.get(targetUid) ?? 0
   const openEntry = findOpenEntry(deps.getOpenItems(), targetKey, targetUid)
   if (openEntry) {
-    deps.patchEntry(openEntry.key, (entry) => ({
-      pendingTaxonomyCount: (entry.pendingTaxonomyCount ?? 0) + 1,
-    }))
+    deps.patchEntry(openEntry.key, { pendingTaxonomyCount: nextCount })
   }
 
   const run = (async () => {

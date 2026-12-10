@@ -674,6 +674,7 @@ type ReopenDependencies = Pick<
   openExistingItem: (item: ItemRecord) => OpenItemEntry[]
   detachRemovedEntries: (entries: OpenItemEntry[]) => void
   saveEntry: (key: OpenItemKey, mode: ItemSaveMode) => Promise<boolean>
+  getPendingTaxonomyCount?: (uid: string) => number
 }
 
 export function openItemWithDetachedSave(
@@ -686,6 +687,7 @@ export function openItemWithDetachedSave(
     openExistingItem,
     detachRemovedEntries,
     saveEntry,
+    getPendingTaxonomyCount = () => 0,
   }: ReopenDependencies,
 ) {
   const key = itemEntryKey(item.id)
@@ -699,11 +701,16 @@ export function openItemWithDetachedSave(
 
   detachRemovedEntries(openExistingItem(item))
 
-  if (!detached) return
+  if (!detached) {
+    const pendingCount = getPendingTaxonomyCount(item.uid)
+    if (pendingCount > 0) patchEntry(key, { pendingTaxonomyCount: pendingCount })
+    return
+  }
 
   // Ownership returns to the ring: the reopened entry holds the text, so the record
   // is dropped and nothing sends the older copy again.
   detachedSaves.delete(detachedKey)
+  const pendingCount = getPendingTaxonomyCount(detached.uid)
   patchEntry(key, {
     form: detached.form,
     savedSignature: detached.savedSignature,
@@ -712,6 +719,7 @@ export function openItemWithDetachedSave(
     needsReconcile: detached.needsReconcile,
     deferredCreateLookup: detached.deferredCreateLookup,
     baseTimeModified: detached.baseTimeModified,
+    ...(pendingCount > 0 ? { pendingTaxonomyCount: pendingCount } : {}),
     ...(detached.conflict ? { saveStatus: "error" } : {}),
     ...(detached.pendingTagLabels ? { pendingTagLabels: detached.pendingTagLabels } : {}),
   })

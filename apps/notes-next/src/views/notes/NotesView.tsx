@@ -16,45 +16,46 @@ const isCloseButtonEvent = (target: EventTarget | null) =>
  * its own toolbar and background autosave.
  */
 export function NotesView() {
-  const { activeKey, focusEntryInStore, handleCloseOpenItem, openItems } = useItemsWorkspace()
+  const { activeKey, activeWorkspaceId, focusEntryInStore, handleCloseOpenItem, openItems } =
+    useItemsWorkspace()
   const openRequestCount = useItemsAppStore((state) => state.openRequestCount)
   const cardRefs = useRef(new Map<OpenItemKey, HTMLDivElement>())
   const seenOpenRequestRef = useRef(openRequestCount)
-  const didInitialScrollRef = useRef(false)
+  const scrolledWorkspaceIdRef = useRef<number | null | undefined>(undefined)
   const [explicitFocus, setExplicitFocus] = useState<{
     key: OpenItemKey | null
     nonce: number
   }>(() => ({ key: activeKey, nonce: openRequestCount }))
 
   useEffect(() => {
-    if (didInitialScrollRef.current || openItems.length === 0) return
+    if (scrolledWorkspaceIdRef.current === activeWorkspaceId || openItems.length === 0) return
     const targetKey = resolveInitialScrollTarget(openItems, activeKey)
     if (targetKey === null) {
-      didInitialScrollRef.current = true
+      scrolledWorkspaceIdRef.current = activeWorkspaceId
       return
     }
     const targetEntry = openItems.find((entry) => entry.key === targetKey) ?? null
     const respectRevealMatch = Boolean(targetEntry?.revealText)
     const frameId = window.requestAnimationFrame(() => {
-      didInitialScrollRef.current = true
+      scrolledWorkspaceIdRef.current = activeWorkspaceId
       const card = cardRefs.current.get(targetKey)
       if (!card) return
       scrollCardIntoView(card, { behavior: "auto", respectRevealMatch })
     })
     return () => window.cancelAnimationFrame(frameId)
-  }, [activeKey, openItems])
+  }, [activeKey, activeWorkspaceId, openItems])
 
   useEffect(() => {
     if (openRequestCount === seenOpenRequestRef.current) return
     seenOpenRequestRef.current = openRequestCount
     const { activeKey: targetKey, openItems: currentItems } = useItemsAppStore.getState()
     const targetEntry = currentItems.find((entry) => entry.key === targetKey) ?? null
-    setExplicitFocus({ key: targetKey, nonce: openRequestCount })
+    setExplicitFocus((current) => ({ key: targetKey, nonce: current.nonce + 1 }))
     if (targetKey === null) return
     const respectRevealMatch = Boolean(targetEntry?.revealText)
 
     const frameId = window.requestAnimationFrame(() => {
-      didInitialScrollRef.current = true
+      scrolledWorkspaceIdRef.current = activeWorkspaceId
       const card = cardRefs.current.get(targetKey)
       if (!card) return
       const reducedMotion = window.matchMedia("(prefers-reduced-motion: reduce)").matches
@@ -64,7 +65,7 @@ export function NotesView() {
       })
     })
     return () => window.cancelAnimationFrame(frameId)
-  }, [openRequestCount])
+  }, [activeWorkspaceId, openRequestCount])
 
   const handleCardInteract = (key: OpenItemKey, target: EventTarget | null) => {
     if (isCloseButtonEvent(target)) return
@@ -110,7 +111,14 @@ export function NotesView() {
               editorAutofocus={wantsExplicitFocus}
               editorFocusNonce={wantsExplicitFocus ? explicitFocus.nonce : 0}
               canClose={multipleOpen || !isEmptyDraft(entry)}
-              onCloseEntry={() => handleCloseOpenItem(entry.key)}
+              onCloseEntry={() => {
+                const isClosingLast = openItems.length <= 1
+                handleCloseOpenItem(entry.key)
+                if (isClosingLast) {
+                  const nextKey = useItemsAppStore.getState().activeKey
+                  setExplicitFocus((current) => ({ key: nextKey, nonce: current.nonce + 1 }))
+                }
+              }}
             />
           </div>
         )
