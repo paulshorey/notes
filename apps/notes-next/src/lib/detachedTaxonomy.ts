@@ -268,18 +268,24 @@ export interface CreatedTagLabelRecord {
   label: string
 }
 
+export interface TagRecoveryResult {
+  replacements: Map<number, number>
+  removedIds: Set<number>
+}
+
 /**
  * Drop all recovery records for `label` in the given workspace — including both
  * original and previously recovered replacement IDs — so an explicit tag delete
- * cannot be undone by another card's stale tag ID.
+ * cannot be undone by another card's stale tag ID. Returns the forgotten IDs.
  */
 export function forgetDeletedTagLabel(
   createdTagLabels: Map<number, CreatedTagLabelRecord>,
   userId: number,
   workspaceId: number,
   label: string,
-): void {
+): Set<number> {
   const normalized = normalizeLabel(label)
+  const forgotten = new Set<number>()
   for (const [id, record] of createdTagLabels) {
     if (
       record.userId === userId &&
@@ -287,14 +293,51 @@ export function forgetDeletedTagLabel(
       normalizeLabel(record.label) === normalized
     ) {
       createdTagLabels.delete(id)
+      forgotten.add(id)
     }
   }
+  return forgotten
 }
 
 /**
- * Recreate any tags originally created by this client in the current workspace
- * that were pruned by a concurrent workspace cleanup (for example trashing an
- * unrelated note) before an item save could link them.
+ * Remove explicitly deleted tag IDs from detached save records so closed cards
+ * never stay stuck sending a deleted tag ID, releasing any record that no
+ * longer has actionable work left.
+ */
+export function pruneDeletedTagsFromDetachedSaves(
+  detachedSaves: Map<OpenItemKey, DetachedSave>,
+  pendingTaxonomyByUid: ReadonlyMap<string, number>,
+  deletedIds: ReadonlySet<number>,
+  persistOpenItems: () => void,
+): void {
+  if (deletedIds.size === 0) return
+  let changed = false
+  for (const [key, record] of detachedSaves) {
+    if (!record.form.selectedTagIds.some((id) => deletedIds.has(id))) continue
+    changed = true
+    const next: DetachedSave = {
+      ...record,
+      form: {
+        ...record.form,
+        selectedTagIds: record.form.selectedTagIds.filter((id) => !deletedIds.has(id)),
+      },
+    }
+    const hasPending = (pendingTaxonomyByUid.get(record.uid) ?? 0) > 0
+    if (shouldKeepDetachedSave(key, next, hasPending)) {
+      detachedSaves.set(key, next)
+    } else {
+      detachedSaves.delete(key)
+    }
+  }
+  if (changed) persistOpenItems()
+}
+
+/**
+ * Reconcile missing tag IDs after an item write receives HTTP 400 for invalid
+ * tag IDs:
+ * - Locally created tags pruned by concurrent workspace cleanup are recreated.
+ * - Explicitly deleted or externally removed tags are dropped so the note's
+ *   remaining edits can still save without resurrecting the deleted tag.
  */
 export async function recoverPrunedTagIds(
   tagIds: number[],
@@ -302,14 +345,18 @@ export async function recoverPrunedTagIds(
     userId: number
     workspaceId: number
     createdTagLabels: Map<number, CreatedTagLabelRecord>
+    deletedTagIds?: ReadonlySet<number>
     deletingTagLabels?: ReadonlySet<string>
     isSameScope: () => boolean
     fetchLiveTags: () => Promise<TagRecord[]>
     setTags: (tags: TagRecord[]) => void
     createTag: (label: string) => Promise<TagRecord | null>
   },
-): Promise<Map<number, number> | null> {
+): Promise<TagRecoveryResult | null> {
+  if (tagIds.length === 0) return null
+
   const isRecoverableCandidate = (id: number) => {
+    if (deps.deletedTagIds?.has(id)) return null
     const record = deps.createdTagLabels.get(id)
     if (!record || record.userId !== deps.userId || record.workspaceId !== deps.workspaceId) {
       return null
@@ -318,30 +365,38 @@ export async function recoverPrunedTagIds(
     return record
   }
 
-  const candidates: Array<{ id: number; label: string }> = []
-  for (const id of tagIds) {
-    const record = isRecoverableCandidate(id)
-    if (record) candidates.push({ id, label: record.label })
-  }
-  if (candidates.length === 0) return null
-
-  const liveTags = await deps.fetchLiveTags()
+  const rawLiveTags = await deps.fetchLiveTags()
   if (!deps.isSameScope()) return null
+  const liveTags = rawLiveTags.filter(
+    (tag) =>
+      !deps.deletedTagIds?.has(tag.id) &&
+      !deps.deletingTagLabels?.has(normalizeLabel(tag.label)),
+  )
   deps.setTags(liveTags)
 
   const liveById = new Set(liveTags.map((tag) => tag.id))
   const liveByNormalized = new Map(liveTags.map((tag) => [normalizeLabel(tag.label), tag]))
   const replacements = new Map<number, number>()
+  const removedIds = new Set<number>()
 
-  for (const candidate of candidates) {
-    if (liveById.has(candidate.id)) continue
+  for (const id of new Set(tagIds)) {
+    if (liveById.has(id)) continue
     // Re-check after awaiting the live tag list so an explicit tag deletion
-    // that started or completed while we waited is never undone.
-    if (!isRecoverableCandidate(candidate.id)) continue
-    const normalized = normalizeLabel(candidate.label)
+    // that started or completed while we waited drops the stale ID instead of
+    // recreating the deleted tag.
+    const record = isRecoverableCandidate(id)
+    if (!record) {
+      removedIds.add(id)
+      continue
+    }
+    const normalized = normalizeLabel(record.label)
     const existing = liveByNormalized.get(normalized)
-    const recreated = existing ?? (await deps.createTag(candidate.label))
-    if (!deps.isSameScope() || !isRecoverableCandidate(candidate.id)) continue
+    const recreated = existing ?? (await deps.createTag(record.label))
+    if (!deps.isSameScope()) return null
+    if (!isRecoverableCandidate(id)) {
+      removedIds.add(id)
+      continue
+    }
     if (!recreated) continue
     deps.createdTagLabels.set(recreated.id, {
       userId: deps.userId,
@@ -349,8 +404,51 @@ export async function recoverPrunedTagIds(
       label: recreated.label,
     })
     liveByNormalized.set(normalized, recreated)
-    replacements.set(candidate.id, recreated.id)
+    replacements.set(id, recreated.id)
   }
 
-  return replacements.size > 0 ? replacements : null
+  return replacements.size > 0 || removedIds.size > 0 ? { replacements, removedIds } : null
+}
+
+/**
+ * Wait for all registered background writes (pending toolbar taxonomy creates
+ * and tracked deletes), including any added while waiting. Aborts promptly if
+ * `signal` aborts. Returns `false` if any settled background write failed.
+ */
+export async function settleBackgroundWrites(
+  backgroundWrites: ReadonlySet<Promise<boolean>>,
+  signal?: AbortSignal,
+): Promise<boolean> {
+  let ok = true
+  const settled = new Set<Promise<boolean>>()
+  for (;;) {
+    signal?.throwIfAborted()
+    const pending = [...backgroundWrites].filter((promise) => !settled.has(promise))
+    if (pending.length === 0) return ok
+    for (const promise of pending) settled.add(promise)
+    const waitAll = Promise.allSettled(pending)
+    const results = signal
+      ? await new Promise<PromiseSettledResult<boolean>[]>((resolve, reject) => {
+          if (signal.aborted) {
+            reject(signal.reason)
+            return
+          }
+          const onAbort = () => reject(signal.reason)
+          signal.addEventListener("abort", onAbort, { once: true })
+          void waitAll.then(
+            (res) => {
+              signal.removeEventListener("abort", onAbort)
+              resolve(res)
+            },
+            (err) => {
+              signal.removeEventListener("abort", onAbort)
+              reject(err)
+            },
+          )
+        })
+      : await waitAll
+    if (results.some((result) => result.status === "rejected" || result.value === false)) {
+      ok = false
+    }
+  }
 }

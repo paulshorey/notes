@@ -6,11 +6,14 @@ import {
   applyTaxonomyToOpenOrDetached,
   forgetDeletedTagLabel,
   incrementPendingTaxonomy,
+  pruneDeletedTagsFromDetachedSaves,
   recoverPrunedTagIds,
   releasePendingTaxonomy,
   runTrackedDelete,
   runTrackedTaxonomy,
+  settleBackgroundWrites,
   type CreatedTagLabelRecord,
+  type TagRecoveryResult,
 } from "../src/lib/detachedTaxonomy"
 import {
   mergeStartupItems,
@@ -77,7 +80,8 @@ const failed = () => Response.json({ error: "Save failed", code: "internal" }, {
 function setup(
   item: ItemRecord | null = original,
   options?: {
-    recoverPrunedTagIds?: (tagIds: number[]) => Promise<Map<number, number> | null>
+    recoverPrunedTagIds?: (tagIds: number[]) => Promise<TagRecoveryResult | null>
+    isGroupDialogOpen?: () => boolean
   },
 ) {
   const empty = createEmptyOpenItemsState()
@@ -136,7 +140,7 @@ function setup(
     getOpenItems: () => ring.openItems,
     getUser: () => ({ id: 1 }),
     getWorkspaceId: () => original.workspaceId,
-    isGroupDialogOpen: () => false,
+    isGroupDialogOpen: options?.isGroupDialogOpen ?? (() => false),
     directWrites,
     backgroundWrites,
     groupDeferredSaveKeys: new Set(),
@@ -2227,12 +2231,22 @@ test("a delayed Trash cleanup refresh arriving after tag creation finishes but b
   assert.deepEqual(h.requests[0]?.body.item.tagIds, [42])
 })
 
-test("pruned-tag recovery does not recreate a tag after explicit tag deletion completes during live tag lookup", async () => {
+test("explicit tag deletion during recovery lookup drops the deleted tag, hides it from stale picker updates, and saves closed note text", async () => {
   const createdTagLabels = new Map<number, CreatedTagLabelRecord>([
     [42, { userId: 1, workspaceId: original.workspaceId, label: "urgent" }],
     [99, { userId: 1, workspaceId: original.workspaceId, label: "urgent" }],
   ])
+  const deletedTagIds = new Set<number>()
   const deletingTagLabels = new Set<string>()
+  let publishedTags: TagRecord[] = [
+    {
+      id: 99,
+      workspaceId: original.workspaceId,
+      label: "urgent",
+      itemCount: 0,
+      lastUsedAt: null,
+    },
+  ]
   let releaseTagLookup!: (tags: TagRecord[]) => void
   let createTagCalls = 0
   const h = setup(original, {
@@ -2241,13 +2255,16 @@ test("pruned-tag recovery does not recreate a tag after explicit tag deletion co
         userId: 1,
         workspaceId: original.workspaceId,
         createdTagLabels,
+        deletedTagIds,
         deletingTagLabels,
         isSameScope: () => true,
         fetchLiveTags: () =>
           new Promise<TagRecord[]>((resolve) => {
             releaseTagLookup = resolve
           }),
-        setTags: () => {},
+        setTags: (next) => {
+          publishedTags = next
+        },
         createTag: async (label) => {
           createTagCalls += 1
           return {
@@ -2261,9 +2278,9 @@ test("pruned-tag recovery does not recreate a tag after explicit tag deletion co
       }),
   })
 
-  // Card still references original pruned ID 42 after another card already recovered 42 -> 99.
+  // Closed note A has changed text AND original pruned ID 42 after another card recovered 42 -> 99.
   h.patchEntry(h.active().key, (entry) => ({
-    form: { ...entry.form, selectedTagIds: [42] },
+    form: { ...entry.form, description: "keep this text", selectedTagIds: [42] },
   }))
   h.replies.push(
     Response.json(
@@ -2271,17 +2288,29 @@ test("pruned-tag recovery does not recreate a tag after explicit tag deletion co
       { status: 400 },
     ),
   )
+  h.replies.push(
+    saved({
+      ...original,
+      description: "keep this text",
+      revision: 2,
+      tags: [],
+    }),
+  )
 
-  const savePromise = h.save()
+  h.close()
   await new Promise((resolve) => setTimeout(resolve, 0))
   assert.ok(releaseTagLookup, "recovery should be awaiting live tag list")
 
   // User explicitly deletes replacement tag 99 ("urgent") while the lookup is still pending.
   deletingTagLabels.add("urgent")
-  forgetDeletedTagLabel(createdTagLabels, 1, original.workspaceId, "urgent")
+  deletedTagIds.add(99)
+  const forgotten = forgetDeletedTagLabel(createdTagLabels, 1, original.workspaceId, "urgent")
+  for (const id of forgotten) deletedTagIds.add(id)
+  publishedTags = []
   deletingTagLabels.delete("urgent")
 
-  // Even when the stale lookup returns replacement 99, recovery must not adopt or re-register it.
+  // Stale tag-list response still includes deleted 99; recovery filters it out of picker state,
+  // drops 42 from the detached form without calling createTag, and retries PATCH to save the text.
   releaseTagLookup([
     {
       id: 99,
@@ -2291,20 +2320,113 @@ test("pruned-tag recovery does not recreate a tag after explicit tag deletion co
       lastUsedAt: null,
     },
   ])
-  assert.equal(await savePromise, false)
+  assert.equal(await h.engine.flushAllPendingSaves(), true)
   assert.equal(createTagCalls, 0, "recovery must not POST a tag after explicit deletion")
-  assert.equal(h.requests.length, 1, "recovery must not send a retry PATCH adopting stale 99")
-
-  // A subsequent flush retry after that failure must also never recreate or reattach "urgent".
-  h.replies.push(
-    Response.json(
-      { error: "One or more tag ids were not found for this workspace." },
-      { status: 400 },
-    ),
-  )
-  assert.equal(await h.engine.flushAllPendingSaves(), false)
-  assert.equal(createTagCalls, 0)
+  assert.deepEqual(publishedTags, [], "stale tag lookup must not re-publish deleted tag 99 into picker")
+  assert.equal(h.detachedSaves.size, 0, "detached record releases once text edit saves")
   assert.equal(h.requests.length, 2)
+  assert.deepEqual(h.requests[0]?.body.item.tagIds, [42])
+  assert.equal(h.requests[1]?.body.item.description, "keep this text")
+  assert.equal(h.requests[1]?.body.item.tagIds, undefined)
+  assert.equal(h.cached()?.description, "keep this text")
+  assert.deepEqual(h.cached()?.tags, [])
+
+  // Explicit deletion also prunes matching tag IDs from idle detached records directly.
+  const idleDetached = new Map<string, DetachedSave>([
+    [
+      "note:17",
+      {
+        uid: original.uid,
+        itemId: original.id,
+        view: "note",
+        form: { ...h.active().form, description: original.description ?? "", selectedTagIds: [42] },
+        baseRevision: 1,
+        baseTimeModified: original.timeModified,
+        savedSignature: null,
+      },
+    ],
+  ])
+  pruneDeletedTagsFromDetachedSaves(idleDetached, new Map(), new Set([42, 99]), () => {})
+  assert.deepEqual(idleDetached.get("note:17")?.form.selectedTagIds, [])
+})
+
+test("group preparation settles pending detached taxonomy callbacks across abort and retry before flushing for move", async () => {
+  let groupDialogOpen = true
+  const h = setup(original, { isGroupDialogOpen: () => groupDialogOpen })
+  const entryA = h.active()
+  const deps = {
+    getOpenItems: h.getOpenItems,
+    detachedSaves: h.detachedSaves,
+    pendingTaxonomyByUid: h.pendingTaxonomyByUid,
+    directWrites: h.backgroundWrites,
+    isSameScope: () => true,
+    patchEntry: h.patchEntry,
+    persistOpenItems: () => {},
+    saveEntry: h.engine.saveEntry,
+  }
+
+  // Start creating tag "urgent" on saved note A, then close A while tag POST is pending.
+  h.patchEntry(entryA.key, { pendingTagLabels: ["urgent"] })
+  let releaseTagCreate!: () => void
+  const tagTask = runTrackedTaxonomy(deps, entryA.key, entryA.uid, async () => {
+    await new Promise<void>((resolve) => {
+      releaseTagCreate = resolve
+    })
+    applyTaxonomyToOpenOrDetached(
+      deps,
+      entryA.key,
+      entryA.uid,
+      (entry) => entry,
+      (record) => ({
+        ...record,
+        pendingTagLabels: (record.pendingTagLabels ?? []).filter((label) => label !== "urgent"),
+        form: { ...record.form, selectedTagIds: [...record.form.selectedTagIds, 77] },
+      }),
+    )
+    return true
+  })
+  h.close()
+  assert.ok(h.detachedSaves.has(entryA.key))
+
+  // Simulate prepareItemGroupAction: settleBackgroundWrites -> flush detached stored entries.
+  const prepareGroup = async (signal: AbortSignal) => {
+    const ok = await settleBackgroundWrites(h.backgroundWrites, signal)
+    signal.throwIfAborted()
+    if (!ok) throw new Error("Save the pending note changes before changing this group.")
+    const detached = [...h.detachedSaves].filter(([, record]) => record.itemId !== null)
+    const savedResults = await Promise.all(
+      detached.map(([key]) => h.engine.saveEntry(key, "flush")),
+    )
+    signal.throwIfAborted()
+    if (savedResults.some((value) => !value)) {
+      throw new Error("Save the pending note changes before changing this group.")
+    }
+  }
+
+  // First preparation attempt aborts while the tag callback is still held.
+  const firstController = new AbortController()
+  const firstAttempt = prepareGroup(firstController.signal)
+  firstController.abort(new DOMException("Aborted", "AbortError"))
+  await assert.rejects(firstAttempt, { name: "AbortError" })
+  assert.equal(h.requests.length, 0, "aborted preparation must not flush or preview before tag settles")
+
+  // Retry preparation waits for the tag callback, flushes tag 77 onto note A, and completes cleanly.
+  const retryController = new AbortController()
+  const retryAttempt = prepareGroup(retryController.signal)
+  h.replies.push(
+    saved({
+      ...original,
+      revision: 2,
+      tags: [{ id: 77, label: "urgent" }],
+    }),
+  )
+  releaseTagCreate()
+  await retryAttempt
+  assert.equal(await tagTask, true)
+  assert.equal(h.detachedSaves.size, 0)
+  assert.equal(h.requests.length, 1)
+  assert.deepEqual(h.requests[0]?.body.item.tagIds, [77])
+  groupDialogOpen = false
 })
 
 test("Trash cleanup arriving after tag creation finishes but before autosave keeps the tag edit for close/flush recovery", async () => {

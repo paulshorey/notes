@@ -60,9 +60,11 @@ import {
 import {
   applyTaxonomyToOpenOrDetached,
   forgetDeletedTagLabel,
+  pruneDeletedTagsFromDetachedSaves,
   recoverPrunedTagIds,
   runTrackedDelete,
   runTrackedTaxonomy,
+  settleBackgroundWrites,
 } from "@/lib/detachedTaxonomy"
 import { mergeStartupItems, mergeStartupTags } from "@/lib/startupItems"
 import { isResultsDrawerLayout } from "@/lib/resultsColumn"
@@ -88,6 +90,7 @@ export function useTaxonomyActions(
   // The last list write for each item, so the next one for that item waits its turn.
   const listWritesByItemRef = useRef(new Map<number, Promise<void>>())
   const pendingDeletesByItemRef = useRef(new Map<number, Promise<boolean>>())
+  const deletedTagIdsRef = useRef(new Set<number>())
   const deletingTagLabelsRef = useRef(new Map<string, Set<string>>())
   const latestCleanupRefreshRef = useRef(0)
   const categoryCreatesRef = useRef(new Map<string, Promise<CategoryRecord | null>>())
@@ -417,6 +420,7 @@ export function useTaxonomyActions(
       userId: currentUser.id,
       workspaceId,
       createdTagLabels: createdTagLabelsRef.current,
+      deletedTagIds: deletedTagIdsRef.current,
       deletingTagLabels: deletingTagLabelsRef.current.get(scopeKey),
       isSameScope: () => isSameTaxonomyScope(currentUser.id, workspaceId),
       fetchLiveTags: async () => {
@@ -910,8 +914,13 @@ export function useTaxonomyActions(
         window.clearTimeout(taxonomyRefreshTimeoutRef.current)
         taxonomyRefreshTimeoutRef.current = null
       }
-      // The modal pauses autosave and exit PATCHes. Flush dirty stored items so
-      // the preview includes their latest edits. New drafts stay local.
+      // The modal pauses autosave and exit PATCHes. Settle pending toolbar
+      // taxonomy callbacks and flush dirty stored items so the preview includes
+      // their latest edits. New drafts stay local.
+      const backgroundOk = await settleBackgroundWrites(backgroundWritesRef.current, signal)
+      signal?.throwIfAborted()
+      if (!backgroundOk)
+        throw new Error("Save the pending note changes before changing this group.")
       await settlePendingItemWrites()
       signal?.throwIfAborted()
       if (userRef.current?.id !== userId || activeWorkspaceIdRef.current !== workspaceId)
@@ -933,6 +942,7 @@ export function useTaxonomyActions(
     },
     [
       activeWorkspaceIdRef,
+      backgroundWritesRef,
       detachedSavesRef,
       persistOpenItemsRef,
       saveEntry,
@@ -1204,7 +1214,14 @@ export function useTaxonomyActions(
       deletingTagLabelsRef.current.set(scopeKey, activeDeleting)
     }
     activeDeleting.add(normalizedLabel)
-    forgetDeletedTagLabel(createdTagLabelsRef.current, user.id, workspaceId, tag.label)
+    deletedTagIdsRef.current.add(tag.id)
+    const forgottenIds = forgetDeletedTagLabel(
+      createdTagLabelsRef.current,
+      user.id,
+      workspaceId,
+      tag.label,
+    )
+    for (const id of forgottenIds) deletedTagIdsRef.current.add(id)
     try {
       const response = await fetch("/api/tags", {
         method: "DELETE",
@@ -1220,6 +1237,13 @@ export function useTaxonomyActions(
       if (selectedTagId === tag.id) {
         setSelectedTagId(null)
       }
+      const idsToPrune = new Set<number>([tag.id, ...forgottenIds])
+      pruneDeletedTagsFromDetachedSaves(
+        detachedSavesRef.current,
+        pendingTaxonomyByUidRef.current,
+        idsToPrune,
+        () => persistOpenItemsRef.current(),
+      )
       await refreshResults(user.id)
       setStatusMessage(
         data.deletedLinks === 0
@@ -1230,6 +1254,7 @@ export function useTaxonomyActions(
       )
       setDeletingTag(null)
     } catch (error) {
+      deletedTagIdsRef.current.delete(tag.id)
       setErrorMessage(getErrorMessage(error))
     } finally {
       activeDeleting.delete(normalizedLabel)

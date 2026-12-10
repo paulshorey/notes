@@ -1,6 +1,7 @@
 import type { ItemRecord } from "@lib/db-items"
 import { draftHoldsContent } from "@/capabilities/draftParts"
 import { RequestError, getErrorMessage, readJson } from "@/lib/api"
+import type { TagRecoveryResult } from "@/lib/detachedTaxonomy"
 import { itemFilingLabel } from "@/lib/itemFiling"
 import {
   acknowledgedForm,
@@ -41,7 +42,7 @@ interface SaveDependencies {
   attempts: ReturnType<typeof createSaveAttempts>
   failedSignatures: Map<OpenItemKey, string>
   hasPendingTaxonomy?: (uid: string) => boolean
-  recoverPrunedTagIds?: (tagIds: number[]) => Promise<Map<number, number> | null>
+  recoverPrunedTagIds?: (tagIds: number[]) => Promise<TagRecoveryResult | null>
   patchEntry: PatchEntry
   persistOpenItems: () => void
   finishViewClaim: (key: OpenItemKey) => void
@@ -256,10 +257,11 @@ export function createSaveEngine({
       let accepted = formSnapshot
       let keepLive = false
       let retriedPrunedTags = false
-      const remapTagIds = (ids: number[], replacements: ReadonlyMap<number, number>) => {
+      const remapTagIds = (ids: number[], recovery: TagRecoveryResult) => {
         const mapped: number[] = []
         for (const id of ids) {
-          const nextId = replacements.get(id) ?? id
+          if (recovery.removedIds.has(id)) continue
+          const nextId = recovery.replacements.get(id) ?? id
           if (!mapped.includes(nextId)) mapped.push(nextId)
         }
         return mapped
@@ -275,11 +277,17 @@ export function createSaveEngine({
           return false
         }
         retriedPrunedTags = true
-        const replacements = await recoverPrunedTagIds(currentFormSnapshot.selectedTagIds)
-        if (!currentScope() || !replacements || replacements.size === 0) return false
+        const recovery = await recoverPrunedTagIds(currentFormSnapshot.selectedTagIds)
+        if (
+          !currentScope() ||
+          !recovery ||
+          (recovery.replacements.size === 0 && recovery.removedIds.size === 0)
+        ) {
+          return false
+        }
         currentFormSnapshot = {
           ...currentFormSnapshot,
-          selectedTagIds: remapTagIds(currentFormSnapshot.selectedTagIds, replacements),
+          selectedTagIds: remapTagIds(currentFormSnapshot.selectedTagIds, recovery),
         }
         accepted = currentFormSnapshot
         currentDraftSignature = serializeItemDraft(itemId, currentFormSnapshot)
@@ -288,7 +296,7 @@ export function createSaveEngine({
           patchEntry(live.key, {
             form: {
               ...live.form,
-              selectedTagIds: remapTagIds(live.form.selectedTagIds, replacements),
+              selectedTagIds: remapTagIds(live.form.selectedTagIds, recovery),
             },
           })
         }
@@ -298,7 +306,7 @@ export function createSaveEngine({
               ...record,
               form: {
                 ...record.form,
-                selectedTagIds: remapTagIds(record.form.selectedTagIds, replacements),
+                selectedTagIds: remapTagIds(record.form.selectedTagIds, recovery),
               },
             })
           }
