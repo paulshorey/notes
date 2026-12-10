@@ -186,13 +186,12 @@ between views, so the session, the open-item ring, and pending saves carry acros
     too, an answer that the item is already gone counts as done, and a restored entry
     whose item was deleted this way is dropped. A deletion reads the entry again
     before it is sent; if the user has typed since, it sends that content instead.
-  - An update of an open entry names the version it began from (`baseTimeModified`).
-    An answer of `409` with the stored item means that item changed elsewhere. When it
-    holds what the entry last saved, what the page sent as it was hidden, or what is
-    being sent, the update is sent again from the stored version. Otherwise the entry
-    keeps its draft, and the conflict notice (`FeedbackNotifications.tsx`) shows the
-    stored text inline and offers `keepEntryOverStoredItem`, which saves the draft
-    over it.
+  - The editor sends changed fields with `expectedRevision`. Its tab-scoped save journal
+    records the IDs of recent requests before dispatch. A stale update can continue if
+    the current revision belongs to a known save. An already-satisfied draft needs no
+    follow-up write. An unresolved conflict pauses saving for that item. The active
+    editor offers a field comparison, adopting the stored version, or applying the
+    local edits against the displayed revision.
   - An update answered `404` means the item was deleted somewhere else. What the user
     is writing is kept: the item is created again under the entry's uid.
   - An entry opened from a stored item starts clean (`savedSignature` is set from the
@@ -294,7 +293,7 @@ Notes persist through `saveEntry(key, mode)` in `src/lib/saveEngine.ts`, keyed b
 
 `pagehide`/`visibilitychange` write the persistence snapshot **first**, while entries are still dirty and including anything in `detachedSaves`. That snapshot is the durable recovery if keepalive bodies are dropped (browsers share a bounded in-flight quota). Keepalive then sends every pending entry: a POST for a never-saved draft, a PATCH for a stored note, and a DELETE for a stored note that was emptied. PATCH and DELETE carry the version the draft edited. A stored draft without a base version waits for foreground reconciliation. `visibilitychange` then `pagehide` share a sent-keys set so the same request is not fired twice.
 
-**A create is safe to repeat.** Every entry has a `uid` (`src/lib/publicUid.ts`): its item's, or for a draft the one its create will carry (`newItemRequestBody`). The server stores one item per uid, so a create sent again, after a lost answer or by a reload replaying the draft from its snapshot, finds the item the first one stored and answers `200` instead of `201`. On a `200`, matching content acknowledges the draft. If the item matches an earlier unconfirmed create, the client sends the newer draft with a version-checked PATCH. Other content opens the conflict notice. The address bar names the open item by uid (`?item=`); an `?id=` address also opens its item and is rewritten. A link may name an item in a workspace other than the one last open: startup and history navigation resolve the item through authenticated bootstrap before restoring its workspace ring. The item address contains only its UID and any unrelated URL parameters. An unavailable item keeps its address and offers a return to the workspace. The editor's document is named by the entry's uid, because every workspace's ring starts its drafts at the same key.
+**A create is safe to repeat.** Every entry has a `uid` (`src/lib/publicUid.ts`): its item's, or for a draft the one its create will carry (`newItemRequestBody`). The server stores one item per uid, so a create sent again, after a lost answer or by a reload replaying the draft from its snapshot, finds the item the first one stored and answers `200` instead of `201`. On a `200`, matching content acknowledges the draft. If its current save ID belongs to this draft, the client sends the newer draft with a version-checked PATCH. Other content opens the conflict notice. The address bar names the open item by uid (`?item=`); an `?id=` address also opens its item and is rewritten. A link may name an item in a workspace other than the one last open: startup and history navigation resolve the item through authenticated bootstrap before restoring its workspace ring. The item address contains only its UID and any unrelated URL parameters. An unavailable item keeps its address and offers a return to the workspace. The editor's document is named by the entry's uid, because every workspace's ring starts its drafts at the same key.
 
 **Invariant worth protecting:** a form change the _user_ did not make must never leave an entry dirty. Reconciliation and category/tag repair recompute `savedSignature` alongside the form — otherwise autosave immediately pushes the change back to the server.
 

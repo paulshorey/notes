@@ -49,6 +49,9 @@ interface PersistedEntry {
   itemId: number | null
   /** Absent in snapshots written before entries carried a uid. */
   uid?: string
+  baseRevision?: number | null
+  needsReconcile?: boolean
+  conflict?: OpenItemEntry["conflict"]
   baseTimeModified: string | null
   form: TextCaptureFormState
   /** Absent in snapshots written before entries recorded their view. */
@@ -172,6 +175,9 @@ export const toSnapshot = (
     key: entry.key,
     itemId: entry.itemId,
     uid: entry.uid,
+    baseRevision: entry.baseRevision,
+    needsReconcile: entry.needsReconcile,
+    conflict: entry.conflict,
     baseTimeModified: entry.baseTimeModified,
     form: entry.form,
     view: entry.view,
@@ -417,6 +423,7 @@ export const reconcileOpenItems = (
   snapshot: OpenItemsSnapshot,
   lookupItem: (itemId: number) => ItemRecord | undefined,
   options: {
+    provisional?: boolean
     now?: number
     /** The part of a category and subcategory selection that still exists. */
     existingFiling?: (filing: ItemFiling) => ItemFiling
@@ -439,11 +446,14 @@ export const reconcileOpenItems = (
       itemId: persisted.itemId,
       // A draft keeps the uid it may already have sent a create with.
       uid: isPublicUid(persisted.uid) ? persisted.uid : newPublicUid(),
+      baseRevision: persisted.baseRevision,
+      needsReconcile: persisted.needsReconcile,
+      conflict: persisted.conflict,
       baseTimeModified: persisted.baseTimeModified ?? null,
       form: persisted.form,
       view: isItemKindKey(persisted.view) ? persisted.view : DEFAULT_VIEW_KIND,
       savedSignature: persisted.savedSignature ?? null,
-      saveStatus: "idle",
+      saveStatus: persisted.conflict ? "error" : "idle",
       editorSessionId: 0,
       categoryInputValue: persisted.categoryInputValue ?? "",
       pendingTagLabels: persisted.pendingTagLabels ?? [],
@@ -453,16 +463,30 @@ export const reconcileOpenItems = (
       lastActivatedAt: persisted.lastActivatedAt ?? now,
     }
 
-    const dirty = serializeItemDraft(base.itemId, base.form) !== base.savedSignature
+    const dirty =
+      base.conflict ||
+      base.needsReconcile ||
+      serializeItemDraft(base.itemId, base.form) !== base.savedSignature
 
     if (base.itemId === null) {
       // A never-saved draft is worth restoring only if it has content.
-      if (!isEmptyDraft(base)) entries.push(base)
+      if (!isEmptyDraft(base) || base.needsReconcile || base.conflict) entries.push(base)
       continue
     }
 
+    if (base.conflict) {
+      entries.push(base)
+      continue
+    }
     const record = lookupItem(base.itemId)
 
+    if (
+      (options.provisional && !record) ||
+      (record && (base.baseRevision ?? 0) > (record.revision ?? 0))
+    ) {
+      entries.push(base)
+      continue
+    }
     if (!record) {
       if (!dirty) continue
 
@@ -478,6 +502,9 @@ export const reconcileOpenItems = (
         form: { ...base.form, ...timePart.empty() },
         // The item is gone; what was typed becomes a new item with its own identity.
         uid: newPublicUid(),
+        baseRevision: null,
+        needsReconcile: false,
+        conflict: null,
         baseTimeModified: null,
         savedSignature: null,
       }
@@ -502,6 +529,7 @@ export const reconcileOpenItems = (
         ...base,
         uid: record.uid,
         form,
+        baseRevision: record.revision,
         baseTimeModified: record.timeModified,
         savedSignature: serializeItemDraft(record.id, form),
         categoryInputValue: itemFilingLabel(record),
@@ -515,6 +543,7 @@ export const reconcileOpenItems = (
   // Repair references to categories and tags that no longer exist. Same rule:
   // this is not a user edit, so the signature moves with the form.
   const repaired = entries.map((entry) => {
+    if (options.provisional || entry.conflict || entry.needsReconcile) return entry
     const filing = existingFiling({
       categoryId: entry.form.selectedCategoryId,
       subcategoryId: entry.form.selectedSubcategoryId,

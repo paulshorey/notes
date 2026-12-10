@@ -1,6 +1,7 @@
 import assert from "node:assert/strict"
 import test from "node:test"
 import type { ItemRecord } from "@lib/db-items"
+import { createSaveAttempts } from "../src/lib/saveAttempts"
 import { createSaveEngine, openItemWithDetachedSave } from "../src/lib/saveEngine"
 import {
   closeEntry,
@@ -36,6 +37,7 @@ const original: ItemRecord = {
 const revision = (description: string, day: number): ItemRecord => ({
   ...original,
   description,
+  revision: day,
   timeModified: `2026-01-0${day}T00:00:00.000Z`,
 })
 
@@ -56,7 +58,8 @@ function setup(item: ItemRecord | null = original) {
     keepalive: boolean
     body: {
       itemId?: number
-      expectedTimeModified?: string
+      expectedRevision?: number
+      saveId?: string
       item: { description: string; uid?: string }
     }
   }[] = []
@@ -68,11 +71,16 @@ function setup(item: ItemRecord | null = original) {
   const detachedSaves = new Map<string, DetachedSave>()
   const saveInFlight = new Map<string, Promise<void>>()
   const queuedAutosaveKeys = new Set<string>()
+  const exitKeys = new Set<string>()
   const shared = {
     detachedSaves,
     saveInFlight,
     queuedAutosaveKeys,
     patchEntry: (key: string, patch: Partial<OpenItemEntry>) => {
+      if ("conflict" in patch) {
+        notices.uid = patch.conflict?.uid ?? null
+        notices.text = patch.conflict?.description ?? null
+      }
       ring = patchEntry(ring, key, patch)
     },
   }
@@ -97,8 +105,8 @@ function setup(item: ItemRecord | null = original) {
     isGroupDialogOpen: () => false,
     directWrites: new Set(),
     groupDeferredSaveKeys: new Set(),
-    exitKeepaliveKeys: new Set(),
-    unconfirmedSignatures: new Map(),
+    exitKeepaliveKeys: exitKeys,
+    attempts: createSaveAttempts(),
     failedSignatures: new Map(),
     persistOpenItems: () => {},
     finishViewClaim: () => {},
@@ -109,10 +117,6 @@ function setup(item: ItemRecord | null = original) {
     scheduleTaxonomyRefresh: () => {},
     setErrorMessage: (error) => {
       notices.error = error
-    },
-    setSaveConflictItem: (item) => {
-      notices.uid = item?.uid ?? null
-      notices.text = item?.description ?? null
     },
     setStatusMessage: () => {},
   })
@@ -128,8 +132,13 @@ function setup(item: ItemRecord | null = original) {
     requests,
     notices,
     cached: () => cached,
+    show: () => exitKeys.clear(),
+    newDraft() {
+      ring = openNewDraft(ring, {}).state
+    },
+    entry: (key: string) => ring.openItems.find((entry) => entry.key === key),
     restoreWithoutVersion() {
-      shared.patchEntry(active().key, { baseTimeModified: null })
+      shared.patchEntry(active().key, { baseTimeModified: null, baseRevision: null })
     },
     edit(description: string) {
       const entry = active()
@@ -173,6 +182,7 @@ test("a duplicate create updates a known hide-time create using the returned ver
   h.edit("original")
   h.replies.push(saved(found, 201))
   h.engine.flushOnExit()
+  found.lastSaveId = h.requests[0]!.body.saveId!
   h.edit("latest")
   h.replies.push(saved(found), saved({ ...found, description: "latest" }))
   assert.equal(await h.save(), true)
@@ -183,44 +193,20 @@ test("a duplicate create updates a known hide-time create using the returned ver
   assert.equal(h.requests[1]?.body.item.uid, found.uid)
   assert.equal(h.requests[2]?.body.itemId, found.id)
   assert.equal(h.requests[2]?.body.item.description, "latest")
-  assert.equal(h.requests[2]?.body.expectedTimeModified, found.timeModified)
+  assert.equal(h.requests[2]?.body.expectedRevision, found.revision)
   assert.equal(h.cached()?.description, "latest")
 })
 
-for (const source of ["last saved", "hide-time request", "current request"] as const) {
-  test(`a 409 matching the ${source} retries against the stored version`, async () => {
+test("a new revision repeating the baseline is protected; an already satisfied edit needs no write", async () => {
+  for (const storedText of ["original", "current"]) {
     const h = setup()
-    const hidden = revision("hidden", 2)
-    if (source === "hide-time request") {
-      h.edit("hidden")
-      h.replies.push(saved(hidden))
-      h.engine.flushOnExit()
-      assert.equal(h.requests[0]?.keepalive, true)
-    }
     h.edit("current")
-    const stored = revision(
-      source === "last saved" ? "original" : source === "current request" ? "current" : "hidden",
-      2,
-    )
-    h.replies.push(conflict(stored), saved(revision("current", 3)))
-    assert.equal(await h.save(), true)
-    const updates = h.requests.filter((r) => !r.keepalive)
-    assert.deepEqual(
-      updates.map((r) => [
-        r.method,
-        r.body.itemId,
-        r.body.item.description,
-        r.body.expectedTimeModified,
-      ]),
-      [
-        ["PATCH", original.id, "current", original.timeModified],
-        ["PATCH", original.id, "current", stored.timeModified],
-      ],
-    )
-    assert.equal(h.active().saveStatus, "saved")
-    assert.equal(h.notices.uid, null)
-  })
-}
+    h.replies.push(conflict(revision(storedText, 2)))
+    assert.equal(await h.save(), storedText === "current")
+    assert.equal(h.requests.length, 1)
+    assert.equal(h.active().form.description, "current")
+  }
+})
 
 test("a 409 with another tab's edit preserves the draft and shows the stored text", async () => {
   const h = setup()
@@ -263,12 +249,12 @@ test("when A wins, keepalive B conflicts and C continues from A", async () => {
       r.method,
       r.body.item.description,
       r.keepalive,
-      r.body.expectedTimeModified,
+      r.body.expectedRevision,
     ]),
     [
-      ["PATCH", "A", false, original.timeModified],
-      ["PATCH", "B", true, original.timeModified],
-      ["PATCH", "C", false, a.timeModified],
+      ["PATCH", "A", false, original.revision],
+      ["PATCH", "B", true, original.revision],
+      ["PATCH", "C", false, a.revision],
     ],
   )
   assert.equal(h.cached()?.description, "C")
@@ -286,7 +272,7 @@ test("reopening a failed detached draft checks its version and preserves another
   h.replies.push(failed())
   await h.closeDirtyEntry()
   const remote = { ...revision("another tab's edit", 2), uid: lastKnown.uid }
-  assert.equal(h.requests[1]?.body.expectedTimeModified, lastKnown.timeModified)
+  assert.equal(h.requests[1]?.body.expectedRevision, lastKnown.revision)
   h.reopen(remote)
   assert.notEqual(h.active().key, draftKey)
   assert.equal(h.active().form.description, "unsaved before closing")
@@ -297,7 +283,7 @@ test("reopening a failed detached draft checks its version and preserves another
     ["POST", "PATCH", "PATCH"],
   )
   const update = h.requests[2]!.body
-  assert.equal(update.expectedTimeModified, lastKnown.timeModified)
+  assert.equal(update.expectedRevision, lastKnown.revision)
   assert.equal(update.itemId, lastKnown.id)
   assert.equal(update.item.description, "unsaved before closing")
   assert.equal(h.notices.uid, lastKnown.uid)
@@ -352,6 +338,7 @@ test("when hide-time B wins, a late response to A cannot revert B or discard C",
   h.edit("B")
   h.engine.flushOnExit()
   h.edit("C")
+  b.lastSaveId = h.requests[1]!.body.saveId!
   acknowledge(conflict(b))
   assert.equal(await pending, true)
   assert.equal(h.requests.length, 2)
@@ -360,7 +347,7 @@ test("when hide-time B wins, a late response to A cannot revert B or discard C",
   assert.equal(h.active().saveStatus, "unsaved")
   h.replies.push(saved(revision("C", 3)))
   assert.equal(await h.save(), true)
-  assert.equal(h.requests[2]?.body.expectedTimeModified, b.timeModified)
+  assert.equal(h.requests[2]?.body.expectedRevision, b.revision)
 })
 
 test("a duplicate create accepts matching content and asks before overwriting other content", async () => {
@@ -380,7 +367,7 @@ test("a duplicate create accepts matching content and asks before overwriting ot
     const newer = { ...revision("third edit", 3), uid: found.uid }
     h.replies.push(conflict(newer))
     assert.equal(await h.engine.keepEntryOverStoredItem(found), false)
-    assert.equal(h.requests[1]?.body.expectedTimeModified, found.timeModified)
+    assert.equal(h.requests[1]?.body.expectedRevision, found.revision)
     assert.equal(h.notices.text, newer.description)
   }
 })
@@ -391,24 +378,26 @@ test("a concurrent edit between duplicate lookup and follow-up PATCH is shown", 
   h.edit("original")
   h.replies.push(saved(found, 201))
   h.engine.flushOnExit()
+  found.lastSaveId = h.requests[0]!.body.saveId!
   h.edit("local")
   h.replies.push(saved(found), conflict({ ...found, description: "remote" }))
   assert.equal(await h.save(), false)
-  assert.equal(h.requests[2]?.body.expectedTimeModified, found.timeModified)
+  assert.equal(h.requests[2]?.body.expectedRevision, found.revision)
   assert.equal(h.notices.text, "remote")
   assert.equal(h.active().form.description, "local")
 })
 
-test("the final 409 supplies the notice, and hiding it still checks the draft version", async () => {
+test("an unresolved conflict pauses automatic, hide-time and session flushes", async () => {
   const h = setup()
   h.edit("local")
   const remote = revision("remote", 3)
-  h.replies.push(conflict(revision("original", 2)), conflict(remote), conflict(remote))
+  h.replies.push(conflict(remote))
   assert.equal(await h.save(), false)
   assert.equal(h.notices.text, "remote")
   h.engine.flushOnExit()
-  assert.equal(h.requests[2]?.keepalive, true)
-  assert.equal(h.requests[2]?.body.expectedTimeModified, original.timeModified)
+  assert.equal(await h.save(), false)
+  assert.equal(await h.engine.flushAllPendingSaves(), false)
+  assert.equal(h.requests.length, 1)
 })
 
 test("an empty edit checks the stored version on autosave and on exit", async () => {
@@ -421,11 +410,8 @@ test("an empty edit checks the stored version on autosave and on exit", async ()
   assert.equal(h.active().itemId, original.id)
   h.engine.flushOnExit()
   assert.deepEqual(
-    h.requests.map((r) => [r.method, r.keepalive, r.body.expectedTimeModified]),
-    [
-      ["DELETE", false, original.timeModified],
-      ["DELETE", true, original.timeModified],
-    ],
+    h.requests.map((r) => [r.method, r.keepalive, r.body.expectedRevision]),
+    [["DELETE", false, original.revision]],
   )
 })
 
@@ -450,7 +436,7 @@ for (const close of [false, true]) {
     assert.equal(await flushing, true)
     assert.equal(h.requests.length, 2)
     assert.equal(h.requests[1]?.body.item.description, "original")
-    assert.equal(h.requests[1]?.body.expectedTimeModified, b.timeModified)
+    assert.equal(h.requests[1]?.body.expectedRevision, b.revision)
     assert.equal(h.cached()?.description, "original")
   })
 }
@@ -464,14 +450,9 @@ test("a restored draft without a version compares the stored item before writing
     assert.equal(h.requests.length, 0)
     const stored = revision(changed ? "other tab" : "original", 2)
     h.replies.push(Response.json({ items: [stored] }))
-    if (!changed) h.replies.push(saved(revision("local", 3)))
-    assert.equal(await h.save(), !changed)
-    if (changed) {
-      assert.equal(h.requests.length, 1)
-      assert.equal(h.notices.text, "other tab")
-    } else {
-      assert.equal(h.requests[1]?.body.expectedTimeModified, stored.timeModified)
-    }
+    assert.equal(await h.save(), false)
+    assert.equal(h.requests.length, 1)
+    assert.equal(h.notices.text, stored.description)
   }
 })
 
@@ -488,11 +469,12 @@ test("a lost update reply followed by undo still reconciles before session chang
   h.edit("original")
   const flushing = h.engine.flushAllPendingSaves()
   const b = revision("B", 2)
+  b.lastSaveId = h.requests[0]!.body.saveId!
   h.replies.push(conflict(b), saved(revision("original", 3)))
   loseReply(new TypeError("connection reset"))
   assert.equal(await saving, false)
   assert.equal(await flushing, true)
-  assert.equal(h.requests[2]?.body.expectedTimeModified, b.timeModified)
+  assert.equal(h.requests[2]?.body.expectedRevision, b.revision)
   assert.equal(h.cached()?.description, "original")
 })
 
@@ -518,10 +500,7 @@ test("reopening before a detached reply uses only that request's actual acknowle
     h.replies.push(saved({ ...revision("latest local", 4), uid: first.uid }))
     settle(succeeds ? saved(next) : failed())
     assert.equal(await flush, true)
-    assert.equal(
-      h.requests[2]?.body.expectedTimeModified,
-      succeeds ? next.timeModified : first.timeModified,
-    )
+    assert.equal(h.requests[2]?.body.expectedRevision, succeeds ? next.revision : first.revision)
     assert.equal(h.requests[2]?.body.item.description, "latest local")
   }
 })
@@ -541,6 +520,61 @@ test("a session flush includes an undo made while its own request is pending", a
   h.edit("original")
   acknowledge(saved(b))
   assert.equal(await flushing, true)
-  assert.equal(h.requests[1]?.body.expectedTimeModified, b.timeModified)
+  assert.equal(h.requests[1]?.body.expectedRevision, b.revision)
   assert.equal(h.cached()?.description, "original")
+})
+
+test("a slow conflict belongs only to the previous draft and resolving it preserves the new draft", async () => {
+  const h = setup()
+  let release!: (response: Response) => void
+  h.replies.push(
+    new Promise((resolve) => {
+      release = resolve
+    }),
+  )
+  h.edit("draft one")
+  const saving = h.save()
+  const first = h.active().key
+  h.newDraft()
+  h.edit("draft two")
+  release(conflict(revision("remote", 2)))
+  assert.equal(await saving, false)
+  assert.equal(h.active().conflict, undefined)
+  assert.equal(h.active().form.description, "draft two")
+  const conflicted = h.entry(first)!
+  assert.equal(conflicted.conflict?.description, "remote")
+  assert.equal(await h.engine.acceptStoredItem(conflicted.conflict!), true)
+  assert.equal(h.entry(first)?.form.description, "remote")
+  assert.equal(h.active().form.description, "draft two")
+  assert.equal(h.requests.length, 1)
+})
+
+test("a later hide may win after an earlier hide's pending ID was recorded", async () => {
+  const h = setup(null)
+  h.edit("foreground")
+  const uid = h.active().uid
+  let release!: (value: Response) => void
+  h.replies.push(
+    new Promise((resolve) => {
+      release = resolve
+    }),
+  )
+  const slow = h.save()
+  h.edit("first hide")
+  const winner = { ...revision("first hide", 1), uid }
+  h.replies.push(saved(winner, 201))
+  h.engine.flushOnExit()
+  winner.lastSaveId = h.requests[1]!.body.saveId!
+  h.show()
+  h.edit("latest")
+  h.replies.push(saved(winner))
+  h.engine.flushOnExit()
+  release(saved(winner))
+  assert.equal(await slow, true)
+  assert.equal(h.active().form.description, "latest")
+  assert.equal(h.active().conflict, undefined)
+  h.replies.push(saved({ ...revision("latest", 2), uid }))
+  assert.equal(await h.save(), true)
+  assert.equal(h.active().baseRevision, 2)
+  assert.equal(h.cached()?.description, "latest")
 })

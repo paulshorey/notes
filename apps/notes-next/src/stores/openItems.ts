@@ -35,11 +35,10 @@ export interface OpenItemEntry {
    * a create that is sent again finds the item the first one stored.
    */
   uid: string
-  /**
-   * `timeModified` of the record this entry was last loaded or saved from. An update
-   * names it, so the server can refuse to write over a change made elsewhere. null
-   * for a draft, and for an entry whose user chose to save over the stored item.
-   */
+  /** The revision acknowledged by this draft. Absent in older snapshots. */
+  baseRevision?: number | null
+  needsReconcile?: boolean
+  conflict?: ItemRecord | null
   baseTimeModified: string | null
   /** Live in-memory draft. */
   form: TextCaptureFormState
@@ -262,7 +261,8 @@ export const openExistingItem = (
   item: ItemRecord,
   cap: number = MAX_OPEN_ITEMS_DEFAULT,
 ): OpenItemsResult => {
-  const existing = findEntryByItemId(state, item.id)
+  const existing =
+    findEntryByItemId(state, item.id) ?? state.openItems.find((entry) => entry.uid === item.uid)
   if (existing) {
     // Keep the in-memory draft; the entry is the source of truth while open.
     return { state: activate(state, existing.key, cap), removed: [] }
@@ -272,6 +272,7 @@ export const openExistingItem = (
   const entry = createEntry(itemEntryKey(item.id), {
     itemId: item.id,
     uid: item.uid,
+    baseRevision: item.revision,
     baseTimeModified: item.timeModified,
     form,
     // The entry starts as what is stored. Without this it would read as edited and be

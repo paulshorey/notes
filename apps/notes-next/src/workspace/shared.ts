@@ -58,4 +58,5 @@ export const entrySignature = (entry: OpenItemEntry) => serializeItemDraft(entry
 export const EMPTY_ITEM_FORM: TextCaptureFormState = createDefaultTextCaptureForm()
 export const EMPTY_PENDING_TAG_LABELS: string[] = []
 
-export const isEntryDirty = (entry: OpenItemEntry) => entrySignature(entry) !== entry.savedSignature
+export const isEntryDirty = (entry: OpenItemEntry) =>
+  Boolean(entry.needsReconcile || entry.conflict) || entrySignature(entry) !== entry.savedSignature

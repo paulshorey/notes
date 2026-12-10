@@ -104,8 +104,7 @@ export function useOpenItemEntries(ctx: WorkspaceStateOutput & ItemSaveEngineOut
 
   /**
    * Rebuild the ring from the persisted snapshot, reconciled against the notes
-   * that actually exist. Safe to run twice — see the two-pass call in
-   * `restoreSession`.
+   * that actually exist. Startup refreshes reconcile with the live ring.
    */
 
   const rehydrateOpenItems = useCallback(
@@ -119,6 +118,7 @@ export function useOpenItemEntries(ctx: WorkspaceStateOutput & ItemSaveEngineOut
         tagList,
         pendingMerge,
         force = false,
+        provisional = false,
         carriedDrafts = [],
       }: {
         workspaceId: number
@@ -128,6 +128,7 @@ export function useOpenItemEntries(ctx: WorkspaceStateOutput & ItemSaveEngineOut
         tagList: TagRecord[]
         pendingMerge: boolean
         force?: boolean
+        provisional?: boolean
         carriedDrafts?: OpenItemEntry[]
       },
     ) => {
@@ -153,6 +154,7 @@ export function useOpenItemEntries(ctx: WorkspaceStateOutput & ItemSaveEngineOut
 
       const { state, orphanedDraftCount } = usable
         ? reconcileOpenItems(usable, (itemId) => itemsById.get(itemId), {
+            provisional,
             existingFiling: (filing) => existingFiling(categoryList, filing),
             statusExists: (statusId) => statusIds.has(statusId),
             tagExists: (tagId) => tagIds.has(tagId),
@@ -273,6 +275,7 @@ export function useOpenItemEntries(ctx: WorkspaceStateOutput & ItemSaveEngineOut
           const form = itemToFormState(serverItem)
           return {
             form,
+            baseRevision: serverItem.revision,
             baseTimeModified: serverItem.timeModified,
             savedSignature: serializeItemDraft(serverItem.id, form),
             categoryInputValue: itemFilingLabel(serverItem),
@@ -335,6 +338,7 @@ export function useOpenItemEntries(ctx: WorkspaceStateOutput & ItemSaveEngineOut
       const form = itemToFormState(item)
       patchEntry(entry.key, {
         form,
+        baseRevision: item.revision,
         baseTimeModified: item.timeModified,
         savedSignature: serializeItemDraft(item.id, form),
         categoryInputValue: itemFilingLabel(item),

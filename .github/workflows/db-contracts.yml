@@ -88,6 +88,11 @@ jobs:
         env:
           DB_ITEMS_TEST_URL: ${{ env.DB_ITEMS_URL }}
 
+      - name: Test editor save recovery against PostgreSQL
+        run: pnpm --filter notes-next exec node --import tsx --test ./test/save-recovery-db.test.ts
+        env:
+          DB_ITEMS_TEST_URL: ${{ env.DB_ITEMS_URL }}
+
   verify-notes-web:
     name: Verify Notes web app
     runs-on: ubuntu-latest

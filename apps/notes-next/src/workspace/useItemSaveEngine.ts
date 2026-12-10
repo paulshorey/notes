@@ -2,6 +2,7 @@
 
 import { useCallback, useEffect, useMemo, useRef } from "react"
 import { useOpenItemsAutosave } from "@/hooks/useOpenItemsAutosave"
+import { createSaveAttempts } from "@/lib/saveAttempts"
 import { createSaveEngine } from "@/lib/saveEngine"
 import { stateWithDetachedSaves } from "@/lib/openItemsExit"
 import { writeOpenItemsSnapshot } from "@/lib/openItemsStorage"
@@ -36,7 +37,6 @@ export function useItemSaveEngine(ctx: WorkspaceStateOutput & WorkspaceDataOutpu
     saveInFlightRef,
     scheduleTaxonomyRefresh,
     setErrorMessage,
-    setSaveConflictItem,
     setMaxOpenItemsInStore,
     setStatusMessage,
     user,
@@ -44,7 +44,7 @@ export function useItemSaveEngine(ctx: WorkspaceStateOutput & WorkspaceDataOutpu
   } = ctx
 
   // A hide-time request or a create with a lost reply may have landed under this uid.
-  const unconfirmedSignaturesRef = useRef(new Map<string, string>())
+  const attempts = useMemo(createSaveAttempts, [])
   // The draft a failed save could not store, by entry. Its status stays "error" until
   // the draft changes or a save succeeds.
   const failedSignaturesRef = useRef(new Map<OpenItemKey, string>())
@@ -54,6 +54,7 @@ export function useItemSaveEngine(ctx: WorkspaceStateOutput & WorkspaceDataOutpu
     detachRemovedEntries,
     flushAllPendingSaves,
     keepEntryOverStoredItem,
+    acceptStoredItem,
     syncSaveStatuses,
     flushOnExit,
   } = useMemo(
@@ -70,7 +71,7 @@ export function useItemSaveEngine(ctx: WorkspaceStateOutput & WorkspaceDataOutpu
         queuedAutosaveKeys: queuedAutosaveKeysRef.current,
         groupDeferredSaveKeys: groupDeferredSaveKeysRef.current,
         exitKeepaliveKeys: exitKeepaliveKeysRef.current,
-        unconfirmedSignatures: unconfirmedSignaturesRef.current,
+        attempts,
         failedSignatures: failedSignaturesRef.current,
         directWrites: directWritesRef.current,
         patchEntry,
@@ -80,10 +81,10 @@ export function useItemSaveEngine(ctx: WorkspaceStateOutput & WorkspaceDataOutpu
         forgetDeletedItem,
         scheduleTaxonomyRefresh,
         setErrorMessage,
-        setSaveConflictItem,
         setStatusMessage,
       }),
     [
+      attempts,
       activeWorkspaceIdRef,
       detachedSavesRef,
       directWritesRef,
@@ -97,7 +98,6 @@ export function useItemSaveEngine(ctx: WorkspaceStateOutput & WorkspaceDataOutpu
       saveInFlightRef,
       scheduleTaxonomyRefresh,
       setErrorMessage,
-      setSaveConflictItem,
       setStatusMessage,
       userRef,
     ],
@@ -225,6 +225,7 @@ export function useItemSaveEngine(ctx: WorkspaceStateOutput & WorkspaceDataOutpu
 
   return {
     keepEntryOverStoredItem,
+    acceptStoredItem,
     detachRemovedEntries,
     detachRemovedEntriesRef,
     saveEntry,

@@ -1,8 +1,11 @@
 import type { ItemRecord } from "@lib/db-items"
 import { draftHoldsContent } from "@/capabilities/draftParts"
-import { getErrorMessage, readJson, RequestError } from "@/lib/api"
+import { getErrorMessage, readJson } from "@/lib/api"
 import {
-  itemRequestBody,
+  acknowledgedForm,
+  differingItemFields,
+  editedItemFields,
+  rebaseDraft,
   newItemRequestBody,
   serializeItemDraft,
   snapshotTextCaptureForm,
@@ -14,7 +17,7 @@ import {
 } from "@/lib/openItemsExit"
 import { wasItemDeletedByUser } from "@/lib/userDeletedItems"
 import { itemEntryKey, type OpenItemEntry, type OpenItemKey } from "@/stores/openItems"
-import { itemToFormState } from "@/types/items"
+import { createSaveAttempts } from "@/lib/saveAttempts"
 import { canSaveEntry, entrySaveAction } from "@/views/registry"
 import { isEntryDirty, type DetachedSave, type ItemSaveMode } from "@/workspace/shared"
 
@@ -33,7 +36,7 @@ interface SaveDependencies {
   queuedAutosaveKeys: Set<OpenItemKey>
   groupDeferredSaveKeys: Set<OpenItemKey>
   exitKeepaliveKeys: Set<OpenItemKey>
-  unconfirmedSignatures: Map<string, string>
+  attempts: ReturnType<typeof createSaveAttempts>
   failedSignatures: Map<OpenItemKey, string>
   patchEntry: PatchEntry
   persistOpenItems: () => void
@@ -42,7 +45,6 @@ interface SaveDependencies {
   forgetDeletedItem: (userId: number, workspaceId: number, itemId: number) => void
   scheduleTaxonomyRefresh: (userId: number) => void
   setErrorMessage: (message: string) => void
-  setSaveConflictItem: (item: ItemRecord | null) => void
   setStatusMessage: (message: string) => void
 }
 
@@ -83,7 +85,7 @@ export function createSaveEngine({
   queuedAutosaveKeys,
   groupDeferredSaveKeys,
   exitKeepaliveKeys,
-  unconfirmedSignatures,
+  attempts,
   failedSignatures,
   patchEntry,
   persistOpenItems,
@@ -92,7 +94,6 @@ export function createSaveEngine({
   forgetDeletedItem,
   scheduleTaxonomyRefresh,
   setErrorMessage,
-  setSaveConflictItem,
   setStatusMessage,
 }: SaveDependencies) {
   const getEntry = (key: OpenItemKey) => getOpenItems().find((entry) => entry.key === key)
@@ -109,6 +110,9 @@ export function createSaveEngine({
         itemId: entry.itemId,
         form: snapshotTextCaptureForm(entry.form),
         savedSignature: entry.savedSignature,
+        baseRevision: entry.baseRevision,
+        needsReconcile: entry.needsReconcile,
+        conflict: entry.conflict,
         baseTimeModified: entry.baseTimeModified,
         view: entry.view,
         uid: entry.uid,
@@ -161,72 +165,135 @@ export function createSaveEngine({
     const detached = detachedSaves.get(key)
     const source = detached ?? getEntry(key)
     if (!source) return true
+    if (source.conflict) return false
     const formSnapshot = snapshotTextCaptureForm(source.form)
     const itemId = source.itemId
     const draftSignature = serializeItemDraft(itemId, formSnapshot)
     const action = entrySaveAction({ view: source.view, form: formSnapshot, itemId })
-    if (draftSignature === source.savedSignature || action === null) {
+    if (
+      (!source.needsReconcile && draftSignature === source.savedSignature) ||
+      (action === null && !source.needsReconcile)
+    ) {
       if (detached) forgetDetachedSave(key, detached)
       return draftSignature === source.savedSignature || mode !== "autosave"
     }
 
+    if (
+      action === "update" &&
+      !source.needsReconcile &&
+      source.baseRevision != null &&
+      !Object.keys(editedItemFields(formSnapshot, source.savedSignature)).length
+    ) {
+      if (detached) forgetDetachedSave(key, detached)
+      else patchEntry(key, { savedSignature: draftSignature, saveStatus: "saved" })
+      persistOpenItems()
+      return true
+    }
     if (!detached) patchEntry(key, { saveStatus: "saving" })
 
-    // A detached request can finish after the draft reopened under its item key.
-    // Apply only the server acknowledgment to the entry that now owns this uid.
     const uid = source.uid
-    function acknowledge(
-      baseline: Pick<OpenItemEntry, "itemId" | "savedSignature" | "baseTimeModified">,
-    ) {
+    const journalKey = `notes-save:${currentUser.id}:${workspaceId}:${uid}`
+    const currentScope = () => getUser()?.id === currentUser.id && getWorkspaceId() === workspaceId
+    const currentSource = () =>
+      getOpenItems().find((entry) => entry.uid === uid) ?? detachedSaves.get(key)
+    function updateSources(patch: Partial<DetachedSave>) {
+      if (!currentScope()) return
       const live = getOpenItems().find((entry) => entry.uid === uid)
-      if (live) patchEntry(live.key, baseline)
+      if (live) patchEntry(live.key, patch)
       for (const [pendingKey, record] of detachedSaves) {
-        if (record.uid === uid) detachedSaves.set(pendingKey, { ...record, ...baseline })
+        if (record.uid === uid) detachedSaves.set(pendingKey, { ...record, ...patch })
       }
     }
-    const sentSignature = unconfirmedSignatures.get(source.uid)
     const savePromise = (async () => {
-      const send = (method: "POST" | "PATCH" | "DELETE", body: object) =>
-        fetch("/api/items", {
+      // A successful send acknowledges its captured form. Recovering an older local
+      // write acknowledges only the server baseline and leaves subsequent edits live.
+      let accepted = formSnapshot
+      let keepLive = false
+      const send = (method: "POST" | "PATCH" | "DELETE", body: object) => {
+        if (!currentScope()) throw new Error("The active workspace changed during the save.")
+        const saveId = method === "DELETE" ? undefined : attempts.begin(journalKey, method, body)
+        updateSources({ needsReconcile: true })
+        persistOpenItems()
+        return fetch("/api/items", {
           method,
           headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ userId: currentUser.id, ...body }),
-          // A request that never answers would hold every later save of this entry
-          // behind it. Ending it reports a failed save, which is tried again.
+          body: JSON.stringify({ userId: currentUser.id, ...body, saveId }),
           signal: timeoutSignal(ITEM_SAVE_TIMEOUT_MS),
         })
-      let acknowledgedForm = formSnapshot
-      const writeExisting = async (id: number, version: string) => {
+      }
+      const writeExisting = async (
+        id: number,
+        revision: number,
+        fields: Record<string, unknown>,
+      ) => {
+        const precondition = { itemId: id, expectedRevision: revision }
         const response =
           action === "delete"
-            ? await send("DELETE", { itemId: id, workspaceId, expectedTimeModified: version })
-            : await send("PATCH", {
-                itemId: id,
-                item: itemRequestBody(formSnapshot, workspaceId),
-                expectedTimeModified: version,
-              })
+            ? await send("DELETE", { ...precondition, workspaceId })
+            : await send("PATCH", { ...precondition, item: { workspaceId, ...fields } })
         if (response.status === 404) return null
         if (action === "delete") {
-          await readWriteResult<{ ok: true }>(response)
+          await readWriteResult(response)
           return null
         }
         return (await readWriteResult<{ item: ItemRecord }>(response)).item
       }
-
-      const matchesBaseline = (stored: ItemRecord) => {
-        const signature = serializeItemDraft(stored.id, itemToFormState(stored))
-        return (
-          signature === source.savedSignature ||
-          (signature === sentSignature && signature === unconfirmedSignatures.get(uid)) ||
-          signature === draftSignature
+      const recover = async (stored: ItemRecord) => {
+        if (!currentScope()) throw new Error("The active workspace changed during the save.")
+        const live = currentSource()
+        if (!live || stored.uid !== uid || action === "delete") throw new SaveConflict(stored)
+        const owns = attempts.owns(journalKey, stored.lastSaveId)
+        const intent = editedItemFields(
+          live.form,
+          source.savedSignature,
+          attempts.fields(journalKey),
         )
+        // An undo can look clean while a request with a lost reply has committed.
+        const desired =
+          !owns && Object.keys(intent).length ? intent : editedItemFields(live.form, null)
+        if (!differingItemFields(desired, stored).length) {
+          accepted = snapshotTextCaptureForm(live.form)
+          return stored
+        }
+        if (!owns) throw new SaveConflict(stored)
+        if (serializeItemDraft(itemId, live.form) !== draftSignature) {
+          keepLive = true
+          return stored
+        }
+        const baseline = serializeItemDraft(stored.id, acknowledgedForm(stored, live.form))
+        const fields = editedItemFields(live.form, baseline)
+        if (!Object.keys(fields).length) return stored
+        // Only one guarded follow-up. A writer that intervenes gets a new decision.
+        const updated = await writeExisting(stored.id, stored.revision, fields)
+        if (!updated) throw new Error("The item was removed during the save. Try again.")
+        return updated
       }
 
-      const updateOrDelete = async (id: number) => {
-        let version = source.baseTimeModified
-        if (!version) {
-          // A dirty draft from an older browser snapshot may have only its saved
-          // signature. Recover its version only if the content still matches.
+      let stored: ItemRecord | null = null
+      if (action === null) {
+        // The draft was cleared before its first create was acknowledged. Replay the
+        // immutable create to settle its address, then flush the live draft normally.
+        const prior = attempts.pendingCreate(journalKey, workspaceId, uid)
+        if (prior) {
+          const response = await send("POST", prior)
+          stored = (await readWriteResult<{ item: ItemRecord }>(response)).item
+          if (!attempts.owns(journalKey, stored.lastSaveId)) throw new SaveConflict(stored)
+        } else {
+          const response = await fetch(
+            `/api/items?userId=${currentUser.id}&workspaceId=${workspaceId}`,
+            {
+              cache: "no-store",
+              signal: timeoutSignal(ITEM_SAVE_TIMEOUT_MS),
+            },
+          )
+          const { items } = await readJson<{ items: ItemRecord[] }>(response)
+          const existing = items.find((item) => item.uid === uid)
+          if (existing) throw new SaveConflict(existing)
+          updateSources({ needsReconcile: false })
+        }
+        keepLive = true
+      } else if (itemId !== null) {
+        if (source.baseRevision == null) {
           const response = await fetch(
             `/api/items?userId=${currentUser.id}&workspaceId=${workspaceId}`,
             {
@@ -235,71 +302,66 @@ export function createSaveEngine({
             },
           )
           const { items } = await readJson<{ items: ItemRecord[] }>(response)
-          const stored = items.find((item) => item.id === id)
-          if (!stored) return null
-          if (!matchesBaseline(stored)) throw new SaveConflict(stored)
-          version = stored.timeModified
-        }
-        try {
-          return await writeExisting(id, version)
-        } catch (error) {
-          if (!(error instanceof SaveConflict)) throw error
-          const storedForm = itemToFormState(error.item)
-          const signature = serializeItemDraft(id, storedForm)
-          if (signature === unconfirmedSignatures.get(uid) && signature !== sentSignature) {
-            // A later hide-time write beat this request. Adopt that acknowledgment
-            // and leave any subsequent keystrokes dirty for their own save.
-            acknowledgedForm = storedForm
-            return error.item
+          const found = items.find((item) => item.id === itemId)
+          if (found) stored = await recover(found)
+        } else {
+          try {
+            stored = await writeExisting(
+              itemId,
+              source.baseRevision,
+              editedItemFields(formSnapshot, source.savedSignature),
+            )
+          } catch (error) {
+            if (!(error instanceof SaveConflict)) throw error
+            stored = await recover(error.item)
           }
-          if (!matchesBaseline(error.item)) throw error
-          return writeExisting(id, error.item.timeModified)
         }
       }
-
-      let stored = itemId === null ? null : await updateOrDelete(itemId)
-      if (action !== "delete" && !stored) {
+      if (action !== null && action !== "delete" && !stored) {
         if (itemId !== null && wasItemDeletedByUser(itemId)) return
-        const createSignature = serializeItemDraft(null, formSnapshot)
-        const createResponse = await send("POST", {
+        const response = await send("POST", {
           item: newItemRequestBody(formSnapshot, workspaceId, uid),
         })
-        stored = (await readWriteResult<{ item: ItemRecord }>(createResponse)).item
-        if (createResponse.status === 200) {
-          const existing = serializeItemDraft(null, itemToFormState(stored))
-          if (existing === unconfirmedSignatures.get(uid) && existing !== sentSignature) {
-            acknowledgedForm = itemToFormState(stored)
-          } else if (existing !== createSignature) {
-            if (existing !== sentSignature || existing !== unconfirmedSignatures.get(uid))
-              throw new SaveConflict(stored)
-            stored = await writeExisting(stored.id, stored.timeModified)
-            if (!stored) throw new Error("The item was removed during the save. Try again.")
-          }
-        }
+        const result = (await readWriteResult<{ item: ItemRecord }>(response)).item
+        stored = response.status === 200 ? await recover(result) : result
       }
 
-      if (getUser()?.id !== currentUser.id || getWorkspaceId() !== workspaceId) return
+      if (!currentScope()) return
       if (stored) {
+        const live = currentSource()
+        if (live?.itemId === stored.id && (live.baseRevision ?? 0) > stored.revision) return
+        const baseline = acknowledgedForm(stored, accepted)
         mergeSavedItem(currentUser.id, stored)
-        acknowledge({
+        const form =
+          live && !keepLive
+            ? rebaseDraft(
+                stored,
+                live.form,
+                editedItemFields(live.form, serializeItemDraft(itemId, accepted)),
+              )
+            : live?.form
+        updateSources({
           itemId: stored.id,
+          baseRevision: stored.revision,
           baseTimeModified: stored.timeModified,
-          savedSignature: serializeItemDraft(stored.id, acknowledgedForm),
+          savedSignature: serializeItemDraft(stored.id, baseline),
+          needsReconcile: false,
+          ...(form && { form }),
         })
       } else if (itemId !== null) {
         forgetDeletedItem(currentUser.id, workspaceId, itemId)
-        acknowledge({ itemId: null, baseTimeModified: null, savedSignature: null })
+        updateSources({
+          itemId: null,
+          baseTimeModified: null,
+          baseRevision: null,
+          savedSignature: null,
+          needsReconcile: false,
+        })
         setStatusMessage("The empty note was removed.")
       }
+      attempts.clear(journalKey)
+      persistOpenItems()
       scheduleTaxonomyRefresh(currentUser.id)
-      // Only discharge evidence observed by this save. A page hide while it
-      // was in flight can have sent a later draft.
-      const unconfirmed = unconfirmedSignatures.get(uid)
-      if (
-        unconfirmed === sentSignature ||
-        unconfirmed === serializeItemDraft(itemId, acknowledgedForm)
-      )
-        unconfirmedSignatures.delete(uid)
     })()
 
     saveInFlight.set(key, savePromise)
@@ -309,6 +371,7 @@ export function createSaveEngine({
     try {
       await savePromise
       persisted = true
+      if (!currentScope()) return false
       failedSignatures.delete(key)
       // A view may be waiting to take this entry until its edits are stored.
       finishViewClaim(key)
@@ -322,33 +385,10 @@ export function createSaveEngine({
       }
     } catch (error) {
       if (getUser()?.id === currentUser.id && getWorkspaceId() === workspaceId) {
-        if (
-          !(error instanceof SaveConflict) &&
-          (!(error instanceof RequestError) || error.status >= 500)
-        ) {
-          // The server may have committed before the reply was lost. If the user
-          // already reverted, its apparently clean draft still needs reconciliation.
-          if (unconfirmedSignatures.get(uid) === sentSignature)
-            unconfirmedSignatures.set(uid, draftSignature)
-          const current =
-            detachedSaves.get(key) ?? getOpenItems().find((entry) => entry.uid === uid)
-          if (
-            current &&
-            current.itemId === itemId &&
-            current.savedSignature === serializeItemDraft(itemId, current.form) &&
-            current.savedSignature !== draftSignature
-          ) {
-            acknowledge({
-              itemId,
-              baseTimeModified: current.baseTimeModified,
-              savedSignature: draftSignature,
-            })
-            persistOpenItems()
-          }
-        }
         if (error instanceof SaveConflict) {
+          mergeSavedItem(currentUser.id, error.item)
+          updateSources({ conflict: error.item })
           persistOpenItems()
-          setSaveConflictItem(error.item)
         } else {
           setErrorMessage(getErrorMessage(error))
         }
@@ -364,7 +404,16 @@ export function createSaveEngine({
       // Drop the detached record only once its text is actually stored.
       // Keeping it on failure is what lets the exit keepalive and the
       // pre-sign-out flush still find the words that left the ring.
-      if (persisted && detached) forgetDetachedSave(key, detached)
+      if (persisted && detached) {
+        const remaining = detachedSaves.get(key)
+        if (
+          remaining &&
+          (remaining.savedSignature === serializeItemDraft(remaining.itemId, remaining.form) ||
+            !canSaveEntry(remaining))
+        )
+          forgetDetachedSave(key, remaining)
+        else if (remaining) void saveEntry(key, "detached")
+      }
     }
 
     if (queuedAutosaveKeys.delete(key)) {
@@ -403,28 +452,46 @@ export function createSaveEngine({
     return false
   }
 
-  function keepEntryOverStoredItem(stored: ItemRecord) {
-    setSaveConflictItem(null)
-    const baseline = {
-      itemId: stored.id,
-      baseTimeModified: stored.timeModified,
-      savedSignature: serializeItemDraft(stored.id, itemToFormState(stored)),
-    }
+  function resolveConflict(stored: ItemRecord, keepEdits: boolean) {
+    if (stored.workspaceId !== getWorkspaceId()) return false
     const entry = getOpenItems().find((item) => item.uid === stored.uid)
-    if (entry) {
-      patchEntry(entry.key, baseline)
-      return saveEntry(entry.key, "flush")
+    const pending = [...detachedSaves].find(([, record]) => record.uid === stored.uid)
+    const source = entry ?? pending?.[1]
+    if (!source || source.conflict?.revision !== stored.revision) return false
+    const baseline = acknowledgedForm(stored, source.form)
+    const journalKey = `notes-save:${getUser()?.id}:${stored.workspaceId}:${stored.uid}`
+    const changedFields = editedItemFields(
+      source.form,
+      source.savedSignature,
+      attempts.fields(journalKey),
+    )
+    const form =
+      keepEdits && !draftHoldsContent(source.form)
+        ? source.form
+        : keepEdits
+          ? rebaseDraft(stored, source.form, changedFields)
+          : baseline
+    const patch = {
+      itemId: stored.id,
+      baseRevision: stored.revision,
+      baseTimeModified: stored.timeModified,
+      savedSignature: serializeItemDraft(stored.id, baseline),
+      form,
+      conflict: null,
+      needsReconcile: false,
     }
-    for (const [key, record] of detachedSaves) {
-      if (record.uid !== stored.uid) continue
-      detachedSaves.set(key, { ...record, ...baseline })
-      return saveEntry(key, "flush")
-    }
+    if (entry) patchEntry(entry.key, patch)
+    if (pending) detachedSaves.set(pending[0], { ...pending[1], ...patch })
+    const user = getUser()
+    if (user) mergeSavedItem(user.id, stored)
+    attempts.clear(journalKey)
+    persistOpenItems()
+    return saveEntry(entry?.key ?? pending![0], "flush")
   }
 
   function syncSaveStatuses(openItems: OpenItemEntry[]) {
     for (const entry of openItems) {
-      if (saveInFlight.has(entry.key)) continue
+      if (saveInFlight.has(entry.key) || entry.conflict) continue
       // A save of this very draft failed; say so until the draft changes.
       if (
         entry.saveStatus === "error" &&
@@ -449,16 +516,19 @@ export function createSaveEngine({
     const pending = collectExitFlushItems(getOpenItems(), detachedSaves, isEntryDirty, canSaveEntry)
     const keepalive = selectKeepaliveExitItems(pending, exitKeepaliveKeys)
 
-    for (const { key, itemId, uid, form, baseTimeModified } of keepalive) {
+    for (const { key, itemId, uid, form, baseRevision, savedSignature, conflict } of keepalive) {
       // A legacy snapshot must reconcile in the foreground before it can write.
-      if (itemId !== null && !baseTimeModified) continue
+      if (
+        conflict ||
+        (itemId !== null && baseRevision == null) ||
+        (itemId === null && !draftHoldsContent(form))
+      )
+        continue
       exitKeepaliveKeys.add(key)
 
       // The same three outcomes as a save: a new item, an update, or the deletion of
       // an item whose content was removed.
       const removing = itemId !== null && !draftHoldsContent(form)
-      const signature = serializeItemDraft(itemId, form)
-      if (!removing) unconfirmedSignatures.set(uid, signature)
       const requestBody =
         itemId === null
           ? { userId: currentUser.id, item: newItemRequestBody(form, workspaceId, uid) }
@@ -467,31 +537,32 @@ export function createSaveEngine({
                 userId: currentUser.id,
                 itemId,
                 workspaceId,
-                expectedTimeModified: baseTimeModified,
+                expectedRevision: baseRevision,
               }
             : {
                 userId: currentUser.id,
                 itemId,
-                item: itemRequestBody(form, workspaceId),
-                expectedTimeModified: baseTimeModified,
+                item: { workspaceId, ...editedItemFields(form, savedSignature) },
+                expectedRevision: baseRevision,
               }
 
+      const method = itemId === null ? "POST" : removing ? "DELETE" : "PATCH"
+      const { userId, ...body } = requestBody
+      const saveId = removing
+        ? undefined
+        : attempts.begin(`notes-save:${userId}:${workspaceId}:${uid}`, method, body)
+      const live = getEntry(key)
+      if (live) patchEntry(key, { needsReconcile: true })
+      const record = detachedSaves.get(key)
+      if (record) detachedSaves.set(key, { ...record, needsReconcile: true })
+      persistOpenItems()
       try {
         void fetch("/api/items", {
-          method: itemId === null ? "POST" : removing ? "DELETE" : "PATCH",
+          method,
           headers: { "Content-Type": "application/json" },
-          body: JSON.stringify(requestBody),
+          body: JSON.stringify({ ...requestBody, saveId }),
           keepalive: true,
-        })
-          .then((response) => {
-            if (
-              response.status >= 400 &&
-              response.status < 500 &&
-              unconfirmedSignatures.get(uid) === signature
-            )
-              unconfirmedSignatures.delete(uid)
-          })
-          .catch(() => undefined)
+        }).catch(() => undefined)
       } catch {
         // Ignore — this is a best-effort save during teardown.
       }
@@ -502,7 +573,8 @@ export function createSaveEngine({
     saveEntry,
     detachRemovedEntries,
     flushAllPendingSaves,
-    keepEntryOverStoredItem,
+    keepEntryOverStoredItem: (stored: ItemRecord) => resolveConflict(stored, true),
+    acceptStoredItem: (stored: ItemRecord) => resolveConflict(stored, false),
     syncSaveStatuses,
     flushOnExit,
   }
@@ -532,7 +604,10 @@ export function openItemWithDetachedSave(
   const key = itemEntryKey(item.id)
   // The record is kept under the key the entry had when it left the ring. An item
   // created in this session left as a draft, so it is found by its item, not by key.
-  const detachedKey = [...detachedSaves].find(([, record]) => record.itemId === item.id)?.[0] ?? key
+  const detachedKey =
+    [...detachedSaves].find(
+      ([, record]) => record.itemId === item.id || record.uid === item.uid,
+    )?.[0] ?? key
   const detached = detachedSaves.get(detachedKey)
 
   detachRemovedEntries(openExistingItem(item))
@@ -545,6 +620,9 @@ export function openItemWithDetachedSave(
   patchEntry(key, {
     form: detached.form,
     savedSignature: detached.savedSignature,
+    baseRevision: detached.baseRevision,
+    conflict: detached.conflict,
+    needsReconcile: detached.needsReconcile,
     baseTimeModified: detached.baseTimeModified,
   })
   if (detachedKey === key) return

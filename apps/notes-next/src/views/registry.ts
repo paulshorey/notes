@@ -121,8 +121,9 @@ export const entrySaveAction = (entry: {
 }
 
 /** Whether a save of this entry would send anything. */
-export const canSaveEntry = (entry: Parameters<typeof entrySaveAction>[0]): boolean =>
-  entrySaveAction(entry) !== null
+export const canSaveEntry = (
+  entry: Parameters<typeof entrySaveAction>[0] & { needsReconcile?: boolean },
+): boolean => Boolean(entry.needsReconcile) || entrySaveAction(entry) !== null
 
 /** The view a path belongs to: the longest route that is the path or a parent of it. */
 export const viewForPath = (pathname: string): ItemView => {

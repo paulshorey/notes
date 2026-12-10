@@ -7,7 +7,15 @@ import {
 
 export type DetachedSaveSnapshot = Pick<
   OpenItemEntry,
-  "itemId" | "uid" | "form" | "savedSignature" | "baseTimeModified" | "view"
+  | "itemId"
+  | "uid"
+  | "form"
+  | "savedSignature"
+  | "baseRevision"
+  | "needsReconcile"
+  | "conflict"
+  | "baseTimeModified"
+  | "view"
 >
 
 /** What a view's save rule looks at: the entry's view and its draft. */
@@ -15,7 +23,14 @@ type SaveCandidate = Pick<OpenItemEntry, "view" | "form" | "itemId">
 
 export type ExitFlushItem = Pick<
   OpenItemEntry,
-  "key" | "itemId" | "uid" | "form" | "baseTimeModified"
+  | "key"
+  | "itemId"
+  | "uid"
+  | "form"
+  | "baseRevision"
+  | "savedSignature"
+  | "conflict"
+  | "baseTimeModified"
 >
 
 /**
@@ -38,7 +53,12 @@ export const collectSessionFlushEntries = (
   isDirty: (entry: OpenItemEntry) => boolean,
   canSave: (entry: SaveCandidate) => boolean,
 ): OpenItemEntry[] =>
-  openItems.filter((entry) => isDirty(entry) && !isEmptyDraft(entry) && canSave(entry))
+  openItems.filter(
+    (entry) =>
+      isDirty(entry) &&
+      (!isEmptyDraft(entry) || entry.needsReconcile || entry.conflict) &&
+      canSave(entry),
+  )
 
 /**
  * Fold detached dirty notes back into ring state for a localStorage write.
@@ -59,12 +79,15 @@ export const stateWithDetachedSaves = (
     if (existing.has(key)) continue
     extras.push({
       key,
+      savedSignature: save.savedSignature,
       itemId: save.itemId,
       uid: save.uid,
+      baseRevision: save.baseRevision,
+      conflict: save.conflict,
       baseTimeModified: save.baseTimeModified,
       form: save.form,
       view: save.view,
-      savedSignature: save.savedSignature,
+      needsReconcile: save.needsReconcile,
       saveStatus: "idle",
       editorSessionId: 0,
       categoryInputValue: "",
@@ -94,9 +117,12 @@ export const collectExitFlushItems = (
     seen.add(entry.key)
     items.push({
       key: entry.key,
+      savedSignature: entry.savedSignature,
       itemId: entry.itemId,
       uid: entry.uid,
       form: entry.form,
+      baseRevision: entry.baseRevision,
+      conflict: entry.conflict,
       baseTimeModified: entry.baseTimeModified,
     })
   }
@@ -105,9 +131,12 @@ export const collectExitFlushItems = (
     if (seen.has(key) || !isSaveable(save)) continue
     items.push({
       key,
+      savedSignature: save.savedSignature,
       itemId: save.itemId,
       uid: save.uid,
       form: save.form,
+      baseRevision: save.baseRevision,
+      conflict: save.conflict,
       baseTimeModified: save.baseTimeModified,
     })
   }

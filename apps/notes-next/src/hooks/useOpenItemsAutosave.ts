@@ -72,10 +72,10 @@ export function useOpenItemsAutosave({
     const dirtyKeys = new Set<OpenItemKey>()
 
     for (const entry of entries) {
-      if (!canSave(entry)) continue
+      if (entry.conflict || !canSave(entry)) continue
 
       const signature = serializeItemDraft(entry.itemId, entry.form)
-      if (signature === entry.savedSignature) continue
+      if (!entry.needsReconcile && signature === entry.savedSignature) continue
 
       dirtyKeys.add(entry.key)
 
