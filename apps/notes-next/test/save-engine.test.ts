@@ -2841,3 +2841,151 @@ test("a timed-out or lost-response tag DELETE unblocks closed-note saves and nev
   assert.equal(h.cached()?.description, "text survives lost tag delete")
   assert.deepEqual(h.cached()?.tags, [])
 })
+
+test("prepareGroupActionWrites rechecks until edits typed and closed during a retry PATCH are flushed before preview", async () => {
+  let groupDialogOpen = true
+  const h = setup(original, { isGroupDialogOpen: () => groupDialogOpen })
+
+  const prepareDeps = {
+    backgroundWrites: h.backgroundWrites,
+    settlePendingItemWrites: async () => {
+      const settled = await Promise.allSettled([...h.saveInFlight.values()])
+      if (settled.some((result) => result.status === "rejected")) {
+        throw new Error("An item could not be saved.")
+      }
+    },
+    isSameScope: () => true,
+    getOpenItems: h.getOpenItems,
+    detachedSaves: h.detachedSaves,
+    saveEntry: h.engine.saveEntry,
+    persistOpenItems: () => {},
+  }
+
+  // First preparation fails on the note's PATCH.
+  h.edit("line 1")
+  h.replies.push(failed())
+  await assert.rejects(prepareGroupActionWrites(prepareDeps), /Save the pending note changes/)
+
+  // Retry preparation starts a PATCH for "line 1"; hold it while the user types "line 1\nline 2" and closes the card.
+  let releaseRetryPatch!: (reply: Response) => void
+  h.replies.push(
+    new Promise((resolve) => {
+      releaseRetryPatch = resolve
+    }),
+  )
+  let previewCalled = false
+  const retryAndPreview = prepareGroupActionWrites(prepareDeps).then(() => {
+    previewCalled = true
+  })
+  await new Promise((resolve) => setTimeout(resolve, 0))
+  assert.ok(releaseRetryPatch, "retry preparation should have sent PATCH for line 1")
+
+  h.edit("line 1\nline 2")
+  const closedKey = h.close()
+  assert.ok(h.detachedSaves.has(closedKey), "closing captures the newer line 2 draft while group dialog defers it")
+
+  // Release the first retry PATCH ("line 1" -> rev 2), and hold the second PATCH ("line 1\nline 2" -> rev 3).
+  let releaseSecondPatch!: (reply: Response) => void
+  h.replies.push(
+    new Promise((resolve) => {
+      releaseSecondPatch = resolve
+    }),
+  )
+  releaseRetryPatch(saved(revision("line 1", 2)))
+  await new Promise((resolve) => setTimeout(resolve, 0))
+
+  assert.equal(previewCalled, false, "preview must wait until the newer closed edit is flushed")
+  assert.ok(releaseSecondPatch, "recheck pass must flush the newly closed line 2 edit")
+
+  releaseSecondPatch(saved(revision("line 1\nline 2", 3)))
+  await retryAndPreview
+  assert.equal(previewCalled, true)
+  assert.equal(h.detachedSaves.size, 0)
+  assert.equal(h.cached()?.description, "line 1\nline 2")
+  assert.equal(h.cached()?.revision, 3)
+  groupDialogOpen = false
+})
+
+test("two-tag recovery drops a tag explicitly deleted while another pruned tag is being recreated", async () => {
+  const tracker = createTagRecoveryTracker()
+  tracker.recordCreated(1, original.workspaceId, { id: 42, label: "tagA" })
+  const liveTagB: TagRecord = {
+    id: 55,
+    workspaceId: original.workspaceId,
+    label: "tagB",
+    itemCount: 1,
+    lastUsedAt: null,
+  }
+  let sharedTags: TagRecord[] = [liveTagB]
+  let releaseCreateA!: (tag: TagRecord) => void
+  const h = setup(original, {
+    recoverPrunedTagIds: (tagIds) =>
+      recoverPrunedTagIds(tagIds, {
+        userId: 1,
+        workspaceId: original.workspaceId,
+        tracker,
+        isSameScope: () => true,
+        getTags: () => sharedTags,
+        // Tag B (55) is live when lookup runs; Tag A (42) is missing and must be recreated.
+        fetchLiveTags: async () => [liveTagB],
+        setTags: (next) => {
+          sharedTags = next
+        },
+        createTag: () =>
+          new Promise<TagRecord>((resolve) => {
+            releaseCreateA = resolve
+          }),
+      }),
+  })
+
+  // Closed dirty note carries text + pruned Tag A (42) + initially live Tag B (55).
+  h.patchEntry(h.active().key, (entry) => ({
+    form: { ...entry.form, description: "two tag text", selectedTagIds: [42, 55] },
+  }))
+  h.replies.push(
+    Response.json(
+      { error: "One or more tag ids were not found for this workspace." },
+      { status: 400 },
+    ),
+  )
+  h.replies.push(
+    saved({
+      ...original,
+      description: "two tag text",
+      revision: 2,
+      tags: [{ id: 99, label: "tagA" }],
+    }),
+  )
+
+  h.close()
+  const flushPromise = h.engine.flushAllPendingSaves()
+  await new Promise((resolve) => setTimeout(resolve, 0))
+  assert.ok(releaseCreateA, "recovery should be awaiting creation of Tag A's replacement")
+
+  // While Tag A's creation is pending, user explicitly deletes Tag B (55).
+  const { deleted, aliasIds } = await tracker.runDelete(
+    1,
+    original.workspaceId,
+    liveTagB,
+    async () => true,
+  )
+  assert.equal(deleted, true)
+  pruneDeletedTagsFromDetachedSaves(h.detachedSaves, h.pendingTaxonomyByUid, aliasIds, () => {})
+
+  // Tag A's replacement (99) completes; final revalidation drops deleted 55 and retries with ONLY [99].
+  releaseCreateA({
+    id: 99,
+    workspaceId: original.workspaceId,
+    label: "tagA",
+    itemCount: 0,
+    lastUsedAt: null,
+  })
+  assert.equal(await flushPromise, true)
+  assert.equal(h.detachedSaves.size, 0)
+  assert.equal(h.requests.length, 2)
+  assert.deepEqual(h.requests[0]?.body.item.tagIds, [42, 55])
+  assert.equal(h.requests[1]?.body.item.description, "two tag text")
+  assert.deepEqual(h.requests[1]?.body.item.tagIds, [99])
+  assert.equal(h.cached()?.description, "two tag text")
+  assert.deepEqual(h.cached()?.tags, [{ id: 99, label: "tagA" }])
+})

@@ -554,6 +554,26 @@ export async function recoverPrunedTagIds(
     replacements.set(id, recreated.id)
   }
 
+  // Revalidate every captured tag ID (and any replacement IDs) against
+  // explicit deletes that started or completed while creates were awaited.
+  await awaitPendingDeletes()
+  if (!deps.isSameScope()) return null
+  for (const id of uniqueIds) {
+    if (removedIds.has(id)) continue
+    const finalId = replacements.get(id) ?? id
+    const lineage =
+      deps.tracker.getLineage(finalId, deps.userId, deps.workspaceId) ??
+      deps.tracker.getLineage(id, deps.userId, deps.workspaceId)
+    if (lineage?.pendingDelete) {
+      await lineage.pendingDelete.catch(() => false)
+      if (!deps.isSameScope()) return null
+    }
+    if (lineage?.deleted) {
+      replacements.delete(id)
+      removedIds.add(id)
+    }
+  }
+
   return replacements.size > 0 || removedIds.size > 0 ? { replacements, removedIds } : null
 }
 
@@ -618,31 +638,41 @@ export async function prepareGroupActionWrites(
   },
   signal?: AbortSignal,
 ): Promise<void> {
-  const backgroundOk = await settleBackgroundWrites(deps.backgroundWrites, signal)
-  signal?.throwIfAborted()
-  if (!backgroundOk) {
-    throw new Error("Save the pending note changes before changing this group.")
+  // Recheck until settled, matching flushAllPendingSaves, so edits typed and
+  // closed while an earlier preparation PATCH is in flight are flushed before
+  // preview runs. Untouched new drafts (itemId === null && !needsReconcile)
+  // stay local.
+  for (let pass = 0; pass < 8; pass += 1) {
+    const backgroundOk = await settleBackgroundWrites(deps.backgroundWrites, signal)
+    signal?.throwIfAborted()
+    if (!backgroundOk) {
+      throw new Error("Save the pending note changes before changing this group.")
+    }
+    await deps.settlePendingItemWrites()
+    signal?.throwIfAborted()
+    if (!deps.isSameScope()) {
+      throw new Error("The active workspace changed. Reopen the group action.")
+    }
+    const entries = collectSessionFlushEntries(
+      deps.getOpenItems(),
+      isEntryDirty,
+      canSaveEntry,
+    ).filter((entry) => entry.itemId !== null || Boolean(entry.needsReconcile))
+    const detached = [...deps.detachedSaves].filter(
+      ([, entry]) => entry.itemId !== null || Boolean(entry.needsReconcile),
+    )
+    if (entries.length === 0 && detached.length === 0 && deps.backgroundWrites.size === 0) {
+      deps.persistOpenItems()
+      return
+    }
+    const saved = await Promise.all([
+      ...entries.map((entry) => deps.saveEntry(entry.key, "flush")),
+      ...detached.map(([key]) => deps.saveEntry(key, "flush")),
+    ])
+    signal?.throwIfAborted()
+    if (saved.some((value) => !value)) {
+      throw new Error("Save the pending note changes before changing this group.")
+    }
   }
-  await deps.settlePendingItemWrites()
-  signal?.throwIfAborted()
-  if (!deps.isSameScope()) {
-    throw new Error("The active workspace changed. Reopen the group action.")
-  }
-  const entries = collectSessionFlushEntries(
-    deps.getOpenItems(),
-    isEntryDirty,
-    canSaveEntry,
-  ).filter((entry) => entry.itemId !== null || Boolean(entry.needsReconcile))
-  const detached = [...deps.detachedSaves].filter(
-    ([, entry]) => entry.itemId !== null || Boolean(entry.needsReconcile),
-  )
-  const saved = await Promise.all([
-    ...entries.map((entry) => deps.saveEntry(entry.key, "flush")),
-    ...detached.map(([key]) => deps.saveEntry(key, "flush")),
-  ])
-  signal?.throwIfAborted()
-  if (saved.some((value) => !value)) {
-    throw new Error("Save the pending note changes before changing this group.")
-  }
-  deps.persistOpenItems()
+  throw new Error("Save the pending note changes before changing this group.")
 }
