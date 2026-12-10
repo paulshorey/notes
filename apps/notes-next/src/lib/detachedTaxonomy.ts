@@ -371,11 +371,21 @@ export function createTagRecoveryTracker() {
       const run = (async () => {
         try {
           const ok = await execute()
-          if (ok) tracked.deleted = true
+          if (ok) {
+            tracked.deleted = true
+            tracked.recoverable = false
+          }
           return ok
         } catch (error) {
           caughtError = error
           threw = true
+          // If the DELETE failed ambiguously (timeout, network drop, 5xx), the
+          // server may have committed the deletion. Disable recreation so
+          // recovery will never resurrect the tag if it is gone on the server,
+          // while still allowing remap to `currentId` if it remains live.
+          if (!isDefiniteDeleteRejection(true, error)) {
+            tracked.recoverable = false
+          }
           return false
         }
       })()
@@ -511,13 +521,22 @@ export async function recoverPrunedTagIds(
       await lineage.pendingDelete.catch(() => false)
       if (!deps.isSameScope()) return null
     }
-    if (!lineage || !lineage.recoverable || lineage.deleted) {
+    if (!lineage || lineage.deleted) {
       removedIds.add(id)
       continue
     }
     const existingByCurrent = liveById.get(lineage.currentId)
+    if (existingByCurrent) {
+      deps.tracker.recordRecovery(id, existingByCurrent)
+      replacements.set(id, existingByCurrent.id)
+      continue
+    }
+    if (!lineage.recoverable) {
+      removedIds.add(id)
+      continue
+    }
     const normalized = normalizeLabel(lineage.label)
-    const existing = existingByCurrent ?? liveByNormalized.get(normalized)
+    const existing = liveByNormalized.get(normalized)
     const recreated = existing ?? (await deps.createTag(lineage.label))
     if (!deps.isSameScope()) return null
     if (lineage.pendingDelete) {
@@ -613,8 +632,10 @@ export async function prepareGroupActionWrites(
     deps.getOpenItems(),
     isEntryDirty,
     canSaveEntry,
-  ).filter((entry) => entry.itemId !== null)
-  const detached = [...deps.detachedSaves].filter(([, entry]) => entry.itemId !== null)
+  ).filter((entry) => entry.itemId !== null || Boolean(entry.needsReconcile))
+  const detached = [...deps.detachedSaves].filter(
+    ([, entry]) => entry.itemId !== null || Boolean(entry.needsReconcile),
+  )
   const saved = await Promise.all([
     ...entries.map((entry) => deps.saveEntry(entry.key, "flush")),
     ...detached.map(([key]) => deps.saveEntry(key, "flush")),

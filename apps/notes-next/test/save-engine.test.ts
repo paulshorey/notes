@@ -172,6 +172,7 @@ function setup(
     requests,
     notices,
     detachedSaves,
+    saveInFlight,
     directWrites,
     backgroundWrites,
     pendingTaxonomyByUid,
@@ -2694,4 +2695,149 @@ test("Trash cleanup arriving after tag creation finishes but before autosave kee
   assert.equal(h.requests.length, 2)
   assert.deepEqual(h.requests[0]?.body.item.tagIds, [42])
   assert.deepEqual(h.requests[1]?.body.item.tagIds, [99])
+})
+
+test("prepareGroupActionWrites retry reconciles a closed draft with an unresolved lost POST before preview", async () => {
+  let groupDialogOpen = true
+  const h = setup(null, { isGroupDialogOpen: () => groupDialogOpen })
+  const draftUid = h.active().uid
+
+  // Start saving draft A; while POST is in flight, edit to final text and close the card.
+  let releaseLostPost!: (reply: Response) => void
+  h.replies.push(
+    new Promise((resolve) => {
+      releaseLostPost = resolve
+    }),
+  )
+  h.edit("initial text")
+  const firstSave = h.engine.saveEntry(h.active().key, "flush")
+  const postSaveId = h.requests[0]!.body.saveId!
+  h.edit("final edited text")
+  const draftKey = h.close()
+  assert.ok(h.detachedSaves.has(draftKey))
+
+  const prepareDeps = {
+    backgroundWrites: h.backgroundWrites,
+    settlePendingItemWrites: async () => {
+      const settled = await Promise.allSettled([...h.saveInFlight.values()])
+      if (settled.some((result) => result.status === "rejected")) {
+        throw new Error("An item could not be saved.")
+      }
+    },
+    isSameScope: () => true,
+    getOpenItems: h.getOpenItems,
+    detachedSaves: h.detachedSaves,
+    saveEntry: h.engine.saveEntry,
+    persistOpenItems: () => {},
+  }
+
+  // First preparation fails while awaiting the lost in-flight POST (though the server committed id 88).
+  const firstPrep = prepareGroupActionWrites(prepareDeps)
+  releaseLostPost(failed())
+  assert.equal(await firstSave, false)
+  await assert.rejects(firstPrep, /An item could not be saved/)
+  assert.equal(h.saveInFlight.size, 0)
+  assert.equal(h.detachedSaves.get(draftKey)?.itemId, null)
+  assert.equal(h.detachedSaves.get(draftKey)?.needsReconcile, true)
+
+  // Retry preparation: even though itemId is still null and saveInFlight is empty,
+  // needsReconcile === true must force reconciliation before preview runs.
+  const committedOnServer: ItemRecord = {
+    ...original,
+    id: 88,
+    uid: draftUid,
+    description: "initial text",
+    revision: 1,
+    lastSaveId: postSaveId,
+  }
+  const updatedOnServer: ItemRecord = {
+    ...committedOnServer,
+    description: "final edited text",
+    revision: 2,
+  }
+  // Idempotent POST retry receives 200 with existing server copy -> recover() sends guarded PATCH -> stores final text.
+  h.replies.push(saved(committedOnServer, 200))
+  h.replies.push(saved(updatedOnServer, 200))
+  await prepareGroupActionWrites(prepareDeps)
+
+  assert.equal(h.detachedSaves.size, 0, "closed draft must be reconciled before preview")
+  assert.equal(h.cached()?.id, 88)
+  assert.equal(h.cached()?.description, "final edited text")
+  assert.equal(h.cached()?.revision, 2)
+  groupDialogOpen = false
+})
+
+test("a timed-out or lost-response tag DELETE unblocks closed-note saves and never resurrects the deleted tag", async () => {
+  const tracker = createTagRecoveryTracker()
+  tracker.recordCreated(1, original.workspaceId, { id: 42, label: "urgent" })
+  tracker.recordRecovery(42, { id: 99, label: "urgent" })
+  let createTagCalls = 0
+  const h = setup(original, {
+    recoverPrunedTagIds: (tagIds) =>
+      recoverPrunedTagIds(tagIds, {
+        userId: 1,
+        workspaceId: original.workspaceId,
+        tracker,
+        isSameScope: () => true,
+        getTags: () => [],
+        // Server actually committed the DELETE of 99 before the response stalled/dropped.
+        fetchLiveTags: async () => [],
+        setTags: () => {},
+        createTag: async (label) => {
+          createTagCalls += 1
+          return {
+            id: 105,
+            workspaceId: original.workspaceId,
+            label,
+            itemCount: 0,
+            lastUsedAt: null,
+          }
+        },
+      }),
+  })
+
+  // Start a bounded tag DELETE that stalls until its deadline aborts it.
+  let abortDelete!: (error: Error) => void
+  const stalledDelete = tracker.runDelete(
+    1,
+    original.workspaceId,
+    { id: 99, label: "urgent" },
+    () =>
+      new Promise<boolean>((_, reject) => {
+        abortDelete = reject
+      }),
+  )
+
+  // Closed note carrying text edits + alias 42 gets HTTP 400 and waits on the bounded DELETE.
+  h.patchEntry(h.active().key, (entry) => ({
+    form: { ...entry.form, description: "text survives lost tag delete", selectedTagIds: [42] },
+  }))
+  h.replies.push(
+    Response.json(
+      { error: "One or more tag ids were not found for this workspace." },
+      { status: 400 },
+    ),
+  )
+  h.replies.push(
+    saved({
+      ...original,
+      description: "text survives lost tag delete",
+      revision: 2,
+      tags: [],
+    }),
+  )
+  h.close()
+  const flushPromise = h.engine.flushAllPendingSaves()
+  await new Promise((resolve) => setTimeout(resolve, 0))
+
+  // Deadline aborts the stalled DELETE; recovery unblocks, sees 99 is gone on the server,
+  // refuses to recreate it (recoverable was cleared on ambiguous failure), drops 42, and saves the text.
+  abortDelete(new DOMException("The operation was aborted due to timeout", "TimeoutError"))
+  await assert.rejects(stalledDelete, { name: "TimeoutError" })
+
+  assert.equal(await flushPromise, true)
+  assert.equal(createTagCalls, 0, "ambiguous/lost tag DELETE must never resurrect the deleted tag")
+  assert.equal(h.detachedSaves.size, 0)
+  assert.equal(h.cached()?.description, "text survives lost tag delete")
+  assert.deepEqual(h.cached()?.tags, [])
 })

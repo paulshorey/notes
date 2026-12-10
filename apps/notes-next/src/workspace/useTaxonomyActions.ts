@@ -1204,6 +1204,7 @@ export function useTaxonomyActions(
               workspaceId,
               tagId: tag.id,
             }),
+            signal: AbortSignal.timeout(BACKGROUND_WRITE_TIMEOUT_MS),
           })
           const data = await readJson<DeleteTagResponse>(response)
           deletedLinks = data.deletedLinks
