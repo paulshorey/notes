@@ -269,6 +269,29 @@ export interface CreatedTagLabelRecord {
 }
 
 /**
+ * Drop all recovery records for `label` in the given workspace — including both
+ * original and previously recovered replacement IDs — so an explicit tag delete
+ * cannot be undone by another card's stale tag ID.
+ */
+export function forgetDeletedTagLabel(
+  createdTagLabels: Map<number, CreatedTagLabelRecord>,
+  userId: number,
+  workspaceId: number,
+  label: string,
+): void {
+  const normalized = normalizeLabel(label)
+  for (const [id, record] of createdTagLabels) {
+    if (
+      record.userId === userId &&
+      record.workspaceId === workspaceId &&
+      normalizeLabel(record.label) === normalized
+    ) {
+      createdTagLabels.delete(id)
+    }
+  }
+}
+
+/**
  * Recreate any tags originally created by this client in the current workspace
  * that were pruned by a concurrent workspace cleanup (for example trashing an
  * unrelated note) before an item save could link them.
@@ -279,7 +302,7 @@ export async function recoverPrunedTagIds(
     userId: number
     workspaceId: number
     createdTagLabels: Map<number, CreatedTagLabelRecord>
-    deletingTagIds?: ReadonlySet<number>
+    deletingTagLabels?: ReadonlySet<string>
     isSameScope: () => boolean
     fetchLiveTags: () => Promise<TagRecord[]>
     setTags: (tags: TagRecord[]) => void
@@ -287,11 +310,11 @@ export async function recoverPrunedTagIds(
   },
 ): Promise<Map<number, number> | null> {
   const isRecoverableCandidate = (id: number) => {
-    if (deps.deletingTagIds?.has(id)) return null
     const record = deps.createdTagLabels.get(id)
     if (!record || record.userId !== deps.userId || record.workspaceId !== deps.workspaceId) {
       return null
     }
+    if (deps.deletingTagLabels?.has(normalizeLabel(record.label))) return null
     return record
   }
 
@@ -318,7 +341,7 @@ export async function recoverPrunedTagIds(
     const normalized = normalizeLabel(candidate.label)
     const existing = liveByNormalized.get(normalized)
     const recreated = existing ?? (await deps.createTag(candidate.label))
-    if (!deps.isSameScope()) return null
+    if (!deps.isSameScope() || !isRecoverableCandidate(candidate.id)) continue
     if (!recreated) continue
     deps.createdTagLabels.set(recreated.id, {
       userId: deps.userId,

@@ -4,6 +4,7 @@ import type { ItemRecord, TagRecord } from "@lib/db-items"
 import { RequestError } from "../src/lib/api"
 import {
   applyTaxonomyToOpenOrDetached,
+  forgetDeletedTagLabel,
   incrementPendingTaxonomy,
   recoverPrunedTagIds,
   releasePendingTaxonomy,
@@ -2229,8 +2230,9 @@ test("a delayed Trash cleanup refresh arriving after tag creation finishes but b
 test("pruned-tag recovery does not recreate a tag after explicit tag deletion completes during live tag lookup", async () => {
   const createdTagLabels = new Map<number, CreatedTagLabelRecord>([
     [42, { userId: 1, workspaceId: original.workspaceId, label: "urgent" }],
+    [99, { userId: 1, workspaceId: original.workspaceId, label: "urgent" }],
   ])
-  const deletingTagIds = new Set<number>()
+  const deletingTagLabels = new Set<string>()
   let releaseTagLookup!: (tags: TagRecord[]) => void
   let createTagCalls = 0
   const h = setup(original, {
@@ -2239,7 +2241,7 @@ test("pruned-tag recovery does not recreate a tag after explicit tag deletion co
         userId: 1,
         workspaceId: original.workspaceId,
         createdTagLabels,
-        deletingTagIds,
+        deletingTagLabels,
         isSameScope: () => true,
         fetchLiveTags: () =>
           new Promise<TagRecord[]>((resolve) => {
@@ -2249,7 +2251,7 @@ test("pruned-tag recovery does not recreate a tag after explicit tag deletion co
         createTag: async (label) => {
           createTagCalls += 1
           return {
-            id: 99,
+            id: 100,
             workspaceId: original.workspaceId,
             label,
             itemCount: 0,
@@ -2259,6 +2261,7 @@ test("pruned-tag recovery does not recreate a tag after explicit tag deletion co
       }),
   })
 
+  // Card still references original pruned ID 42 after another card already recovered 42 -> 99.
   h.patchEntry(h.active().key, (entry) => ({
     form: { ...entry.form, selectedTagIds: [42] },
   }))
@@ -2273,13 +2276,116 @@ test("pruned-tag recovery does not recreate a tag after explicit tag deletion co
   await new Promise((resolve) => setTimeout(resolve, 0))
   assert.ok(releaseTagLookup, "recovery should be awaiting live tag list")
 
-  // Explicit tag deletion starts and finishes while live tag lookup is pending.
-  deletingTagIds.add(42)
-  createdTagLabels.delete(42)
-  deletingTagIds.delete(42)
+  // User explicitly deletes replacement tag 99 ("urgent") while the lookup is still pending.
+  deletingTagLabels.add("urgent")
+  forgetDeletedTagLabel(createdTagLabels, 1, original.workspaceId, "urgent")
+  deletingTagLabels.delete("urgent")
 
-  releaseTagLookup([])
+  // Even when the stale lookup returns replacement 99, recovery must not adopt or re-register it.
+  releaseTagLookup([
+    {
+      id: 99,
+      workspaceId: original.workspaceId,
+      label: "urgent",
+      itemCount: 0,
+      lastUsedAt: null,
+    },
+  ])
   assert.equal(await savePromise, false)
   assert.equal(createTagCalls, 0, "recovery must not POST a tag after explicit deletion")
-  assert.equal(h.requests.length, 1, "recovery must not send a retry PATCH reattaching a deleted tag")
+  assert.equal(h.requests.length, 1, "recovery must not send a retry PATCH adopting stale 99")
+
+  // A subsequent flush retry after that failure must also never recreate or reattach "urgent".
+  h.replies.push(
+    Response.json(
+      { error: "One or more tag ids were not found for this workspace." },
+      { status: 400 },
+    ),
+  )
+  assert.equal(await h.engine.flushAllPendingSaves(), false)
+  assert.equal(createTagCalls, 0)
+  assert.equal(h.requests.length, 2)
+})
+
+test("Trash cleanup arriving after tag creation finishes but before autosave keeps the tag edit for close/flush recovery", async () => {
+  const createdTagLabels = new Map<number, CreatedTagLabelRecord>()
+  const createdTag: TagRecord = {
+    id: 42,
+    workspaceId: original.workspaceId,
+    label: "urgent",
+    itemCount: 0,
+    lastUsedAt: null,
+  }
+  createdTagLabels.set(createdTag.id, {
+    userId: 1,
+    workspaceId: original.workspaceId,
+    label: createdTag.label,
+  })
+  let liveTags: TagRecord[] = [createdTag]
+  const h = setup(original, {
+    recoverPrunedTagIds: (tagIds) =>
+      recoverPrunedTagIds(tagIds, {
+        userId: 1,
+        workspaceId: original.workspaceId,
+        createdTagLabels,
+        isSameScope: () => true,
+        fetchLiveTags: async () => liveTags,
+        setTags: (next) => {
+          liveTags = next
+        },
+        createTag: async (label) => {
+          const recreated: TagRecord = {
+            id: 99,
+            workspaceId: original.workspaceId,
+            label,
+            itemCount: 0,
+            lastUsedAt: null,
+          }
+          liveTags = [...liveTags, recreated]
+          return recreated
+        },
+      }),
+  })
+
+  // Step 1: tag POST already finished and attached ID 42 to open note A (only edit; autosave hasn't fired).
+  h.patchEntry(h.active().key, (entry) => ({
+    form: { ...entry.form, selectedTagIds: [42] },
+  }))
+
+  // Step 2: Trash on unrelated note B starts AFTER tag 42 existed in beforeTags, prunes unused 42,
+  // and its cleanup refresh arrives with tags: [] before note A's autosave fires.
+  const beforeTags = [createdTag]
+  liveTags = mergeStartupTags(beforeTags, liveTags, [])
+  assert.deepEqual(liveTags, [])
+  const recoverableTagIds = new Set(createdTagLabels.keys())
+  h.patchEntry(
+    h.active().key,
+    remapOpenEntryAfterRefresh(h.active(), [original], [], [], liveTags, recoverableTagIds),
+  )
+  assert.deepEqual(
+    h.active().form.selectedTagIds,
+    [42],
+    "cleanup refresh must not strip an unacknowledged locally created tag before autosave",
+  )
+
+  // Step 3: closing and flushing note A sends PATCH [42] -> 400 -> recovers 99 -> saves cleanly.
+  h.replies.push(
+    Response.json(
+      { error: "One or more tag ids were not found for this workspace." },
+      { status: 400 },
+    ),
+  )
+  h.replies.push(
+    saved({
+      ...original,
+      revision: 2,
+      tags: [{ id: 99, label: "urgent" }],
+    }),
+  )
+  h.close()
+  assert.equal(await h.engine.flushAllPendingSaves(), true)
+  assert.equal(h.detachedSaves.size, 0)
+  assert.equal(h.requests.length, 2)
+  assert.deepEqual(h.requests[0]?.body.item.tagIds, [42])
+  assert.deepEqual(h.requests[1]?.body.item.tagIds, [99])
 })

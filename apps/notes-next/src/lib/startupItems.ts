@@ -101,6 +101,7 @@ export function remapOpenEntryAfterRefresh(
   categoryList: CategoryRecord[],
   statusList: StatusRecord[],
   tagList: TagRecord[],
+  recoverableTagIds?: ReadonlySet<number>,
 ): Partial<OpenItemEntry> {
   const serverItem =
     entry.itemId === null ? undefined : itemList.find((item) => item.id === entry.itemId)
@@ -139,7 +140,8 @@ export function remapOpenEntryAfterRefresh(
   const validTagIds = entry.form.selectedTagIds.filter(
     (id) =>
       tagList.some((tag) => tag.id === id) ||
-      (serverItem?.tags.some((tag) => tag.id === id) ?? false),
+      (serverItem?.tags.some((tag) => tag.id === id) ?? false) ||
+      (recoverableTagIds?.has(id) ?? false),
   )
   if (
     isSameFiling(filing, current) &&

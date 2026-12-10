@@ -59,6 +59,7 @@ import {
 } from "@/lib/itemFiling"
 import {
   applyTaxonomyToOpenOrDetached,
+  forgetDeletedTagLabel,
   recoverPrunedTagIds,
   runTrackedDelete,
   runTrackedTaxonomy,
@@ -87,7 +88,7 @@ export function useTaxonomyActions(
   // The last list write for each item, so the next one for that item waits its turn.
   const listWritesByItemRef = useRef(new Map<number, Promise<void>>())
   const pendingDeletesByItemRef = useRef(new Map<number, Promise<boolean>>())
-  const deletingTagIdsRef = useRef(new Set<number>())
+  const deletingTagLabelsRef = useRef(new Map<string, Set<string>>())
   const latestCleanupRefreshRef = useRef(0)
   const categoryCreatesRef = useRef(new Map<string, Promise<CategoryRecord | null>>())
 
@@ -411,11 +412,12 @@ export function useTaxonomyActions(
     const currentUser = userRef.current
     const workspaceId = activeWorkspaceIdRef.current
     if (!currentUser || workspaceId === null) return Promise.resolve(null)
+    const scopeKey = `${currentUser.id}:${workspaceId}`
     return recoverPrunedTagIds(tagIds, {
       userId: currentUser.id,
       workspaceId,
       createdTagLabels: createdTagLabelsRef.current,
-      deletingTagIds: deletingTagIdsRef.current,
+      deletingTagLabels: deletingTagLabelsRef.current.get(scopeKey),
       isSameScope: () => isSameTaxonomyScope(currentUser.id, workspaceId),
       fetchLiveTags: async () => {
         const response = await fetch(`/api/tags?workspaceId=${workspaceId}`, {
@@ -1190,18 +1192,26 @@ export function useTaxonomyActions(
   }
 
   const performDeleteTag = async (tag: TagRecord) => {
-    if (!user) return
+    const workspaceId = activeWorkspaceId
+    if (!user || workspaceId === null) return
     clearMessages()
     setDeleteTagPending(true)
-    deletingTagIdsRef.current.add(tag.id)
-    createdTagLabelsRef.current.delete(tag.id)
+    const scopeKey = `${user.id}:${workspaceId}`
+    const normalizedLabel = normalizeLabel(tag.label)
+    let activeDeleting = deletingTagLabelsRef.current.get(scopeKey)
+    if (!activeDeleting) {
+      activeDeleting = new Set<string>()
+      deletingTagLabelsRef.current.set(scopeKey, activeDeleting)
+    }
+    activeDeleting.add(normalizedLabel)
+    forgetDeletedTagLabel(createdTagLabelsRef.current, user.id, workspaceId, tag.label)
     try {
       const response = await fetch("/api/tags", {
         method: "DELETE",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
           userId: user.id,
-          workspaceId: activeWorkspaceId,
+          workspaceId,
           tagId: tag.id,
         }),
       })
@@ -1222,7 +1232,8 @@ export function useTaxonomyActions(
     } catch (error) {
       setErrorMessage(getErrorMessage(error))
     } finally {
-      deletingTagIdsRef.current.delete(tag.id)
+      activeDeleting.delete(normalizedLabel)
+      if (activeDeleting.size === 0) deletingTagLabelsRef.current.delete(scopeKey)
       setDeleteTagPending(false)
     }
   }
