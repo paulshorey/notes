@@ -34,6 +34,7 @@ interface SaveDependencies {
   detachedSaves: Map<OpenItemKey, DetachedSave>
   saveInFlight: Map<OpenItemKey, Promise<void>>
   directWrites: Set<Promise<boolean>>
+  backgroundWrites?: Set<Promise<boolean>>
   queuedAutosaveKeys: Set<OpenItemKey>
   groupDeferredSaveKeys: Set<OpenItemKey>
   exitKeepaliveKeys: Set<OpenItemKey>
@@ -93,6 +94,7 @@ export function createSaveEngine({
   detachedSaves,
   saveInFlight,
   directWrites,
+  backgroundWrites = new Set(),
   queuedAutosaveKeys,
   groupDeferredSaveKeys,
   exitKeepaliveKeys,
@@ -507,10 +509,11 @@ export function createSaveEngine({
       for (const entry of entries) {
         if (entry.itemId === null || !wasItemDeletedByUser(entry.itemId)) keys.add(entry.key)
       }
-      if (!keys.size && !directWrites.size) return true
+      if (!keys.size && !directWrites.size && !backgroundWrites.size) return true
       const results = await Promise.allSettled([
         ...Array.from(keys, (key) => saveEntry(key, "flush")),
         ...directWrites,
+        ...backgroundWrites,
       ])
       if (results.some((result) => result.status === "rejected" || !result.value)) return false
       // The user could still type or undo while the flush waited for its replies.

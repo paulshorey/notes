@@ -1,4 +1,5 @@
-import { wasItemDeletedByUser } from "@/lib/userDeletedItems"
+import { RequestError } from "@/lib/api"
+import { markItemDeletedByUser, unmarkItemDeletedByUser, wasItemDeletedByUser } from "@/lib/userDeletedItems"
 import type { OpenItemEntry, OpenItemKey } from "@/stores/openItems"
 import { canSaveEntry } from "@/views/registry"
 import { isEntryDirty, type DetachedSave, type ItemSaveMode } from "@/workspace/shared"
@@ -193,5 +194,59 @@ export function runTrackedTaxonomy(
 
   deps.directWrites.add(run)
   void run.finally(() => deps.directWrites.delete(run))
+  return run
+}
+
+export function isDefiniteDeleteRejection(deleteRequested: boolean, error: unknown): boolean {
+  if (!deleteRequested) return true
+  return (
+    error instanceof RequestError &&
+    error.status >= 400 &&
+    error.status < 500 &&
+    error.status !== 404 &&
+    error.status !== 408
+  )
+}
+
+/**
+ * Track an item deletion in `backgroundWrites` so session flushes wait for its
+ * outcome before succeeding. When the delete is definitively rejected before
+ * changing the item (or before DELETE was sent), unmarks the item and resumes
+ * any dirty detached saves for it.
+ */
+export function runTrackedDelete(
+  itemId: number,
+  deps: {
+    backgroundWrites: Set<Promise<boolean>>
+    detachedSaves: Map<OpenItemKey, DetachedSave>
+    isSameScope: () => boolean
+    saveEntry: (key: OpenItemKey, mode: ItemSaveMode) => Promise<boolean>
+    onError: (error: unknown) => void
+  },
+  execute: (markRequested: () => void) => Promise<boolean>,
+): Promise<boolean> {
+  markItemDeletedByUser(itemId)
+  let deleteRequested = false
+  const run = (async () => {
+    try {
+      return await execute(() => {
+        deleteRequested = true
+      })
+    } catch (error) {
+      unmarkItemDeletedByUser(itemId)
+      if (isDefiniteDeleteRejection(deleteRequested, error) && deps.isSameScope()) {
+        for (const [key, entry] of deps.detachedSaves) {
+          if (entry.itemId !== itemId) continue
+          if (isEntryDirty({ ...entry, key } as OpenItemEntry) && canSaveEntry(entry)) {
+            void deps.saveEntry(key, "detached")
+          }
+        }
+      }
+      deps.onError(error)
+      return false
+    }
+  })()
+  deps.backgroundWrites.add(run)
+  void run.finally(() => deps.backgroundWrites.delete(run))
   return run
 }

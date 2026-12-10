@@ -1,10 +1,12 @@
 import assert from "node:assert/strict"
 import test from "node:test"
 import type { ItemRecord } from "@lib/db-items"
+import { RequestError } from "../src/lib/api"
 import {
   applyTaxonomyToOpenOrDetached,
   incrementPendingTaxonomy,
   releasePendingTaxonomy,
+  runTrackedDelete,
   runTrackedTaxonomy,
 } from "../src/lib/detachedTaxonomy"
 import { stateWithDetachedSaves } from "../src/lib/openItemsExit"
@@ -86,6 +88,7 @@ function setup(item: ItemRecord | null = original) {
   }
   const detachedSaves = new Map<string, DetachedSave>()
   const directWrites = new Set<Promise<boolean>>()
+  const backgroundWrites = new Set<Promise<boolean>>()
   const pendingTaxonomyByUid = new Map<string, number>()
   const saveInFlight = new Map<string, Promise<void>>()
   const queuedAutosaveKeys = new Set<string>()
@@ -122,6 +125,7 @@ function setup(item: ItemRecord | null = original) {
     getWorkspaceId: () => original.workspaceId,
     isGroupDialogOpen: () => false,
     directWrites,
+    backgroundWrites,
     groupDeferredSaveKeys: new Set(),
     exitKeepaliveKeys: exitKeys,
     attempts: createSaveAttempts(),
@@ -152,6 +156,7 @@ function setup(item: ItemRecord | null = original) {
     notices,
     detachedSaves,
     directWrites,
+    backgroundWrites,
     pendingTaxonomyByUid,
     getRing: () => ring,
     getOpenItems: () => ring.openItems,
@@ -1414,6 +1419,111 @@ test("an open note's autosave is not silently swallowed while a trash attempt is
   assert.equal(h.requests.length, 1)
   assert.equal(h.requests[0]?.method, "PATCH")
   assert.equal(h.requests[0]?.body.expectedRevision, original.revision)
+  unmarkItemDeletedByUser(original.id)
+})
+
+test("a pending trash rejection blocks flush until the resumed detached save is acknowledged (including retry)", async () => {
+  unmarkItemDeletedByUser(original.id)
+  const h = setup()
+  h.edit("unsaved edit before trash")
+
+  let rejectDelete!: (error: unknown) => void
+  const deletePending = runTrackedDelete(
+    original.id,
+    {
+      backgroundWrites: h.backgroundWrites,
+      detachedSaves: h.detachedSaves,
+      isSameScope: () => true,
+      saveEntry: h.engine.saveEntry,
+      onError: () => {},
+    },
+    (markRequested) =>
+      new Promise<boolean>((_resolve, reject) => {
+        markRequested()
+        rejectDelete = reject
+      }),
+  )
+
+  // Close the dirty card while DELETE is pending; detached save pauses behind the delete mark.
+  const closedKey = h.close()
+  assert.ok(h.detachedSaves.has(closedKey))
+
+  // Sign-out flush starts while DELETE is pending and must wait for its outcome.
+  const flushDuringDelete = h.engine.flushAllPendingSaves()
+
+  // Server definitively rejects DELETE (403); handler unmarks and resumes detached save,
+  // whose first attempt fails (500) so the detached record stays pending.
+  h.replies.push(failed())
+  rejectDelete(new RequestError("Forbidden", 403))
+  assert.equal(await deletePending, false)
+  assert.equal(await flushDuringDelete, false, "flush must not report success when trash fails")
+  assert.equal(wasItemDeletedByUser(original.id), false)
+  assert.ok(h.detachedSaves.has(closedKey), "detached edit remains pending after failed resumed save")
+
+  // Subsequent retry succeeds against the original revision and clears the detached record.
+  h.replies.push(saved(revision("unsaved edit before trash", 2)))
+  assert.equal(await h.engine.flushAllPendingSaves(), true)
+  const lastPatch = h.requests[h.requests.length - 1]
+  assert.equal(lastPatch?.method, "PATCH")
+  assert.equal(lastPatch?.body.expectedRevision, original.revision)
+  assert.equal(lastPatch?.body.item.description, "unsaved edit before trash")
+  assert.equal(h.detachedSaves.has(closedKey), false)
+})
+
+test("a failed tag creation on an unrelated blank draft does not reject directWrites or cancel Trash on another note", async () => {
+  unmarkItemDeletedByUser(original.id)
+  const h = setup()
+  h.newDraft()
+  const blankDraft = h.active()
+  const deps = {
+    getOpenItems: h.getOpenItems,
+    detachedSaves: h.detachedSaves,
+    pendingTaxonomyByUid: h.pendingTaxonomyByUid,
+    directWrites: h.backgroundWrites,
+    isSameScope: () => true,
+    patchEntry: h.patchEntry,
+    persistOpenItems: () => {},
+    saveEntry: h.engine.saveEntry,
+  }
+
+  let failTag!: () => void
+  const tagTracked = runTrackedTaxonomy(deps, blankDraft.key, blankDraft.uid, async () => {
+    await new Promise<void>((resolve) => {
+      failTag = resolve
+    })
+    return false
+  })
+
+  // Unrelated tag request lives in backgroundWrites, NOT directWrites, so settling directWrites
+  // before deleting note 17 does not wait on or fail because of the blank draft's tag error.
+  assert.equal(h.directWrites.size, 0)
+  assert.equal(h.backgroundWrites.size, 1)
+
+  let deleteExecuted = false
+  const deleteResult = runTrackedDelete(
+    original.id,
+    {
+      backgroundWrites: h.backgroundWrites,
+      detachedSaves: h.detachedSaves,
+      isSameScope: () => true,
+      saveEntry: h.engine.saveEntry,
+      onError: () => {},
+    },
+    async (markRequested) => {
+      const settled = await Promise.allSettled([...h.directWrites])
+      if (settled.some((r) => r.status === "rejected" || r.value === false)) {
+        throw new Error("directWrite failed")
+      }
+      markRequested()
+      deleteExecuted = true
+      return true
+    },
+  )
+
+  failTag()
+  assert.equal(await tagTracked, false)
+  assert.equal(await deleteResult, true)
+  assert.equal(deleteExecuted, true)
   unmarkItemDeletedByUser(original.id)
 })
 

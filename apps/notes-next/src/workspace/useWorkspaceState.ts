@@ -199,6 +199,10 @@ export function useWorkspaceState() {
   // for them, so a session change cannot outrun one.
   const directWritesRef = useRef(new Set<Promise<boolean>>())
 
+  // In-flight toolbar taxonomy creates and trash deletes: awaited by session
+  // flushes, without causing unrelated cards to cancel each other's writes.
+  const backgroundWritesRef = useRef(new Set<Promise<boolean>>())
+
   const queuedAutosaveKeysRef = useRef(new Set<OpenItemKey>())
 
   const groupDeferredSaveKeysRef = useRef(new Set<OpenItemKey>())
@@ -403,6 +407,7 @@ export function useWorkspaceState() {
     activeWorkspaceIdRef,
     saveInFlightRef,
     directWritesRef,
+    backgroundWritesRef,
     queuedAutosaveKeysRef,
     groupDeferredSaveKeysRef,
     detachedSavesRef,

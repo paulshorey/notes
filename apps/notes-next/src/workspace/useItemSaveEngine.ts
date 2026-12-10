@@ -19,6 +19,7 @@ export function useItemSaveEngine(ctx: WorkspaceStateOutput & WorkspaceDataOutpu
     activeView,
     activeWorkspaceId,
     activeWorkspaceIdRef,
+    backgroundWritesRef,
     detachedSavesRef,
     didRehydrateOpenItemsRef,
     directWritesRef,
@@ -102,6 +103,7 @@ export function useItemSaveEngine(ctx: WorkspaceStateOutput & WorkspaceDataOutpu
         failedSignatures: failedSignaturesRef.current,
         hasPendingTaxonomy: (uid) => (pendingTaxonomyByUidRef.current.get(uid) ?? 0) > 0,
         directWrites: directWritesRef.current,
+        backgroundWrites: backgroundWritesRef.current,
         patchEntry,
         persistOpenItems: () => persistOpenItemsRef.current(),
         finishViewClaim: (key) => useItemsAppStore.getState().finishViewClaim(key),
@@ -114,6 +116,7 @@ export function useItemSaveEngine(ctx: WorkspaceStateOutput & WorkspaceDataOutpu
     [
       attempts,
       activeWorkspaceIdRef,
+      backgroundWritesRef,
       detachedSavesRef,
       directWritesRef,
       exitKeepaliveKeysRef,
