@@ -2,7 +2,7 @@ import type { ItemKindKey } from "@lib/db-items/contracts/item-kinds"
 import { isBlankItemDraft } from "@/capabilities/draftParts"
 import { serializeItemDraft } from "@/lib/itemDraft"
 import { newPublicUid } from "@/lib/publicUid"
-import { DEFAULT_VIEW_KIND } from "@/views/registry"
+import { DEFAULT_VIEW_KIND, entrySaveAction } from "@/views/registry"
 import type { ItemRecord } from "@lib/db-items"
 import { itemFilingLabel } from "@/lib/itemFiling"
 import {
@@ -501,9 +501,16 @@ export const patchEntryForm = (
   key: OpenItemKey,
   form: TextCaptureFormState | ((current: TextCaptureFormState) => TextCaptureFormState),
 ): OpenItemsState =>
-  patchEntry(state, key, (entry) => ({
-    form: typeof form === "function" ? form(entry.form) : form,
-  }))
+  patchEntry(state, key, (entry) => {
+    const nextForm = typeof form === "function" ? form(entry.form) : form
+    return {
+      form: nextForm,
+      ...(entry.deferredCreateLookup &&
+      entrySaveAction({ view: entry.view, form: nextForm, itemId: entry.itemId }) !== null
+        ? { deferredCreateLookup: false }
+        : {}),
+    }
+  })
 
 /**
  * Drop every entry pointing at a note that no longer exists. Used after a

@@ -18,6 +18,7 @@ import {
   openExistingItem,
   openNewDraft,
   patchEntry,
+  patchEntryForm,
   type OpenItemsState,
 } from "../src/stores/openItems"
 
@@ -411,4 +412,25 @@ test("unsettled cleared drafts are neither reused by openNewDraft nor discarded 
     assert.equal(added.openItems[0]?.key, added.activeKey)
     assert.deepEqual(keys(added), [added.activeKey!, draftKey, itemEntryKey(1)])
   }
+})
+
+test("patchEntryForm clears deferredCreateLookup once replacement content makes a draft savable", () => {
+  const { state: withDraft } = openNewDraft(openItems([1]), {})
+  const draftKey = withDraft.activeKey!
+  const deferred = patchEntry(withDraft, draftKey, { deferredCreateLookup: true })
+
+  // Non-savable metadata changes on a blank note draft preserve deferredCreateLookup.
+  const taggedOnly = patchEntryForm(deferred, draftKey, (form) => ({
+    ...form,
+    selectedTagIds: [5],
+  }))
+  assert.equal(findEntry(taggedOnly, draftKey)?.deferredCreateLookup, true)
+
+  // Typing replacement text makes the draft savable and clears deferredCreateLookup.
+  const replaced = patchEntryForm(taggedOnly, draftKey, (form) => ({
+    ...form,
+    description: "replacement text",
+  }))
+  assert.equal(findEntry(replaced, draftKey)?.deferredCreateLookup, false)
+  assert.equal(findEntry(replaced, draftKey)?.form.description, "replacement text")
 })

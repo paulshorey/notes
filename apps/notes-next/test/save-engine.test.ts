@@ -40,6 +40,7 @@ import {
   patchEntry,
   type OpenItemEntry,
 } from "../src/stores/openItems"
+import { useWorkspaceStore } from "../src/stores/workspaceStore"
 import type { DetachedSave } from "../src/workspace/shared"
 
 const original: ItemRecord = {
@@ -2685,4 +2686,137 @@ test("prepareGroupActionWrites rechecks deferred cleared-draft creates on retry 
   assert.ok(deleteRequest)
   assert.equal(deleteRequest?.body.itemId, 88)
   groupDialogOpen = false
+})
+
+test("typing replacement text into a cleared deferred-create draft saves on close and blocks flush until persisted", async () => {
+  const h = setup(original)
+
+  h.newDraft()
+  const draftKey = h.active().key
+  const draftUid = h.active().uid
+
+  // Initial POST fails, then user clears text and GET returns empty -> deferredCreateLookup = true.
+  h.edit("first draft")
+  h.replies.push(failed())
+  assert.equal(await h.save(), false)
+  h.edit("")
+  h.replies.push(Response.json({ items: [] }))
+  assert.equal(await h.save(), true)
+  assert.equal(h.entry(draftKey)?.deferredCreateLookup, true)
+
+  // User types replacement text and closes before autosave fires.
+  h.edit("replacement text")
+  h.replies.push(failed()) // detached save attempt fails (offline)
+  h.close()
+  await new Promise((resolve) => setTimeout(resolve, 0))
+
+  assert.equal(h.detachedSaves.get(draftKey)?.deferredCreateLookup, false)
+  assert.equal(h.detachedSaves.get(draftKey)?.form.description, "replacement text")
+
+  // Flush must still fail while offline (blocking sign-out rather than discarding the draft).
+  h.replies.push(failed())
+  assert.equal(await h.engine.flushAllPendingSaves(), false)
+  assert.ok(h.detachedSaves.has(draftKey))
+
+  // Retry succeeds: POSTs the replacement text, clears detachedSaves, and returns true.
+  const created: ItemRecord = {
+    ...original,
+    id: 91,
+    uid: draftUid,
+    description: "replacement text",
+    revision: 1,
+  }
+  h.replies.push(saved(created, 201))
+  assert.equal(await h.engine.flushAllPendingSaves(), true)
+  assert.equal(h.detachedSaves.size, 0)
+  const postRequests = h.requests.filter((req) => req.method === "POST")
+  assert.equal(postRequests.at(-1)?.body.item.description, "replacement text")
+  assert.equal(h.cached()?.id, 91)
+})
+
+test("missing-tag notice survives a transient 503 retry and displays once the follow-up flush saves", async () => {
+  const h = setup(original, {
+    findMissingTagIds: async (tagIds) => new Set(tagIds.filter((id) => id === 42)),
+  })
+  const entry = h.active()
+  h.patchEntry(entry.key, {
+    form: { ...entry.form, description: "text with removed tag", selectedTagIds: [42, 55] },
+  })
+
+  // First PATCH gets 400 invalid tag ids -> drops 42; immediate retry gets 503.
+  h.replies.push(
+    Response.json({ error: "One or more tag ids do not belong to this workspace." }, { status: 400 }),
+  )
+  h.replies.push(Response.json({ error: "Temporarily unavailable" }, { status: 503 }))
+  const closedKey = h.close()
+  await new Promise((resolve) => setTimeout(resolve, 0))
+
+  assert.ok(h.detachedSaves.has(closedKey))
+  assert.deepEqual(h.detachedSaves.get(closedKey)?.form.selectedTagIds, [55])
+  assert.equal(h.statusMessages.length, 0)
+
+  // Subsequent flush succeeds and emits the deferred missing-tag notice.
+  const persisted: ItemRecord = {
+    ...revision("text with removed tag", 2),
+    tags: [{ id: 55, label: "kept" }],
+  }
+  h.replies.push(saved(persisted))
+  assert.equal(await h.engine.flushAllPendingSaves(), true)
+  assert.equal(h.detachedSaves.size, 0)
+  assert.equal(h.cached()?.description, "text with removed tag")
+  assert.equal(h.statusMessages.at(-1), "Note saved; a removed tag could not be attached.")
+
+  // Next unrelated save on the same item does not repeat the notice.
+  h.reopen(persisted)
+  h.edit("later edit")
+  h.replies.push(saved({ ...persisted, description: "later edit", revision: 3 }))
+  assert.equal(await h.save(), true)
+  assert.equal(h.statusMessages.length, 1)
+})
+
+test("overlapping trash deletes updating workspace items functionally never restore an earlier deleted item", async () => {
+  const itemA: ItemRecord = { ...original, id: 101, uid: "00000000-0000-4000-8000-000000000101" }
+  const itemB: ItemRecord = { ...original, id: 102, uid: "00000000-0000-4000-8000-000000000102" }
+  const itemC: ItemRecord = { ...original, id: 103, uid: "00000000-0000-4000-8000-000000000103" }
+  useWorkspaceStore.getState().reset()
+  useWorkspaceStore.getState().setItems([itemA, itemB, itemC])
+
+  const h = setup(itemA)
+  const pendingDeletes = new Map<number, Promise<boolean>>()
+  const deleteDeps = {
+    backgroundWrites: h.backgroundWrites,
+    pendingDeletes,
+    detachedSaves: h.detachedSaves,
+    isSameScope: () => true,
+    saveEntry: h.engine.saveEntry,
+    onError: () => {},
+  }
+
+  let releaseA!: () => void
+  let releaseB!: () => void
+  const deleteA = runTrackedDelete(itemA.id, deleteDeps, async (markRequested) => {
+    markRequested()
+    await new Promise<void>((resolve) => {
+      releaseA = resolve
+    })
+    useWorkspaceStore.getState().setItems((prev) => prev.filter((item) => item.id !== itemA.id))
+    return true
+  })
+  const deleteB = runTrackedDelete(itemB.id, deleteDeps, async (markRequested) => {
+    markRequested()
+    await new Promise<void>((resolve) => {
+      releaseB = resolve
+    })
+    useWorkspaceStore.getState().setItems((prev) => prev.filter((item) => item.id !== itemB.id))
+    return true
+  })
+
+  releaseA()
+  releaseB()
+  assert.deepEqual(await Promise.all([deleteA, deleteB]), [true, true])
+  assert.deepEqual(
+    useWorkspaceStore.getState().items.map((item) => item.id),
+    [itemC.id],
+  )
+  useWorkspaceStore.getState().reset()
 })

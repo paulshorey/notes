@@ -115,6 +115,7 @@ export function useTaxonomyActions(
     editTagLabel,
     editingTag,
     fallbackTagId,
+    forgetDeletedItem,
     groupDeferredSaveKeysRef,
     itemsRef,
     mergeSavedItem,
@@ -1487,10 +1488,7 @@ export function useTaxonomyActions(
             queuedAutosaveKeysRef.current.delete(key)
             groupDeferredSaveKeysRef.current.delete(key)
           }
-          const latestItems = itemsRef.current.filter(({ id }) => id !== itemId)
-          setItems(latestItems)
-          updateItemsCacheList(user.id, workspaceId, "items", latestItems)
-          setSearchResults((previous) => previous.filter(({ item }) => item.id !== itemId))
+          forgetDeletedItem(user.id, workspaceId, itemId)
           persistOpenItemsRef.current()
           setStatusMessage("Item moved to the trash.")
           return true

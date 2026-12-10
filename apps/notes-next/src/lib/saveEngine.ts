@@ -112,19 +112,23 @@ export function createSaveEngine({
   setErrorMessage,
   setStatusMessage,
 }: SaveDependencies) {
+  const pendingMissingTagNotices = new Map<string, number>()
   const getEntry = (key: OpenItemKey) => getOpenItems().find((entry) => entry.key === key)
   const hasPendingDetachedTaxonomy = (record: Pick<DetachedSave, "uid" | "pendingTagLabels">) =>
     Boolean(record.pendingTagLabels?.length) || hasPendingTaxonomy(record.uid)
   const isDeletedByUser = (record: Pick<DetachedSave, "itemId">) =>
     record.itemId !== null && wasItemDeletedByUser(record.itemId)
+  const isDeferredEmptyCreate = (
+    record: Pick<DetachedSave, "view" | "form" | "itemId" | "deferredCreateLookup">,
+  ) => Boolean(record.deferredCreateLookup) && entrySaveAction(record) === null
   const isDetachedReadyToWrite = (key: OpenItemKey, record: DetachedSave) =>
-    !record.deferredCreateLookup &&
+    !isDeferredEmptyCreate(record) &&
     !isDeletedByUser(record) &&
     (Boolean(record.needsReconcile) ||
       Boolean(record.conflict) ||
       (isEntryDirty({ ...record, key } as OpenItemEntry) && canSaveEntry(record)))
   const canReleaseDetached = (record: DetachedSave) =>
-    !record.deferredCreateLookup &&
+    !isDeferredEmptyCreate(record) &&
     !hasPendingDetachedTaxonomy(record) &&
     (record.savedSignature === serializeItemDraft(record.itemId, record.form) ||
       !canSaveEntry(record))
@@ -135,11 +139,12 @@ export function createSaveEngine({
       // An earlier request may still replace what currently looks clean, or create
       // the item after the user has cleared the draft.
       const hasPendingTax = hasPendingDetachedTaxonomy(entry)
+      const deferredEmpty = isDeferredEmptyCreate(entry)
       const needsWrite =
         entry.needsReconcile ||
         saveInFlight.has(entry.key) ||
         (isEntryDirty(entry) && canSaveEntry(entry))
-      if (!entry.deferredCreateLookup && !entry.conflict && !hasPendingTax && !needsWrite) continue
+      if (!deferredEmpty && !entry.conflict && !hasPendingTax && !needsWrite) continue
       captured = true
 
       detachedSaves.set(entry.key, {
@@ -148,14 +153,14 @@ export function createSaveEngine({
         savedSignature: entry.savedSignature,
         baseRevision: entry.baseRevision,
         needsReconcile: entry.needsReconcile,
-        deferredCreateLookup: entry.deferredCreateLookup,
+        deferredCreateLookup: deferredEmpty,
         conflict: entry.conflict,
         baseTimeModified: entry.baseTimeModified,
         view: entry.view,
         uid: entry.uid,
         pendingTagLabels: [...entry.pendingTagLabels],
       })
-      if (!entry.deferredCreateLookup && !entry.conflict && needsWrite) {
+      if (!deferredEmpty && !entry.conflict && needsWrite) {
         void saveEntry(entry.key, "detached")
       }
     }
@@ -256,7 +261,6 @@ export function createSaveEngine({
       let accepted = formSnapshot
       let keepLive = false
       let missingTagRetryCount = 0
-      let droppedMissingTagCount = 0
       const dropTagIds = (ids: number[], missing: ReadonlySet<number>) =>
         ids.filter((id) => !missing.has(id))
       const dropMissingTags = async (error: unknown): Promise<boolean> => {
@@ -272,7 +276,10 @@ export function createSaveEngine({
         missingTagRetryCount += 1
         const missing = await findMissingTagIds(currentFormSnapshot.selectedTagIds)
         if (!currentScope() || !missing || missing.size === 0) return false
-        droppedMissingTagCount += missing.size
+        pendingMissingTagNotices.set(
+          journalKey,
+          (pendingMissingTagNotices.get(journalKey) ?? 0) + missing.size,
+        )
         currentFormSnapshot = {
           ...currentFormSnapshot,
           selectedTagIds: dropTagIds(currentFormSnapshot.selectedTagIds, missing),
@@ -480,7 +487,9 @@ export function createSaveEngine({
               : {}),
           },
         )
+        const droppedMissingTagCount = pendingMissingTagNotices.get(journalKey) ?? 0
         if (droppedMissingTagCount > 0) {
+          pendingMissingTagNotices.delete(journalKey)
           setStatusMessage(
             droppedMissingTagCount === 1
               ? "Note saved; a removed tag could not be attached."
@@ -488,6 +497,7 @@ export function createSaveEngine({
           )
         }
       } else if (deletedId !== null) {
+        pendingMissingTagNotices.delete(journalKey)
         forgetDeletedItem(currentUser.id, workspaceId, deletedId)
         updateSources({
           itemId: null,
@@ -648,6 +658,7 @@ export function createSaveEngine({
     if (pending) detachedSaves.set(pending[0], { ...pending[1], ...patch })
     const user = getUser()
     if (user) mergeSavedItem(user.id, stored)
+    if (!keepEdits) pendingMissingTagNotices.delete(journalKey)
     attempts.clear(journalKey)
     persistOpenItems()
     return saveEntry(entry?.key ?? pending![0], "flush")
