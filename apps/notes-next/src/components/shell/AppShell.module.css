@@ -87,7 +87,7 @@
   --g-button-background-color: transparent;
   --g-button-background-color-hover: transparent;
   display: none;
-  margin-inline-start: auto;
+  flex: 0 0 auto;
 }
 
 .content .showSidebar,
@@ -150,14 +150,8 @@
 
 @media (max-width: 600px) {
   .page {
-    --notes-sidebar-action-height: 48px;
-    --notes-sidebar-picker-row-height: 44px;
-    --notes-sidebar-workspace-row-height: 38px;
     --notes-sidebar-top-inset: env(safe-area-inset-top, 0px);
-    --notes-sidebar-peek-height: calc(
-      var(--notes-sidebar-action-height) + var(--notes-sidebar-picker-row-height) +
-        var(--notes-sidebar-workspace-row-height) + var(--notes-sidebar-top-inset)
-    );
+    --notes-sidebar-peek-height: calc(56px + var(--notes-sidebar-top-inset));
   }
 
   .editorColumn {

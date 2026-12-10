@@ -38,112 +38,68 @@
   overflow: hidden;
 }
 
-.actions {
-  flex: 0 0 auto;
-  padding: 8px 10px 0 0;
-}
-
-.primaryControls,
-.workspacePicker {
-  flex: 0 0 auto;
-  padding-inline-end: 10px;
-}
-
 .primaryControls {
-  display: grid;
+  display: flex;
+  flex: 0 0 auto;
+  align-items: center;
   gap: 6px;
-  padding-block: 6px;
+  padding: 6px 10px;
 }
 
-.workspacePicker {
-  padding-block-end: 4px;
-}
-
-.actions button:focus-visible,
-.primaryControls button:focus-visible,
-.workspacePicker button:focus-visible {
-  outline-offset: -2px;
-}
-
-.accordionSection {
-  display: flex;
-  flex: 0 0 auto;
-  flex-direction: column;
-  min-height: 0;
-  overflow: hidden;
-}
-
-.accordionSectionExpanded {
+.primaryControls > * {
   flex: 1 1 0;
-  min-height: 0;
-}
-
-.accordionHeader {
-  display: flex;
-  flex: 0 0 auto;
-  align-items: center;
-}
-
-.accordionHeading {
-  display: flex;
-  flex: 1 1 auto;
-  align-items: center;
-  gap: 4px;
   min-width: 0;
-  min-height: 32px;
+}
+
+.browseControls {
+  display: flex;
+  flex: 0 0 auto;
+  flex-direction: column;
+  gap: 6px;
+  margin-block-start: 4px;
+  padding: 8px 10px 4px;
+  border-block-start: 1px solid var(--g-color-line-generic-hover);
+}
+
+.browseHeading {
   margin: 0;
-  padding: 0;
-  border: 0;
   color: var(--g-color-text-secondary);
-  font: inherit;
   font-size: 1rem;
-  line-height: 1.25;
-  text-align: left;
-  background: transparent;
-  cursor: pointer;
-  user-select: none;
+  font-weight: 600;
 }
 
-.accordionHeading:hover {
-  color: var(--g-color-text-primary);
+.browsePickerRow {
+  display: flex;
+  align-items: center;
+  gap: 6px;
 }
 
-.accordionHeading:focus-visible {
-  outline: 2px solid var(--g-color-line-focus, rgba(59, 130, 246, 0.55));
+.browsePicker {
+  flex: 1 1 0;
+  min-width: 0;
+}
+
+.browseControls button:focus-visible,
+.primaryControls button:focus-visible {
   outline-offset: -2px;
 }
 
-.accordionHeadingIcon {
-  flex: 0 0 auto;
-  display: block;
-}
-
-.accordionHeadingIcon,
-.categoryCaret {
-  transition: transform 0.15s ease;
-}
-
-.accordionHeading[aria-expanded="true"] .accordionHeadingIcon,
-.categoryToggle[aria-expanded="true"] .categoryCaret {
-  transform: rotate(90deg);
-}
-
-.accordionContent {
-  display: none;
-  min-height: 0;
-  flex-direction: column;
-}
-
-.accordionSectionExpanded > .accordionContent {
+.browsePanel {
   display: flex;
   flex: 1 1 0;
+  min-height: 0;
+  flex-direction: column;
   overflow-x: hidden;
   overflow-y: auto;
   overscroll-behavior: contain;
 }
 
-.accordionContent[hidden] {
-  display: none !important;
+.categoryCaret {
+  transition: transform 0.15s ease;
+}
+
+.categoryToggle[aria-expanded="true"] .categoryCaret {
+  transform: rotate(90deg);
 }
 
 .searchField {
@@ -182,7 +138,7 @@
   outline: none;
 }
 
-.accordionStatus {
+.browseStatus {
   padding: 8px 8px 8px 6px;
 }
 
@@ -486,13 +442,6 @@
     transition: none;
   }
 
-  .actions,
-  .primaryControls,
-  .workspacePicker,
-  .accordionSection {
-    padding-inline-start: 10px;
-  }
-
   .resultsColumnShellOpen {
     transform: translateX(0);
   }
@@ -531,25 +480,10 @@
     transition: none;
   }
 
-  .actions {
-    display: flex;
-    box-sizing: border-box;
-    min-height: calc(var(--notes-sidebar-action-height) + var(--notes-sidebar-top-inset));
-    flex-direction: column;
-    justify-content: center;
-    padding: var(--notes-sidebar-top-inset) 10px 0;
-  }
-
   .primaryControls {
     box-sizing: border-box;
-    grid-template-columns: repeat(2, minmax(0, 1fr));
-    block-size: var(--notes-sidebar-picker-row-height);
-  }
-
-  .workspacePicker {
-    box-sizing: border-box;
-    block-size: var(--notes-sidebar-workspace-row-height);
-    padding-block-end: 6px;
+    min-block-size: var(--notes-sidebar-peek-height);
+    padding-block-start: calc(6px + var(--notes-sidebar-top-inset));
   }
 
   .itemResults {
@@ -563,8 +497,7 @@
     transition: visibility 0s 0.4s;
   }
 
-  .accordionSectionExpanded,
-  .accordionSectionExpanded > .accordionContent {
+  .browsePanel {
     flex: 0 0 auto;
     overflow: visible;
   }
@@ -585,7 +518,6 @@
   .resultsColumnShellCollapsed,
   .resultsColumnShellCollapsed .resultsColumn,
   .resultsColumnShellCollapsed .itemResults,
-  .accordionHeadingIcon,
   .categoryCaret {
     transition: none;
   }

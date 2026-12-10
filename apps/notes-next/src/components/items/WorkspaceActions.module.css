@@ -72,10 +72,10 @@
 @media (max-width: 600px) {
   .userMenu,
   .recentMenu {
-    /* Leave room for the action row, popup offset, and device insets. */
+    /* The menu can open on either side of the action row. */
     max-height: min(
       420px,
-      calc(100dvh - 60px - env(safe-area-inset-top, 0px) - env(safe-area-inset-bottom, 0px))
+      calc((100dvh - 72px - env(safe-area-inset-top, 0px) - env(safe-area-inset-bottom, 0px)) / 2)
     );
     overflow-y: auto;
   }

@@ -21,7 +21,6 @@ export function ViewSwitcher({
       variant="prominent"
       value={active.kind}
       triggerClassName={triggerClassName}
-      triggerSuffix="type"
       triggerAriaLabel={`Current content type, ${active.kind}`}
       listboxAriaLabel="Content types"
       options={viewOptions}

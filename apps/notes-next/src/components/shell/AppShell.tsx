@@ -289,6 +289,7 @@ export function AppShell({ children }: { children: ReactNode }) {
           workspaceId={activeWorkspaceId}
           actions={
             <WorkspaceActions
+              phoneMode={phoneMode}
               onDownloadBackup={handleDownloadBackup}
               onRestoreBackup={handleRestoreBackup}
               onItemRestored={handleItemRestored}
@@ -296,25 +297,6 @@ export function AppShell({ children }: { children: ReactNode }) {
               isAnonymous={authSession?.user?.isAnonymous ?? false}
               pasteUrlAsMarkdown={pasteUrlAsMarkdown}
               onPasteUrlAsMarkdownChange={handlePasteUrlAsMarkdownChange}
-              drawerToggle={
-                drawerMode && (
-                  <Button
-                    ref={sidebarToggleRef}
-                    view="flat"
-                    size="m"
-                    onClick={phoneSidebarCollapsed ? openDrawer : closeDrawer}
-                    aria-label={toggleLabel}
-                    aria-expanded={resultsListVisible}
-                    aria-controls={phoneMode ? "notes-navigation-body" : "notes-navigation"}
-                    title={toggleLabel}
-                    className={styles.sidebarToggle}
-                  >
-                    <Button.Icon>
-                      <List size={20} aria-hidden />
-                    </Button.Icon>
-                  </Button>
-                )
-              }
               onLogout={handleLogout}
               maxOpenItems={maxOpenItems}
               onMaxOpenItemsChange={handleMaxOpenItemsChange}
@@ -337,10 +319,30 @@ export function AppShell({ children }: { children: ReactNode }) {
               onDismissLoginError={() => setErrorMessage(null)}
             />
           }
+          drawerToggle={
+            drawerMode && (
+              <Button
+                ref={sidebarToggleRef}
+                view="flat"
+                size="m"
+                onClick={phoneSidebarCollapsed ? openDrawer : closeDrawer}
+                aria-label={toggleLabel}
+                aria-expanded={resultsListVisible}
+                aria-controls={phoneMode ? "notes-navigation-body" : "notes-navigation"}
+                title={toggleLabel}
+                className={styles.sidebarToggle}
+              >
+                <Button.Icon>
+                  <List size={20} aria-hidden />
+                </Button.Icon>
+              </Button>
+            )
+          }
+          pickerTriggerClassName={styles.sidebarPickerTrigger}
           newItemButton={
             <button
               type="button"
-              aria-label="New item"
+              aria-label="jot.new, add item"
               className={`${styles.sidebarPickerTrigger} ${styles.newItemButton}`}
               onClick={() => {
                 handleCancelEdit()
@@ -348,7 +350,7 @@ export function AppShell({ children }: { children: ReactNode }) {
               }}
             >
               <Plus size={16} weight="bold" aria-hidden />
-              new
+              jot.new
             </button>
           }
           contentPicker={
