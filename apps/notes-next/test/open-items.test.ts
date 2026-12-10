@@ -244,7 +244,7 @@ test("walking away from an untouched draft discards it", () => {
 })
 
 test("in-place focus keeps an untouched draft in the stack so cards do not shift", () => {
-  const { state: withDraft } = openNewDraft(openItems([1]), {})
+  const { state: withDraft } = openNewDraft(openItems([1]), { statusId: 4 })
   const draftKey = withDraft.activeKey!
 
   const focused = activate(withDraft, itemEntryKey(1), 10, { discardEmptyOutgoing: false })
@@ -252,11 +252,12 @@ test("in-place focus keeps an untouched draft in the stack so cards do not shift
   assert.equal(focused.activeKey, itemEntryKey(1))
   assert.deepEqual(keys(focused), [draftKey, itemEntryKey(1)])
 
-  // Pressing + again reuses that untouched draft instead of adding a duplicate blank card.
+  // Pressing + again reuses that inactive top draft with fresh defaults rather than inheriting its status.
   const { state: reused } = openNewDraft(focused, { categoryId: 7, categoryLabel: "work" })
   assert.equal(reused.activeKey, draftKey)
   assert.deepEqual(keys(reused), [draftKey, itemEntryKey(1)])
   assert.equal(getActiveEntry(reused)?.form.selectedCategoryId, 7)
+  assert.equal(getActiveEntry(reused)?.form.selectedStatusId, null)
 })
 
 test("closing an active middle card keeps the remaining stack order intact", () => {

@@ -353,15 +353,17 @@ export const openNewDraft = (
   // added notes never jump down the stack.
   if (reusable) {
     const activatedAt = nextActivatedAt(state)
+    const baseForm =
+      state.activeKey === reusable.key ? reusable.form : createDefaultTextCaptureForm()
     const reused: OpenItemEntry = {
       ...reusable,
       form: {
-        ...reusable.form,
+        ...baseForm,
         selectedCategoryId: options.categoryId ?? null,
         selectedSubcategoryId: options.categoryId == null ? null : (options.subcategoryId ?? null),
         selectedStatusId:
-          options.statusId === undefined ? reusable.form.selectedStatusId : options.statusId,
-        selectedTagIds: options.tagIds ?? reusable.form.selectedTagIds,
+          options.statusId === undefined ? baseForm.selectedStatusId : options.statusId,
+        selectedTagIds: options.tagIds ?? baseForm.selectedTagIds,
       },
       categoryInputValue: options.categoryLabel ?? "",
       autofocus: true,
