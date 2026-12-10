@@ -37,7 +37,6 @@ export function ItemEditor({
   const {
     activeEntry,
     activeView,
-    activeWorkspaceId,
     categories,
     createCategoryPending,
     createStatusPending,
@@ -55,7 +54,6 @@ export function ItemEditor({
     setActiveForm,
     setFormForEntry,
     statuses,
-    tagRecoveryRef,
     tags,
     user,
   } = useItemsWorkspace()
@@ -82,11 +80,6 @@ export function ItemEditor({
       categories={categories}
       statuses={statuses}
       tags={tags}
-      resolveTagLabel={(id) =>
-        user && activeWorkspaceId !== null
-          ? tagRecoveryRef.current.getRecoverableLabel(id, user.id, activeWorkspaceId)
-          : null
-      }
       pendingTagLabels={targetEntry?.pendingTagLabels ?? EMPTY_PENDING_TAG_LABELS}
       // The editor holds one document per entry, named by the entry's uid. A ring key
       // is not enough: each workspace has its own ring, and the first draft in each

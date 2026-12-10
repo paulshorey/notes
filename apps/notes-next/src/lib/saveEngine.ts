@@ -1,7 +1,6 @@
 import type { ItemRecord } from "@lib/db-items"
 import { draftHoldsContent } from "@/capabilities/draftParts"
 import { RequestError, getErrorMessage, readJson } from "@/lib/api"
-import type { TagRecoveryResult } from "@/lib/detachedTaxonomy"
 import { itemFilingLabel } from "@/lib/itemFiling"
 import {
   acknowledgedForm,
@@ -42,7 +41,7 @@ interface SaveDependencies {
   attempts: ReturnType<typeof createSaveAttempts>
   failedSignatures: Map<OpenItemKey, string>
   hasPendingTaxonomy?: (uid: string) => boolean
-  recoverPrunedTagIds?: (tagIds: number[]) => Promise<TagRecoveryResult | null>
+  findMissingTagIds?: (tagIds: number[]) => Promise<Set<number> | null>
   patchEntry: PatchEntry
   persistOpenItems: () => void
   finishViewClaim: (key: OpenItemKey) => void
@@ -103,7 +102,7 @@ export function createSaveEngine({
   attempts,
   failedSignatures,
   hasPendingTaxonomy = () => false,
-  recoverPrunedTagIds,
+  findMissingTagIds,
   patchEntry,
   persistOpenItems,
   finishViewClaim,
@@ -256,38 +255,27 @@ export function createSaveEngine({
       let currentFormSnapshot = formSnapshot
       let accepted = formSnapshot
       let keepLive = false
-      let retriedPrunedTags = false
-      const remapTagIds = (ids: number[], recovery: TagRecoveryResult) => {
-        const mapped: number[] = []
-        for (const id of ids) {
-          if (recovery.removedIds.has(id)) continue
-          const nextId = recovery.replacements.get(id) ?? id
-          if (!mapped.includes(nextId)) mapped.push(nextId)
-        }
-        return mapped
-      }
-      const recoverMissingTags = async (error: unknown): Promise<boolean> => {
+      let missingTagRetryCount = 0
+      let droppedMissingTagCount = 0
+      const dropTagIds = (ids: number[], missing: ReadonlySet<number>) =>
+        ids.filter((id) => !missing.has(id))
+      const dropMissingTags = async (error: unknown): Promise<boolean> => {
         if (
-          retriedPrunedTags ||
-          !recoverPrunedTagIds ||
+          missingTagRetryCount >= 2 ||
+          !findMissingTagIds ||
           !(error instanceof RequestError) ||
           error.status !== 400 ||
           !/tag ids/i.test(error.message)
         ) {
           return false
         }
-        retriedPrunedTags = true
-        const recovery = await recoverPrunedTagIds(currentFormSnapshot.selectedTagIds)
-        if (
-          !currentScope() ||
-          !recovery ||
-          (recovery.replacements.size === 0 && recovery.removedIds.size === 0)
-        ) {
-          return false
-        }
+        missingTagRetryCount += 1
+        const missing = await findMissingTagIds(currentFormSnapshot.selectedTagIds)
+        if (!currentScope() || !missing || missing.size === 0) return false
+        droppedMissingTagCount += missing.size
         currentFormSnapshot = {
           ...currentFormSnapshot,
-          selectedTagIds: remapTagIds(currentFormSnapshot.selectedTagIds, recovery),
+          selectedTagIds: dropTagIds(currentFormSnapshot.selectedTagIds, missing),
         }
         accepted = currentFormSnapshot
         currentDraftSignature = serializeItemDraft(itemId, currentFormSnapshot)
@@ -296,7 +284,7 @@ export function createSaveEngine({
           patchEntry(live.key, {
             form: {
               ...live.form,
-              selectedTagIds: remapTagIds(live.form.selectedTagIds, recovery),
+              selectedTagIds: dropTagIds(live.form.selectedTagIds, missing),
             },
           })
         }
@@ -306,7 +294,7 @@ export function createSaveEngine({
               ...record,
               form: {
                 ...record.form,
-                selectedTagIds: remapTagIds(record.form.selectedTagIds, recovery),
+                selectedTagIds: dropTagIds(record.form.selectedTagIds, missing),
               },
             })
           }
@@ -363,7 +351,7 @@ export function createSaveEngine({
           try {
             return await writeExisting(id, revision, getFields())
           } catch (error) {
-            if (await recoverMissingTags(error)) continue
+            if (await dropMissingTags(error)) continue
             throw error
           }
         }
@@ -452,7 +440,7 @@ export function createSaveEngine({
             stored = response.status === 200 ? await recover(result) : result
             break
           } catch (error) {
-            if (await recoverMissingTags(error)) continue
+            if (await dropMissingTags(error)) continue
             throw error
           }
         }
@@ -492,6 +480,13 @@ export function createSaveEngine({
               : {}),
           },
         )
+        if (droppedMissingTagCount > 0) {
+          setStatusMessage(
+            droppedMissingTagCount === 1
+              ? "Note saved; a removed tag could not be attached."
+              : "Note saved; removed tags could not be attached.",
+          )
+        }
       } else if (deletedId !== null) {
         forgetDeletedItem(currentUser.id, workspaceId, deletedId)
         updateSources({

@@ -2,7 +2,6 @@ import type { TagRecord } from "@lib/db-items"
 import { RequestError } from "@/lib/api"
 import { collectSessionFlushEntries } from "@/lib/openItemsExit"
 import { mergeStartupTags } from "@/lib/startupItems"
-import { normalizeLabel } from "@/lib/strings"
 import { markItemDeletedByUser, unmarkItemDeletedByUser, wasItemDeletedByUser } from "@/lib/userDeletedItems"
 import type { OpenItemEntry, OpenItemKey } from "@/stores/openItems"
 import { canSaveEntry } from "@/views/registry"
@@ -264,226 +263,6 @@ export function runTrackedDelete(
   return run
 }
 
-export interface TagRecoveryResult {
-  replacements: Map<number, number>
-  removedIds: Set<number>
-}
-
-interface TagLineage {
-  userId: number
-  workspaceId: number
-  label: string
-  currentId: number
-  aliasIds: Set<number>
-  createdSeq: number
-  recoverable: boolean
-  ambiguousDelete: boolean
-  pendingDeletes: Set<Promise<boolean>>
-  deleted: boolean
-}
-
-/**
- * Single source of truth for locally created tags, their recovered replacement
- * IDs, renames, pending explicit deletes, and committed explicit deletes. Every
- * alias ID (original + recovered replacements) points to the same lineage so
- * renames, pending deletes, rejected deletes, and confirmed deletes stay
- * consistent across all open and detached cards.
- */
-export function createTagRecoveryTracker() {
-  const byId = new Map<number, TagLineage>()
-  let nextSeq = 1
-  let ambiguousDeleteVersion = 0
-
-  const getForScope = (id: number, userId: number, workspaceId: number) => {
-    const lineage = byId.get(id)
-    if (!lineage || lineage.userId !== userId || lineage.workspaceId !== workspaceId) return null
-    return lineage
-  }
-
-  return {
-    recordCreated(userId: number, workspaceId: number, tag: Pick<TagRecord, "id" | "label">) {
-      const existing = byId.get(tag.id)
-      if (existing && existing.userId === userId && existing.workspaceId === workspaceId) {
-        existing.label = tag.label
-        existing.currentId = tag.id
-        existing.recoverable = true
-        return
-      }
-      const lineage: TagLineage = {
-        userId,
-        workspaceId,
-        label: tag.label,
-        currentId: tag.id,
-        aliasIds: new Set([tag.id]),
-        createdSeq: nextSeq++,
-        recoverable: true,
-        ambiguousDelete: false,
-        pendingDeletes: new Set(),
-        deleted: false,
-      }
-      byId.set(tag.id, lineage)
-    },
-
-    recordRecovery(oldId: number, newTag: Pick<TagRecord, "id" | "label">) {
-      const lineage = byId.get(oldId)
-      if (!lineage) return
-      const existing = byId.get(newTag.id)
-      if (existing && existing !== lineage) {
-        for (const id of existing.aliasIds) {
-          lineage.aliasIds.add(id)
-          byId.set(id, lineage)
-        }
-        lineage.createdSeq = Math.max(lineage.createdSeq, existing.createdSeq)
-        if (existing.deleted) {
-          lineage.deleted = true
-          lineage.recoverable = false
-        }
-        if (existing.ambiguousDelete) {
-          lineage.ambiguousDelete = true
-          lineage.recoverable = false
-        }
-        for (const pending of existing.pendingDeletes) {
-          lineage.pendingDeletes.add(pending)
-        }
-      }
-      lineage.aliasIds.add(newTag.id)
-      lineage.currentId = newTag.id
-      lineage.label = newTag.label
-      byId.set(newTag.id, lineage)
-    },
-
-    recordRenamed(tag: Pick<TagRecord, "id" | "label">) {
-      const lineage = byId.get(tag.id)
-      if (lineage) lineage.label = tag.label
-    },
-
-    /**
-     * Track an explicit tag DELETE reversibly: while pending, recovery waits
-     * for its outcome; on confirmation, every alias ID in the lineage is marked
-     * deleted; on rejection, recovery state remains intact.
-     */
-    async runDelete(
-      userId: number,
-      workspaceId: number,
-      tag: Pick<TagRecord, "id" | "label">,
-      execute: () => Promise<boolean>,
-    ): Promise<{ deleted: boolean; aliasIds: Set<number> }> {
-      let lineage = getForScope(tag.id, userId, workspaceId)
-      if (!lineage) {
-        lineage = {
-          userId,
-          workspaceId,
-          label: tag.label,
-          currentId: tag.id,
-          aliasIds: new Set([tag.id]),
-          createdSeq: nextSeq++,
-          recoverable: false,
-          ambiguousDelete: false,
-          pendingDeletes: new Set(),
-          deleted: false,
-        }
-        byId.set(tag.id, lineage)
-      }
-      const tracked = lineage
-      const currentLineage = () => byId.get(tag.id) ?? tracked
-      let caughtError: unknown
-      let threw = false
-      const run = (async () => {
-        try {
-          const ok = await execute()
-          if (ok) {
-            const target = currentLineage()
-            target.deleted = true
-            target.recoverable = false
-          }
-          return ok
-        } catch (error) {
-          caughtError = error
-          threw = true
-          // If the DELETE failed ambiguously (timeout, network drop, 5xx), the
-          // server may have committed the deletion. Disable recreation so
-          // recovery will never resurrect the tag if it is gone on the server,
-          // while still allowing remap to `currentId` if it remains live.
-          if (!isDefiniteDeleteRejection(true, error)) {
-            const target = currentLineage()
-            target.recoverable = false
-            target.ambiguousDelete = true
-            ambiguousDeleteVersion += 1
-          }
-          return false
-        }
-      })()
-      tracked.pendingDeletes.add(run)
-      const deleted = await run
-      const target = currentLineage()
-      tracked.pendingDeletes.delete(run)
-      target.pendingDeletes.delete(run)
-      if (threw) throw caughtError
-      return { deleted, aliasIds: new Set(target.aliasIds) }
-    },
-
-    getLineage(id: number, userId: number, workspaceId: number) {
-      return getForScope(id, userId, workspaceId)
-    },
-
-    getAmbiguousDeleteVersion() {
-      return ambiguousDeleteVersion
-    },
-
-    getRecoverableLabel(id: number, userId: number, workspaceId: number): string | null {
-      const lineage = getForScope(id, userId, workspaceId)
-      if (!lineage || !lineage.recoverable || lineage.deleted || lineage.pendingDeletes.size > 0) {
-        return null
-      }
-      return lineage.label
-    },
-
-    findLineagesByLabel(
-      userId: number,
-      workspaceId: number,
-      label: string,
-      minCreatedSeq = 0,
-    ): TagLineage[] {
-      const normalized = normalizeLabel(label)
-      const seen = new Set<TagLineage>()
-      for (const lineage of byId.values()) {
-        if (
-          lineage.userId === userId &&
-          lineage.workspaceId === workspaceId &&
-          lineage.createdSeq >= minCreatedSeq &&
-          normalizeLabel(lineage.label) === normalized
-        ) {
-          seen.add(lineage)
-        }
-      }
-      return [...seen]
-    },
-
-    isHiddenFromPicker(tag: Pick<TagRecord, "id" | "label">, userId: number, workspaceId: number) {
-      const lineage = getForScope(tag.id, userId, workspaceId)
-      return Boolean(lineage && (lineage.deleted || lineage.pendingDeletes.size > 0))
-    },
-
-    recoverableIdsForScope(userId: number, workspaceId: number): Set<number> {
-      const ids = new Set<number>()
-      for (const [id, lineage] of byId) {
-        if (
-          lineage.userId === userId &&
-          lineage.workspaceId === workspaceId &&
-          lineage.recoverable &&
-          !lineage.deleted &&
-          lineage.pendingDeletes.size === 0
-        ) {
-          ids.add(id)
-        }
-      }
-      return ids
-    },
-  }
-}
-
-export type TagRecoveryTracker = ReturnType<typeof createTagRecoveryTracker>
-
 /**
  * Remove explicitly deleted tag IDs from detached save records so closed cards
  * never stay stuck sending a deleted tag ID, releasing any record that no
@@ -519,226 +298,34 @@ export function pruneDeletedTagsFromDetachedSaves(
 
 /**
  * Reconcile missing tag IDs after an item write receives HTTP 400 for invalid
- * tag IDs:
- * - Waits for any in-flight explicit DELETE on matching tag lineages.
- * - Merges the live tag list with newer client creations before updating state.
- * - Recreates or remaps recoverable locally created tags pruned by cleanup.
- * - Drops explicitly deleted or externally removed tags so the note's text
- *   edits can still save without resurrecting deleted tags.
+ * tag IDs: fetches the authoritative live tag list, merges it with concurrent
+ * local creations/renames/deletes before updating shared tag state, and returns
+ * the subset of `tagIds` no longer present on the server so the save engine can
+ * drop them, retry saving the note's text with the remaining live tags, and
+ * notify the user (never resurrecting deleted tags from the client).
  */
-export async function recoverPrunedTagIds(
+export async function findMissingTagIds(
   tagIds: number[],
   deps: {
-    userId: number
-    workspaceId: number
-    tracker: TagRecoveryTracker
     isSameScope: () => boolean
     getTags: () => TagRecord[]
     fetchLiveTags: () => Promise<TagRecord[]>
     setTags: (tags: TagRecord[]) => void
-    createTag: (label: string) => Promise<TagRecord | null>
   },
-): Promise<TagRecoveryResult | null> {
+): Promise<Set<number> | null> {
   if (tagIds.length === 0) return null
-  const uniqueIds = [...new Set(tagIds)]
-
-  const awaitLineageDeletes = async (lineage: TagLineage | null | undefined) => {
-    while (lineage && lineage.pendingDeletes.size > 0) {
-      await Promise.allSettled([...lineage.pendingDeletes])
-    }
-  }
-
-  const awaitPendingDeletes = async () => {
-    const pending: Promise<boolean>[] = []
-    for (const id of uniqueIds) {
-      const lineage = deps.tracker.getLineage(id, deps.userId, deps.workspaceId)
-      if (lineage) pending.push(...lineage.pendingDeletes)
-    }
-    if (pending.length > 0) await Promise.allSettled(pending)
-  }
-
-  await awaitPendingDeletes()
-  if (!deps.isSameScope()) return null
-
   const beforeTags = deps.getTags()
-  const ambiguousVersionAtLookup = deps.tracker.getAmbiguousDeleteVersion()
   const rawLiveTags = await deps.fetchLiveTags()
   if (!deps.isSameScope()) return null
-  await awaitPendingDeletes()
-  if (!deps.isSameScope()) return null
-
-  const filteredFreshTags = rawLiveTags.filter(
-    (tag) => !deps.tracker.isHiddenFromPicker(tag, deps.userId, deps.workspaceId),
-  )
-  const mergedTags = mergeStartupTags(beforeTags, deps.getTags(), filteredFreshTags)
+  const mergedTags = mergeStartupTags(beforeTags, deps.getTags(), rawLiveTags)
   deps.setTags(mergedTags)
 
-  const serverIds = new Set(filteredFreshTags.map((tag) => tag.id))
-  const reconciledServerTags = mergedTags.filter((tag) => serverIds.has(tag.id))
-  const liveById = new Map(reconciledServerTags.map((tag) => [tag.id, tag]))
-  const liveByNormalized = new Map(
-    reconciledServerTags.map((tag) => [normalizeLabel(tag.label), tag]),
-  )
-  const replacements = new Map<number, number>()
-  const removedIds = new Set<number>()
-
-  for (const id of uniqueIds) {
-    if (liveById.has(id)) continue
-    const lineage = deps.tracker.getLineage(id, deps.userId, deps.workspaceId)
-    await awaitLineageDeletes(lineage)
-    if (!deps.isSameScope()) return null
-    if (!lineage || lineage.deleted) {
-      removedIds.add(id)
-      continue
-    }
-    const existingByCurrent = liveById.get(lineage.currentId)
-    if (existingByCurrent) {
-      deps.tracker.recordRecovery(id, existingByCurrent)
-      replacements.set(id, existingByCurrent.id)
-      continue
-    }
-    if (!lineage.recoverable) {
-      removedIds.add(id)
-      continue
-    }
-    const normalized = normalizeLabel(lineage.label)
-    // Only consider same-label lineages created at or after this lineage so an
-    // older deleted tag cannot cancel a newer tag deliberately recreated with
-    // the same label.
-    const sameLabelLineages = deps.tracker.findLineagesByLabel(
-      deps.userId,
-      deps.workspaceId,
-      lineage.label,
-      lineage.createdSeq,
-    )
-    const labelPendingDeletes = sameLabelLineages.flatMap((entry) => [...entry.pendingDeletes])
-    if (labelPendingDeletes.length > 0) {
-      await Promise.allSettled(labelPendingDeletes)
-      if (!deps.isSameScope()) return null
-    }
-    if (sameLabelLineages.some((entry) => entry.deleted)) {
-      removedIds.add(id)
-      continue
-    }
-    const candidateExisting =
-      liveByNormalized.get(normalized) ??
-      rawLiveTags.find(
-        (tag) =>
-          normalizeLabel(tag.label) === normalized &&
-          !deps.tracker.isHiddenFromPicker(tag, deps.userId, deps.workspaceId),
-      )
-    // Revalidate against live tag state so a rename that completed while an
-    // earlier tag create was awaited cannot match by its stale label.
-    const liveCurrentForExisting = candidateExisting
-      ? deps.getTags().find((tag) => tag.id === candidateExisting.id)
-      : undefined
-    const existing =
-      candidateExisting &&
-      (!liveCurrentForExisting || normalizeLabel(liveCurrentForExisting.label) === normalized)
-        ? candidateExisting
-        : undefined
-    if (!existing && sameLabelLineages.some((entry) => entry.ambiguousDelete)) {
-      removedIds.add(id)
-      continue
-    }
-    const recreated = existing ?? (await deps.createTag(lineage.label))
-    if (!deps.isSameScope()) return null
-    if (!recreated) continue
-    deps.tracker.recordRecovery(id, recreated)
-    const mergedLineage = deps.tracker.getLineage(id, deps.userId, deps.workspaceId)
-    await awaitLineageDeletes(mergedLineage)
-    if (!deps.isSameScope()) return null
-    if (mergedLineage?.deleted) {
-      removedIds.add(id)
-      continue
-    }
-    liveById.set(recreated.id, recreated)
-    liveByNormalized.set(normalizeLabel(recreated.label), recreated)
-    replacements.set(id, recreated.id)
+  const serverIds = new Set(rawLiveTags.map((tag) => tag.id))
+  const missing = new Set<number>()
+  for (const id of tagIds) {
+    if (!serverIds.has(id)) missing.add(id)
   }
-
-  // Revalidate every captured tag ID (and any replacement IDs) against
-  // explicit deletes that started or completed while creates were awaited.
-  let freshServerIds: Set<number> | null = null
-  let checkedAmbiguousVersion = ambiguousVersionAtLookup
-  for (let pass = 0; pass < 4; pass += 1) {
-    await awaitPendingDeletes()
-    if (!deps.isSameScope()) return null
-    const currentAmbiguousVersion = deps.tracker.getAmbiguousDeleteVersion()
-    if (currentAmbiguousVersion <= checkedAmbiguousVersion) break
-    checkedAmbiguousVersion = currentAmbiguousVersion
-    const latestTags = await deps.fetchLiveTags()
-    if (!deps.isSameScope()) return null
-    freshServerIds = new Set(latestTags.map((tag) => tag.id))
-  }
-  for (const id of uniqueIds) {
-    if (removedIds.has(id)) continue
-    const finalId = replacements.get(id) ?? id
-    const lineage =
-      deps.tracker.getLineage(finalId, deps.userId, deps.workspaceId) ??
-      deps.tracker.getLineage(id, deps.userId, deps.workspaceId)
-    await awaitLineageDeletes(lineage)
-    if (!deps.isSameScope()) return null
-    if (lineage?.deleted || (freshServerIds !== null && !freshServerIds.has(finalId))) {
-      replacements.delete(id)
-      removedIds.add(id)
-    }
-  }
-
-  return replacements.size > 0 || removedIds.size > 0 ? { replacements, removedIds } : null
-}
-
-/**
- * Resolve picker tag label values back into selected tag IDs and pending new
- * labels for a single card, preserving any recoverable tag ID already selected
- * on that card by its real label without injecting synthetic records into the
- * shared workspace tag store.
- */
-export function resolveTagValuesForEntry(
-  nextValues: string[],
-  liveTags: readonly TagRecord[],
-  currentSelectedTagIds: readonly number[],
-  resolveRecoverableLabel?: (id: number) => string | null,
-): { selectedTagIds: number[]; pendingTagLabels: string[] } {
-  const cleanedValues: string[] = []
-  const seen = new Set<string>()
-  for (const rawValue of nextValues) {
-    const value = normalizeLabel(rawValue)
-    if (value === "" || seen.has(value)) continue
-    seen.add(value)
-    cleanedValues.push(value)
-  }
-
-  const recoverableByNormalized = new Map<string, number>()
-  if (resolveRecoverableLabel) {
-    for (const id of currentSelectedTagIds) {
-      const label = resolveRecoverableLabel(id)
-      if (!label) continue
-      const normalized = normalizeLabel(label)
-      if (normalized && !recoverableByNormalized.has(normalized)) {
-        recoverableByNormalized.set(normalized, id)
-      }
-    }
-  }
-
-  const selectedTagIds: number[] = []
-  const pendingTagLabels: string[] = []
-  for (const value of cleanedValues) {
-    const matchingLive = liveTags.find((tag) => normalizeLabel(tag.label) === value)
-    if (matchingLive) {
-      if (!selectedTagIds.includes(matchingLive.id)) selectedTagIds.push(matchingLive.id)
-      continue
-    }
-    const matchingRecoverableId = recoverableByNormalized.get(value)
-    if (matchingRecoverableId !== undefined) {
-      if (!selectedTagIds.includes(matchingRecoverableId)) {
-        selectedTagIds.push(matchingRecoverableId)
-      }
-      continue
-    }
-    pendingTagLabels.push(value)
-  }
-  return { selectedTagIds, pendingTagLabels }
+  return missing.size > 0 ? missing : null
 }
 
 /**

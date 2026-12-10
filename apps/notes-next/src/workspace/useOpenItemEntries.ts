@@ -39,7 +39,6 @@ export function useOpenItemEntries(ctx: WorkspaceStateOutput & ItemSaveEngineOut
     activeEntry,
     activeKey,
     activeView,
-    activeWorkspaceIdRef,
     categories,
     categoriesRef,
     clearMessages,
@@ -64,10 +63,8 @@ export function useOpenItemEntries(ctx: WorkspaceStateOutput & ItemSaveEngineOut
     setMaxOpenItemsInStore,
     setStatusMessage,
     setUserPreferences,
-    tagRecoveryRef,
     tagsRef,
     user,
-    userRef,
   } = ctx
 
   const openItemEntry = useCallback(
@@ -279,24 +276,11 @@ export function useOpenItemEntries(ctx: WorkspaceStateOutput & ItemSaveEngineOut
       statusList: StatusRecord[],
       tagList: TagRecord[],
     ) => {
-      const userId = userRef.current?.id
-      const workspaceId = activeWorkspaceIdRef.current
-      const recoverableTagIds =
-        userId != null && workspaceId != null
-          ? tagRecoveryRef.current.recoverableIdsForScope(userId, workspaceId)
-          : undefined
       patchEveryEntry((entry) =>
-        remapOpenEntryAfterRefresh(
-          entry,
-          itemList,
-          categoryList,
-          statusList,
-          tagList,
-          recoverableTagIds,
-        ),
+        remapOpenEntryAfterRefresh(entry, itemList, categoryList, statusList, tagList),
       )
     },
-    [activeWorkspaceIdRef, patchEveryEntry, tagRecoveryRef, userRef],
+    [patchEveryEntry],
   )
 
   /**

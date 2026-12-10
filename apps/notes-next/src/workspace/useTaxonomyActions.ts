@@ -59,10 +59,9 @@ import {
 } from "@/lib/itemFiling"
 import {
   applyTaxonomyToOpenOrDetached,
+  findMissingTagIds,
   prepareGroupActionWrites,
   pruneDeletedTagsFromDetachedSaves,
-  recoverPrunedTagIds,
-  resolveTagValuesForEntry,
   runTrackedDelete,
   runTrackedTaxonomy,
 } from "@/lib/detachedTaxonomy"
@@ -128,7 +127,7 @@ export function useTaxonomyActions(
     pendingTaxonomyByUidRef,
     persistOpenItemsRef,
     queuedAutosaveKeysRef,
-    recoverPrunedTagIdsRef,
+    findMissingTagIdsRef,
     refreshResults,
     rehydrateOpenItems,
     remapEntriesAfterCategoryChange,
@@ -159,7 +158,6 @@ export function useTaxonomyActions(
     setUserPreferences,
     setWorkspaces,
     statuses,
-    tagRecoveryRef,
     tags,
     tagsRef,
     taxonomyRefreshTimeoutRef,
@@ -172,21 +170,28 @@ export function useTaxonomyActions(
     nextValues: string[],
     targetKey: OpenItemKey | null = activeKey,
   ) => {
+    const cleanedValues: string[] = []
+    const seen = new Set<string>()
+
+    for (const rawValue of nextValues) {
+      const value = normalizeLabel(rawValue)
+      const normalized = normalizeLabel(value)
+      if (normalized === "" || seen.has(normalized)) {
+        continue
+      }
+      seen.add(normalized)
+      cleanedValues.push(value)
+    }
+
+    const nextSelectedTagIds = cleanedValues.flatMap((value) => {
+      const matchingTag = tags.find((tag) => normalizeLabel(tag.label) === normalizeLabel(value))
+      return matchingTag ? [matchingTag.id] : []
+    })
+    const nextPendingLabels = cleanedValues.filter(
+      (value) => !tags.some((tag) => normalizeLabel(tag.label) === normalizeLabel(value)),
+    )
+
     if (targetKey === null) return
-    const currentEntry = useItemsAppStore
-      .getState()
-      .openItems.find((entry) => entry.key === targetKey)
-    const userId = user?.id
-    const workspaceId = activeWorkspaceId
-    const { selectedTagIds: nextSelectedTagIds, pendingTagLabels: nextPendingLabels } =
-      resolveTagValuesForEntry(
-        nextValues,
-        tags,
-        currentEntry?.form.selectedTagIds ?? [],
-        userId != null && workspaceId != null
-          ? (id) => tagRecoveryRef.current.getRecoverableLabel(id, userId, workspaceId)
-          : undefined,
-      )
 
     patchEntry(targetKey, (entry) => ({
       form: { ...entry.form, selectedTagIds: nextSelectedTagIds },
@@ -387,7 +392,6 @@ export function useTaxonomyActions(
       })
       const data = await readJson<CreateTagResponse>(response)
       if (!isSameTaxonomyScope(user.id, workspaceId)) return null
-      tagRecoveryRef.current.recordCreated(user.id, workspaceId, data.tag)
       setTags((prev) => {
         const without = prev.filter((c) => c.id !== data.tag.id)
         return [...without, data.tag].sort((a, b) =>
@@ -404,14 +408,11 @@ export function useTaxonomyActions(
     return request
   }
 
-  recoverPrunedTagIdsRef.current = (tagIds) => {
+  findMissingTagIdsRef.current = (tagIds) => {
     const currentUser = userRef.current
     const workspaceId = activeWorkspaceIdRef.current
     if (!currentUser || workspaceId === null) return Promise.resolve(null)
-    return recoverPrunedTagIds(tagIds, {
-      userId: currentUser.id,
-      workspaceId,
-      tracker: tagRecoveryRef.current,
+    return findMissingTagIds(tagIds, {
       isSameScope: () => isSameTaxonomyScope(currentUser.id, workspaceId),
       getTags: () => useWorkspaceStore.getState().tags,
       fetchLiveTags: async () => {
@@ -422,7 +423,6 @@ export function useTaxonomyActions(
         return (await readJson<{ tags: TagRecord[] }>(response)).tags
       },
       setTags,
-      createTag: createWorkspaceTag,
     })
   }
 
@@ -1192,7 +1192,6 @@ export function useTaxonomyActions(
         }),
       })
       const data = await readJson<UpdateTagResponse>(response)
-      tagRecoveryRef.current.recordRenamed(data.tag)
       setTags((prev) =>
         prev
           .map((c) => (c.id === data.tag.id ? data.tag : c))
@@ -1214,28 +1213,17 @@ export function useTaxonomyActions(
     clearMessages()
     setDeleteTagPending(true)
     try {
-      let deletedLinks = 0
-      const { deleted, aliasIds } = await tagRecoveryRef.current.runDelete(
-        user.id,
-        workspaceId,
-        tag,
-        async () => {
-          const response = await fetch("/api/tags", {
-            method: "DELETE",
-            headers: { "Content-Type": "application/json" },
-            body: JSON.stringify({
-              userId: user.id,
-              workspaceId,
-              tagId: tag.id,
-            }),
-            signal: AbortSignal.timeout(BACKGROUND_WRITE_TIMEOUT_MS),
-          })
-          const data = await readJson<DeleteTagResponse>(response)
-          deletedLinks = data.deletedLinks
-          return true
-        },
-      )
-      if (!deleted) return
+      const response = await fetch("/api/tags", {
+        method: "DELETE",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          userId: user.id,
+          workspaceId,
+          tagId: tag.id,
+        }),
+        signal: AbortSignal.timeout(BACKGROUND_WRITE_TIMEOUT_MS),
+      })
+      const data = await readJson<DeleteTagResponse>(response)
       setTags((prev) => prev.filter((c) => c.id !== tag.id))
       if (selectedTagId === tag.id) {
         setSelectedTagId(null)
@@ -1243,15 +1231,15 @@ export function useTaxonomyActions(
       pruneDeletedTagsFromDetachedSaves(
         detachedSavesRef.current,
         pendingTaxonomyByUidRef.current,
-        aliasIds,
+        new Set([tag.id]),
         () => persistOpenItemsRef.current(),
       )
       await refreshResults(user.id)
       setStatusMessage(
-        deletedLinks === 0
+        data.deletedLinks === 0
           ? `Tag “${tag.label}” deleted.`
-          : `Tag “${tag.label}” deleted (removed from ${deletedLinks} ${
-              deletedLinks === 1 ? "note" : "notes"
+          : `Tag “${tag.label}” deleted (removed from ${data.deletedLinks} ${
+              data.deletedLinks === 1 ? "note" : "notes"
             }).`,
       )
       setDeletingTag(null)

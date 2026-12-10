@@ -20,7 +20,6 @@ import { selectActiveEntry, useItemsAppStore } from "@/stores/itemsAppStore"
 import { useWorkspaceStore } from "@/stores/workspaceStore"
 import { RESULTS_COLUMN_DEFAULT_WIDTH } from "@/lib/resultsColumn"
 import { serializeUserPreferences } from "@/lib/userPreferences"
-import { createTagRecoveryTracker, type TagRecoveryResult } from "@/lib/detachedTaxonomy"
 import { type DetachedSave, type ItemSaveMode, getDefaultTagId } from "@/workspace/shared"
 
 export function useWorkspaceState() {
@@ -242,9 +241,7 @@ export function useWorkspaceState() {
 
   const creatingTagLabelsRef = useRef(new Map<string, Promise<TagRecord | null>>())
 
-  const tagRecoveryRef = useRef(createTagRecoveryTracker())
-
-  const recoverPrunedTagIdsRef = useRef<(tagIds: number[]) => Promise<TagRecoveryResult | null>>(
+  const findMissingTagIdsRef = useRef<(tagIds: number[]) => Promise<Set<number> | null>>(
     () => Promise.resolve(null),
   )
 
@@ -428,8 +425,7 @@ export function useWorkspaceState() {
     saveEntryRef,
     exitKeepaliveKeysRef,
     creatingTagLabelsRef,
-    tagRecoveryRef,
-    recoverPrunedTagIdsRef,
+    findMissingTagIdsRef,
     pendingTaxonomyByUidRef,
     preferenceSavesInFlightRef,
     lastSavedPreferencesRef,
