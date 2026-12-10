@@ -214,9 +214,10 @@ between views, so the session, the open-item ring, and pending saves carry acros
 - Use Zustand stores under `src/stores/` for app-wide UI state. Prefer store actions/selectors over passing state and callbacks through multiple component layers.
 
 The sidebar header places the jot.new button, content-type picker, and drawer
-toggle in one row. Beneath it, Browse contains the workspace picker, recent and
-account actions, and a picker that shows one of Categories, Statuses, Tags, or
-Search. Above 1024px the sidebar is a visible, resizable right column. From 601px
+toggle in one row. The recent and account actions sit below that row and above
+the Browse divider and heading. Browse contains the workspace picker and a
+picker that shows one of Categories, Statuses, Tags, or Search. Above 1024px
+the sidebar is a visible, resizable right column. From 601px
 through 1024px it opens as a right drawer from the top-right button. Up to 600px
 it opens from the top and the collapsed sheet shows only the header row. The
 hamburger inside the drawer and a click on the backdrop close either overlay.

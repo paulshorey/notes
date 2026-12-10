@@ -12,6 +12,7 @@
 }
 
 .resultsColumn {
+  --g-button-border-radius: var(--notes-sidebar-radius);
   position: relative;
   margin: 0;
   display: flex;
@@ -28,6 +29,10 @@
     flex-basis 0.18s ease;
   color: var(--g-color-text-secondary);
   background: var(--g-color-line-generic);
+}
+
+.resultsColumn button {
+  border-radius: var(--notes-sidebar-radius);
 }
 
 .itemResults {
@@ -51,18 +56,23 @@
   min-width: 0;
 }
 
+.actionRow {
+  flex: 0 0 auto;
+  padding-inline: 10px;
+}
+
 .browseControls {
   display: flex;
   flex: 0 0 auto;
   flex-direction: column;
   gap: 6px;
   margin-block-start: 4px;
-  padding: 8px 10px 4px;
+  padding: 12px 10px 4px;
   border-block-start: 1px solid var(--g-color-line-generic-hover);
 }
 
 .browseHeading {
-  margin: 0;
+  margin: 0 0 2px;
   color: var(--g-color-text-secondary);
   font-size: 1rem;
   font-weight: 600;
@@ -125,7 +135,6 @@
   justify-content: center;
   padding: 0;
   border: 0;
-  border-radius: 50%;
   background: transparent;
   color: var(--g-color-text-secondary);
   cursor: pointer;
@@ -183,7 +192,6 @@
 }
 
 .categoryToggle:focus-visible {
-  border-radius: 4px;
   outline: 2px solid var(--g-color-line-focus, rgba(59, 130, 246, 0.55));
   outline-offset: -2px;
 }
@@ -362,7 +370,6 @@
   margin: 0;
   padding: 0;
   border: 0;
-  border-radius: 4px;
   background: transparent;
   color: inherit;
   cursor: pointer;
@@ -460,7 +467,7 @@
     width: 100%;
     block-size: 90%;
     overflow: hidden;
-    border-radius: 12px;
+    border-radius: var(--notes-sidebar-radius);
     background: var(--g-color-base-float);
     transform: none;
     transition: block-size 0.4s ease;

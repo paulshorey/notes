@@ -24,7 +24,7 @@
       100dvh - env(safe-area-inset-top, 0px) - env(safe-area-inset-bottom, 0px)
     );
 
-    /* Use the space below Browse, or let the popup flip on very short screens. */
+    /* Prefer opening below the actions, with room to flip on short screens. */
     max-height: max(
       calc(var(--account-menu-viewport-height) - 168px),
       calc((var(--account-menu-viewport-height) - 48px) / 2)

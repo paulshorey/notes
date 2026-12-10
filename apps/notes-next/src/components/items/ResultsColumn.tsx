@@ -339,10 +339,10 @@ export function ResultsColumn({
           {drawerToggle}
         </div>
         <div id="notes-navigation-body" className={styles.itemResults} inert={!visible}>
+          <div className={styles.actionRow}>{actions}</div>
           <div className={styles.browseControls}>
             <h2 className={styles.browseHeading}>Browse:</h2>
             {workspacePicker}
-            {actions}
             <div className={styles.browsePickerRow}>
               <div className={styles.browsePicker}>
                 <FilterablePicker

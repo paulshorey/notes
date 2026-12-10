@@ -1,4 +1,5 @@
 .page {
+  --notes-sidebar-radius: 12px;
   display: flex;
   flex-direction: column;
   width: 100%;
@@ -46,7 +47,7 @@
   max-width: none;
   justify-content: flex-start;
   border: 1px solid var(--g-color-line-generic-hover);
-  border-radius: 4px;
+  border-radius: var(--notes-sidebar-radius);
 }
 
 .content button.newItemButton {
@@ -106,6 +107,7 @@
   }
 
   .content .showSidebar {
+    --g-button-border-radius: var(--notes-sidebar-radius);
     position: absolute;
     z-index: 10;
     inset-block-start: 4px;
