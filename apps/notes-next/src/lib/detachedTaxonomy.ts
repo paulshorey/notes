@@ -291,6 +291,7 @@ interface TagLineage {
 export function createTagRecoveryTracker() {
   const byId = new Map<number, TagLineage>()
   let nextSeq = 1
+  let ambiguousDeleteVersion = 0
 
   const getForScope = (id: number, userId: number, workspaceId: number) => {
     const lineage = byId.get(id)
@@ -398,6 +399,7 @@ export function createTagRecoveryTracker() {
           // while still allowing remap to `currentId` if it remains live.
           if (!isDefiniteDeleteRejection(true, error)) {
             currentLineage().recoverable = false
+            ambiguousDeleteVersion += 1
           }
           return false
         }
@@ -413,6 +415,10 @@ export function createTagRecoveryTracker() {
 
     getLineage(id: number, userId: number, workspaceId: number) {
       return getForScope(id, userId, workspaceId)
+    },
+
+    getAmbiguousDeleteVersion() {
+      return ambiguousDeleteVersion
     },
 
     getRecoverableLabel(id: number, userId: number, workspaceId: number): string | null {
@@ -546,6 +552,7 @@ export async function recoverPrunedTagIds(
   if (!deps.isSameScope()) return null
 
   const beforeTags = deps.getTags()
+  const ambiguousVersionAtLookup = deps.tracker.getAmbiguousDeleteVersion()
   const rawLiveTags = await deps.fetchLiveTags()
   if (!deps.isSameScope()) return null
   await awaitPendingDeletes()
@@ -604,7 +611,17 @@ export async function recoverPrunedTagIds(
       removedIds.add(id)
       continue
     }
-    const existing = liveByNormalized.get(normalized)
+    const candidateExisting = liveByNormalized.get(normalized)
+    // Revalidate against live tag state so a rename that completed while an
+    // earlier tag create was awaited cannot match by its stale label.
+    const liveCurrentForExisting = candidateExisting
+      ? deps.getTags().find((tag) => tag.id === candidateExisting.id)
+      : undefined
+    const existing =
+      candidateExisting &&
+      (!liveCurrentForExisting || normalizeLabel(liveCurrentForExisting.label) === normalized)
+        ? candidateExisting
+        : undefined
     if (!existing && sameLabelLineages.some((entry) => !entry.recoverable)) {
       removedIds.add(id)
       continue
@@ -629,6 +646,12 @@ export async function recoverPrunedTagIds(
   // explicit deletes that started or completed while creates were awaited.
   await awaitPendingDeletes()
   if (!deps.isSameScope()) return null
+  let freshServerIds: Set<number> | null = null
+  if (deps.tracker.getAmbiguousDeleteVersion() > ambiguousVersionAtLookup) {
+    const latestTags = await deps.fetchLiveTags()
+    if (!deps.isSameScope()) return null
+    freshServerIds = new Set(latestTags.map((tag) => tag.id))
+  }
   for (const id of uniqueIds) {
     if (removedIds.has(id)) continue
     const finalId = replacements.get(id) ?? id
@@ -637,7 +660,7 @@ export async function recoverPrunedTagIds(
       deps.tracker.getLineage(id, deps.userId, deps.workspaceId)
     await awaitLineageDeletes(lineage)
     if (!deps.isSameScope()) return null
-    if (lineage?.deleted) {
+    if (lineage?.deleted || (freshServerIds !== null && !freshServerIds.has(finalId))) {
       replacements.delete(id)
       removedIds.add(id)
     }

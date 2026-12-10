@@ -66,7 +66,12 @@ import {
   runTrackedDelete,
   runTrackedTaxonomy,
 } from "@/lib/detachedTaxonomy"
-import { mergeStartupItems, mergeStartupTags } from "@/lib/startupItems"
+import {
+  mergeStartupCategories,
+  mergeStartupItems,
+  mergeStartupStatuses,
+  mergeStartupTags,
+} from "@/lib/startupItems"
 import { isResultsDrawerLayout } from "@/lib/resultsColumn"
 import { isEntryDirty } from "@/workspace/shared"
 import type { WorkspaceStateOutput } from "./useWorkspaceState"
@@ -935,6 +940,8 @@ export function useTaxonomyActions(
     async (userId: number, workspaceId: number, destinationId?: number, signal?: AbortSignal) => {
       const requestId = ++latestCleanupRefreshRef.current
       const beforeItems = useWorkspaceStore.getState().items
+      const beforeCategories = useWorkspaceStore.getState().categories
+      const beforeStatuses = useWorkspaceStore.getState().statuses
       const beforeTags = useWorkspaceStore.getState().tags
       const isCurrent = () =>
         requestId === latestCleanupRefreshRef.current &&
@@ -955,21 +962,34 @@ export function useTaxonomyActions(
       if (signal?.aborted || !isCurrent() || data.user.id !== userId) return
 
       const store = useItemsAppStore.getState()
-      const nextItems =
-        data.activeWorkspaceId === workspaceId
-          ? mergeStartupItems(beforeItems, useWorkspaceStore.getState().items, data.items)
-          : data.items
-      const nextTags =
-        data.activeWorkspaceId === workspaceId
-          ? mergeStartupTags(beforeTags, useWorkspaceStore.getState().tags, data.tags)
-          : data.tags
+      const sameWorkspace = data.activeWorkspaceId === workspaceId
+      const nextItems = sameWorkspace
+        ? mergeStartupItems(beforeItems, useWorkspaceStore.getState().items, data.items)
+        : data.items
+      const nextCategories = sameWorkspace
+        ? mergeStartupCategories(
+            beforeCategories,
+            useWorkspaceStore.getState().categories,
+            data.categories,
+          )
+        : data.categories
+      const nextStatuses = sameWorkspace
+        ? mergeStartupStatuses(
+            beforeStatuses,
+            useWorkspaceStore.getState().statuses,
+            data.statuses,
+          )
+        : data.statuses
+      const nextTags = sameWorkspace
+        ? mergeStartupTags(beforeTags, useWorkspaceStore.getState().tags, data.tags)
+        : data.tags
       if (!nextTags.some(({ id }) => id === store.selectedTagId)) store.setSelectedTagId(null)
       setWorkspaces(data.workspaces)
       setItems(nextItems)
-      setCategories(data.categories)
+      setCategories(nextCategories)
       setTags(nextTags)
-      setStatuses(data.statuses)
-      if (data.activeWorkspaceId !== workspaceId) {
+      setStatuses(nextStatuses)
+      if (!sameWorkspace) {
         const drafts = stateWithDetachedSaves(store, detachedSavesRef.current).openItems.filter(
           (entry) => entry.itemId === null && !isEmptyDraft(entry),
         )
@@ -984,8 +1004,8 @@ export function useTaxonomyActions(
         rehydrateOpenItems(userId, {
           workspaceId: data.activeWorkspaceId,
           itemList: nextItems,
-          categoryList: data.categories,
-          statusList: data.statuses,
+          categoryList: nextCategories,
+          statusList: nextStatuses,
           tagList: nextTags,
           pendingMerge: false,
           force: true,
@@ -1000,9 +1020,16 @@ export function useTaxonomyActions(
           },
         }))
       }
-      remapEntriesAfterCategoryChange(nextItems, data.categories, data.statuses, nextTags)
+      remapEntriesAfterCategoryChange(nextItems, nextCategories, nextStatuses, nextTags)
       persistOpenItemsRef.current()
-      writeItemsCache({ userId, ...data, items: nextItems, tags: nextTags })
+      writeItemsCache({
+        userId,
+        ...data,
+        items: nextItems,
+        categories: nextCategories,
+        statuses: nextStatuses,
+        tags: nextTags,
+      })
     },
     [
       activeWorkspaceIdRef,

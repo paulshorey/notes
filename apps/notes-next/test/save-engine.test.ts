@@ -1,6 +1,6 @@
 import assert from "node:assert/strict"
 import test from "node:test"
-import type { ItemRecord, TagRecord } from "@lib/db-items"
+import type { CategoryRecord, ItemRecord, StatusRecord, TagRecord } from "@lib/db-items"
 import { RequestError } from "../src/lib/api"
 import {
   applyTaxonomyToOpenOrDetached,
@@ -16,7 +16,9 @@ import {
   type TagRecoveryResult,
 } from "../src/lib/detachedTaxonomy"
 import {
+  mergeStartupCategories,
   mergeStartupItems,
+  mergeStartupStatuses,
   mergeStartupTags,
   remapOpenEntryAfterRefresh,
 } from "../src/lib/startupItems"
@@ -3478,4 +3480,248 @@ test("a slow recovery tag lookup preserves a completed local tag rename in the s
     [99],
     "retry PATCH must attach recreated 'urgent' (99), not renamed tag 70 ('today')",
   )
+})
+
+test("two-tag recovery revalidates a tag renamed while the first replacement is being created", async () => {
+  const tracker = createTagRecoveryTracker()
+  tracker.recordCreated(1, original.workspaceId, { id: 41, label: "project" })
+  tracker.recordCreated(1, original.workspaceId, { id: 42, label: "urgent" })
+  const tag70Urgent: TagRecord = {
+    id: 70,
+    workspaceId: original.workspaceId,
+    label: "urgent",
+    itemCount: 1,
+    lastUsedAt: null,
+  }
+  let sharedTags: TagRecord[] = [tag70Urgent]
+  let releaseProjectCreate!: (tag: TagRecord) => void
+  const createdLabels: string[] = []
+  const h = setup(original, {
+    recoverPrunedTagIds: (tagIds) =>
+      recoverPrunedTagIds(tagIds, {
+        userId: 1,
+        workspaceId: original.workspaceId,
+        tracker,
+        isSameScope: () => true,
+        getTags: () => sharedTags,
+        fetchLiveTags: async () => [tag70Urgent],
+        setTags: (next) => {
+          sharedTags = next
+        },
+        createTag: (label) => {
+          createdLabels.push(label)
+          if (label === "project") {
+            return new Promise<TagRecord>((resolve) => {
+              releaseProjectCreate = resolve
+            })
+          }
+          const created: TagRecord = {
+            id: 99,
+            workspaceId: original.workspaceId,
+            label,
+            itemCount: 0,
+            lastUsedAt: null,
+          }
+          sharedTags = [...sharedTags, created]
+          return Promise.resolve(created)
+        },
+      }),
+  })
+
+  h.patchEntry(h.active().key, (entry) => ({
+    form: { ...entry.form, description: "two pruned tags", selectedTagIds: [41, 42] },
+  }))
+  h.replies.push(
+    Response.json(
+      { error: "One or more tag ids were not found for this workspace." },
+      { status: 400 },
+    ),
+  )
+  h.replies.push(
+    saved({
+      ...original,
+      description: "two pruned tags",
+      revision: 2,
+      tags: [
+        { id: 98, label: "project" },
+        { id: 99, label: "urgent" },
+      ],
+    }),
+  )
+  h.close()
+  const flushPromise = h.engine.flushAllPendingSaves()
+  await new Promise((resolve) => setTimeout(resolve, 0))
+  assert.ok(releaseProjectCreate, "recovery should be awaiting creation of 'project'")
+
+  // Rename tag 70 from "urgent" to "today" AFTER lookup returned, while "project" create is pending.
+  const tag70Today: TagRecord = { ...tag70Urgent, label: "today" }
+  sharedTags = [tag70Today]
+  tracker.recordRenamed(tag70Today)
+
+  releaseProjectCreate({
+    id: 98,
+    workspaceId: original.workspaceId,
+    label: "project",
+    itemCount: 0,
+    lastUsedAt: null,
+  })
+  assert.equal(await flushPromise, true)
+  assert.deepEqual(createdLabels, ["project", "urgent"])
+  assert.deepEqual(
+    h.requests[1]?.body.item.tagIds,
+    [98, 99],
+    "retry PATCH must not attach tag 70 after it was renamed to 'today'",
+  )
+})
+
+test("two-tag recovery rechecks server tags when a concurrent unrelated DELETE loses its reply during replacement creation", async () => {
+  const tracker = createTagRecoveryTracker()
+  tracker.recordCreated(1, original.workspaceId, { id: 42, label: "tagA" })
+  const liveTagB: TagRecord = {
+    id: 55,
+    workspaceId: original.workspaceId,
+    label: "tagB",
+    itemCount: 1,
+    lastUsedAt: null,
+  }
+  let sharedTags: TagRecord[] = [liveTagB]
+  let serverTags: TagRecord[] = [liveTagB]
+  let releaseCreateA!: (tag: TagRecord) => void
+  const h = setup(original, {
+    recoverPrunedTagIds: (tagIds) =>
+      recoverPrunedTagIds(tagIds, {
+        userId: 1,
+        workspaceId: original.workspaceId,
+        tracker,
+        isSameScope: () => true,
+        getTags: () => sharedTags,
+        fetchLiveTags: async () => serverTags,
+        setTags: (next) => {
+          sharedTags = next
+        },
+        createTag: () =>
+          new Promise<TagRecord>((resolve) => {
+            releaseCreateA = resolve
+          }),
+      }),
+  })
+
+  h.patchEntry(h.active().key, (entry) => ({
+    form: { ...entry.form, description: "text with lost delete on B", selectedTagIds: [42, 55] },
+  }))
+  h.replies.push(
+    Response.json(
+      { error: "One or more tag ids were not found for this workspace." },
+      { status: 400 },
+    ),
+  )
+  h.replies.push(
+    saved({
+      ...original,
+      description: "text with lost delete on B",
+      revision: 2,
+      tags: [{ id: 99, label: "tagA" }],
+    }),
+  )
+  h.close()
+  const flushPromise = h.engine.flushAllPendingSaves()
+  await new Promise((resolve) => setTimeout(resolve, 0))
+  assert.ok(releaseCreateA)
+
+  // While Tag A's replacement is pending, DELETE of Tag B commits on the server and its reply times out.
+  await assert.rejects(
+    tracker.runDelete(1, original.workspaceId, liveTagB, async () => {
+      serverTags = []
+      throw new DOMException("The operation was aborted due to timeout", "TimeoutError")
+    }),
+    { name: "TimeoutError" },
+  )
+
+  const replacementA: TagRecord = {
+    id: 99,
+    workspaceId: original.workspaceId,
+    label: "tagA",
+    itemCount: 0,
+    lastUsedAt: null,
+  }
+  serverTags = [replacementA]
+  releaseCreateA(replacementA)
+
+  assert.equal(await flushPromise, true)
+  assert.equal(h.detachedSaves.size, 0)
+  assert.equal(h.requests.length, 2)
+  assert.equal(h.requests[1]?.body.item.description, "text with lost delete on B")
+  assert.deepEqual(h.requests[1]?.body.item.tagIds, [99])
+  assert.equal(h.cached()?.description, "text with lost delete on B")
+})
+
+test("a delayed Trash cleanup refresh preserves newly created category, subcategory, and status through close and save", async () => {
+  const h = setup(original)
+  const beforeCategories: CategoryRecord[] = []
+  const beforeStatuses: StatusRecord[] = []
+
+  // New category, subcategory, and status are created and selected on open note B after Trash cleanup GET began.
+  const newCategory: CategoryRecord = {
+    id: 30,
+    workspaceId: original.workspaceId,
+    label: "work",
+    itemCount: 0,
+    lastUsedAt: null,
+    subcategories: [
+      {
+        id: 31,
+        categoryId: 30,
+        label: "ops",
+        itemCount: 0,
+        lastUsedAt: null,
+      },
+    ],
+  }
+  const newStatus: StatusRecord = {
+    id: 40,
+    workspaceId: original.workspaceId,
+    label: "in progress",
+    position: 1,
+    itemCount: 0,
+    lastUsedAt: null,
+  }
+  h.patchEntry(h.active().key, (entry) => ({
+    form: {
+      ...entry.form,
+      selectedCategoryId: 30,
+      selectedSubcategoryId: 31,
+      selectedStatusId: 40,
+    },
+    categoryInputValue: "work / ops",
+  }))
+
+  // Older cleanup response arrives without the new category/subcategory/status.
+  const mergedCategories = mergeStartupCategories(beforeCategories, [newCategory], [])
+  const mergedStatuses = mergeStartupStatuses(beforeStatuses, [newStatus], [])
+  h.patchEntry(
+    h.active().key,
+    remapOpenEntryAfterRefresh(h.active(), [original], mergedCategories, mergedStatuses, []),
+  )
+  assert.equal(h.active().form.selectedCategoryId, 30)
+  assert.equal(h.active().form.selectedSubcategoryId, 31)
+  assert.equal(h.active().form.selectedStatusId, 40)
+
+  // Closing and flushing B saves the filing and status cleanly.
+  h.replies.push(
+    saved({
+      ...original,
+      revision: 2,
+      category: { id: 30, label: "work" },
+      subcategory: { id: 31, label: "ops" },
+      status: { id: 40, label: "in progress" },
+    }),
+  )
+  h.close()
+  assert.equal(await h.engine.flushAllPendingSaves(), true)
+  assert.equal(h.detachedSaves.size, 0)
+  assert.equal(h.requests.length, 1)
+  assert.equal(h.requests[0]?.body.item.categoryId, 30)
+  assert.equal(h.cached()?.category?.id, 30)
+  assert.equal(h.cached()?.subcategory?.id, 31)
+  assert.equal(h.cached()?.status?.id, 40)
 })

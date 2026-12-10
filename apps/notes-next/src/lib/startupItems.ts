@@ -47,6 +47,64 @@ export function mergeStartupTags(before: TagRecord[], live: TagRecord[], fresh: 
   )
 }
 
+export function mergeStartupCategories(
+  before: CategoryRecord[],
+  live: CategoryRecord[],
+  fresh: CategoryRecord[],
+): CategoryRecord[] {
+  const originalById = new Map(before.map((category) => [category.id, category]))
+  const currentIds = new Set(live.map((category) => category.id))
+  const merged = new Map(fresh.map((category) => [category.id, category]))
+  for (const category of live) {
+    const original = originalById.get(category.id)
+    const server = merged.get(category.id)
+    if (!original && !server) {
+      merged.set(category.id, category)
+      continue
+    }
+    if (server) {
+      const originalSubIds = new Set((original?.subcategories ?? []).map((sub) => sub.id))
+      const serverSubIds = new Set(server.subcategories.map((sub) => sub.id))
+      const addedSubs = category.subcategories.filter(
+        (sub) => !originalSubIds.has(sub.id) && !serverSubIds.has(sub.id),
+      )
+      if (addedSubs.length > 0) {
+        merged.set(category.id, {
+          ...server,
+          subcategories: [...server.subcategories, ...addedSubs].sort((a, b) =>
+            a.label.localeCompare(b.label, undefined, { sensitivity: "base" }),
+          ),
+        })
+      }
+    }
+  }
+  for (const id of originalById.keys()) if (!currentIds.has(id)) merged.delete(id)
+  return [...merged.values()].sort((a, b) =>
+    a.label.localeCompare(b.label, undefined, { sensitivity: "base" }),
+  )
+}
+
+export function mergeStartupStatuses(
+  before: StatusRecord[],
+  live: StatusRecord[],
+  fresh: StatusRecord[],
+): StatusRecord[] {
+  const originalIds = new Set(before.map((status) => status.id))
+  const currentIds = new Set(live.map((status) => status.id))
+  const merged = new Map(fresh.map((status) => [status.id, status]))
+  for (const status of live) {
+    if (!originalIds.has(status.id) && !merged.has(status.id)) {
+      merged.set(status.id, status)
+    }
+  }
+  for (const id of originalIds) if (!currentIds.has(id)) merged.delete(id)
+  return [...merged.values()].sort(
+    (a, b) =>
+      a.position - b.position ||
+      a.label.localeCompare(b.label, undefined, { sensitivity: "base" }),
+  )
+}
+
 export function refreshOpenEntries(
   before: OpenItemsState,
   live: OpenItemsState,
