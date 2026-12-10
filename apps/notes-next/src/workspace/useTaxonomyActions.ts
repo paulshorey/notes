@@ -62,6 +62,7 @@ import {
   prepareGroupActionWrites,
   pruneDeletedTagsFromDetachedSaves,
   recoverPrunedTagIds,
+  retainSelectedRecoverableTags,
   runTrackedDelete,
   runTrackedTaxonomy,
 } from "@/lib/detachedTaxonomy"
@@ -964,7 +965,13 @@ export function useTaxonomyActions(
           : data.items
       const nextTags =
         data.activeWorkspaceId === workspaceId
-          ? mergeStartupTags(beforeTags, useWorkspaceStore.getState().tags, data.tags)
+          ? retainSelectedRecoverableTags(
+              mergeStartupTags(beforeTags, useWorkspaceStore.getState().tags, data.tags),
+              store.openItems,
+              tagRecoveryRef.current,
+              userId,
+              workspaceId,
+            )
           : data.tags
       if (!nextTags.some(({ id }) => id === store.selectedTagId)) store.setSelectedTagId(null)
       setWorkspaces(data.workspaces)
@@ -1024,6 +1031,7 @@ export function useTaxonomyActions(
       setTags,
       setUserPreferences,
       setWorkspaces,
+      tagRecoveryRef,
       userRef,
     ],
   )
