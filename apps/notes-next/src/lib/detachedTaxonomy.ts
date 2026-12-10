@@ -279,18 +279,26 @@ export async function recoverPrunedTagIds(
     userId: number
     workspaceId: number
     createdTagLabels: Map<number, CreatedTagLabelRecord>
+    deletingTagIds?: ReadonlySet<number>
     isSameScope: () => boolean
     fetchLiveTags: () => Promise<TagRecord[]>
     setTags: (tags: TagRecord[]) => void
     createTag: (label: string) => Promise<TagRecord | null>
   },
 ): Promise<Map<number, number> | null> {
+  const isRecoverableCandidate = (id: number) => {
+    if (deps.deletingTagIds?.has(id)) return null
+    const record = deps.createdTagLabels.get(id)
+    if (!record || record.userId !== deps.userId || record.workspaceId !== deps.workspaceId) {
+      return null
+    }
+    return record
+  }
+
   const candidates: Array<{ id: number; label: string }> = []
   for (const id of tagIds) {
-    const record = deps.createdTagLabels.get(id)
-    if (record && record.userId === deps.userId && record.workspaceId === deps.workspaceId) {
-      candidates.push({ id, label: record.label })
-    }
+    const record = isRecoverableCandidate(id)
+    if (record) candidates.push({ id, label: record.label })
   }
   if (candidates.length === 0) return null
 
@@ -304,6 +312,9 @@ export async function recoverPrunedTagIds(
 
   for (const candidate of candidates) {
     if (liveById.has(candidate.id)) continue
+    // Re-check after awaiting the live tag list so an explicit tag deletion
+    // that started or completed while we waited is never undone.
+    if (!isRecoverableCandidate(candidate.id)) continue
     const normalized = normalizeLabel(candidate.label)
     const existing = liveByNormalized.get(normalized)
     const recreated = existing ?? (await deps.createTag(candidate.label))

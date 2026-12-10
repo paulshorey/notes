@@ -21,6 +21,23 @@ export function mergeStartupItems(before: ItemRecord[], live: ItemRecord[], fres
   return [...merged.values()]
 }
 
+export function mergeStartupTags(before: TagRecord[], live: TagRecord[], fresh: TagRecord[]) {
+  const originalIds = new Set(before.map((tag) => tag.id))
+  const currentIds = new Set(live.map((tag) => tag.id))
+  const merged = new Map(fresh.map((tag) => [tag.id, tag]))
+  for (const tag of live) {
+    // Preserve tags created locally after the refresh request began.
+    if (!originalIds.has(tag.id) && !merged.has(tag.id)) {
+      merged.set(tag.id, tag)
+    }
+  }
+  // Keep tags explicitly deleted locally after the refresh request began removed.
+  for (const id of originalIds) if (!currentIds.has(id)) merged.delete(id)
+  return [...merged.values()].sort((a, b) =>
+    a.label.localeCompare(b.label, undefined, { sensitivity: "base" }),
+  )
+}
+
 export function refreshOpenEntries(
   before: OpenItemsState,
   live: OpenItemsState,

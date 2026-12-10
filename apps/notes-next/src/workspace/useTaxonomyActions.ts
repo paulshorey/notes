@@ -63,7 +63,7 @@ import {
   runTrackedDelete,
   runTrackedTaxonomy,
 } from "@/lib/detachedTaxonomy"
-import { mergeStartupItems } from "@/lib/startupItems"
+import { mergeStartupItems, mergeStartupTags } from "@/lib/startupItems"
 import { isResultsDrawerLayout } from "@/lib/resultsColumn"
 import { isEntryDirty } from "@/workspace/shared"
 import type { WorkspaceStateOutput } from "./useWorkspaceState"
@@ -87,6 +87,7 @@ export function useTaxonomyActions(
   // The last list write for each item, so the next one for that item waits its turn.
   const listWritesByItemRef = useRef(new Map<number, Promise<void>>())
   const pendingDeletesByItemRef = useRef(new Map<number, Promise<boolean>>())
+  const deletingTagIdsRef = useRef(new Set<number>())
   const latestCleanupRefreshRef = useRef(0)
   const categoryCreatesRef = useRef(new Map<string, Promise<CategoryRecord | null>>())
 
@@ -414,6 +415,7 @@ export function useTaxonomyActions(
       userId: currentUser.id,
       workspaceId,
       createdTagLabels: createdTagLabelsRef.current,
+      deletingTagIds: deletingTagIdsRef.current,
       isSameScope: () => isSameTaxonomyScope(currentUser.id, workspaceId),
       fetchLiveTags: async () => {
         const response = await fetch(`/api/tags?workspaceId=${workspaceId}`, {
@@ -942,6 +944,7 @@ export function useTaxonomyActions(
     async (userId: number, workspaceId: number, destinationId?: number, signal?: AbortSignal) => {
       const requestId = ++latestCleanupRefreshRef.current
       const beforeItems = useWorkspaceStore.getState().items
+      const beforeTags = useWorkspaceStore.getState().tags
       const isCurrent = () =>
         requestId === latestCleanupRefreshRef.current &&
         userRef.current?.id === userId &&
@@ -965,11 +968,15 @@ export function useTaxonomyActions(
         data.activeWorkspaceId === workspaceId
           ? mergeStartupItems(beforeItems, useWorkspaceStore.getState().items, data.items)
           : data.items
-      if (!data.tags.some(({ id }) => id === store.selectedTagId)) store.setSelectedTagId(null)
+      const nextTags =
+        data.activeWorkspaceId === workspaceId
+          ? mergeStartupTags(beforeTags, useWorkspaceStore.getState().tags, data.tags)
+          : data.tags
+      if (!nextTags.some(({ id }) => id === store.selectedTagId)) store.setSelectedTagId(null)
       setWorkspaces(data.workspaces)
       setItems(nextItems)
       setCategories(data.categories)
-      setTags(data.tags)
+      setTags(nextTags)
       setStatuses(data.statuses)
       if (data.activeWorkspaceId !== workspaceId) {
         const drafts = stateWithDetachedSaves(store, detachedSavesRef.current).openItems.filter(
@@ -988,7 +995,7 @@ export function useTaxonomyActions(
           itemList: nextItems,
           categoryList: data.categories,
           statusList: data.statuses,
-          tagList: data.tags,
+          tagList: nextTags,
           pendingMerge: false,
           force: true,
           carriedDrafts: drafts,
@@ -1002,9 +1009,9 @@ export function useTaxonomyActions(
           },
         }))
       }
-      remapEntriesAfterCategoryChange(nextItems, data.categories, data.statuses, data.tags)
+      remapEntriesAfterCategoryChange(nextItems, data.categories, data.statuses, nextTags)
       persistOpenItemsRef.current()
-      writeItemsCache({ userId, ...data, items: nextItems })
+      writeItemsCache({ userId, ...data, items: nextItems, tags: nextTags })
     },
     [
       activeWorkspaceIdRef,
@@ -1186,6 +1193,8 @@ export function useTaxonomyActions(
     if (!user) return
     clearMessages()
     setDeleteTagPending(true)
+    deletingTagIdsRef.current.add(tag.id)
+    createdTagLabelsRef.current.delete(tag.id)
     try {
       const response = await fetch("/api/tags", {
         method: "DELETE",
@@ -1197,7 +1206,6 @@ export function useTaxonomyActions(
         }),
       })
       const data = await readJson<DeleteTagResponse>(response)
-      createdTagLabelsRef.current.delete(tag.id)
       setTags((prev) => prev.filter((c) => c.id !== tag.id))
       if (selectedTagId === tag.id) {
         setSelectedTagId(null)
@@ -1214,6 +1222,7 @@ export function useTaxonomyActions(
     } catch (error) {
       setErrorMessage(getErrorMessage(error))
     } finally {
+      deletingTagIdsRef.current.delete(tag.id)
       setDeleteTagPending(false)
     }
   }

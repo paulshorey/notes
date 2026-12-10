@@ -382,14 +382,13 @@ export function createSaveEngine({
           keepLive = true
           return stored
         }
-        const baseline = serializeItemDraft(stored.id, acknowledgedForm(stored, live.form))
-        const fields = editedItemFields(live.form, baseline)
+        const baseline = serializeItemDraft(stored.id, acknowledgedForm(stored, currentFormSnapshot))
+        const fields = editedItemFields(currentFormSnapshot, baseline)
         if (!Object.keys(fields).length) return stored
         // Only one guarded follow-up. A writer that intervenes gets a new decision.
-        const updated = await writeExistingWithTagRecovery(stored.id, stored.revision, () => {
-          const latest = currentSource()
-          return latest ? editedItemFields(latest.form, baseline) : fields
-        })
+        const updated = await writeExistingWithTagRecovery(stored.id, stored.revision, () =>
+          editedItemFields(currentFormSnapshot, baseline),
+        )
         if (!updated) throw new Error("The item was removed during the save. Try again.")
         return updated
       }
