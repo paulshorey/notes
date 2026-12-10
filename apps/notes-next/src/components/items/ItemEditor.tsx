@@ -84,6 +84,7 @@ export function ItemEditor({
       // The editor holds one document per entry, named by the entry's uid. A ring key
       // is not enough: each workspace has its own ring, and the first draft in each
       // has the same key, so the editor would keep showing the other workspace's text.
+      entryIdentity={targetEntry?.uid ?? targetEntry?.key ?? "none"}
       descriptionEditorSessionId={`${targetEntry?.uid ?? targetEntry?.key ?? "none"}:${targetEntry?.editorSessionId ?? 0}`}
       editorAutofocus={editorAutofocus ?? targetEntry?.autofocus ?? false}
       editorFocusNonce={editorFocusNonce}

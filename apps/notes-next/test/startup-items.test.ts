@@ -104,6 +104,7 @@ test("startup refresh bumps editorSessionId when newer server text replaces a mo
 
   assert.equal(backgroundAfter.baseRevision, 2)
   assert.equal(backgroundAfter.form.description, "updated on another tab")
+  assert.equal(backgroundAfter.uid, backgroundBefore.uid, "entry identity stays stable for date inputs")
   assert.equal(backgroundAfter.editorSessionId, backgroundBefore.editorSessionId + 1)
 
   // Editing from the remounted session builds on the refreshed text against revision 2.

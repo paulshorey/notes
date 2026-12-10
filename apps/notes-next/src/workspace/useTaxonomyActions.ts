@@ -26,7 +26,6 @@ import { normalizeLabel } from "@/lib/strings"
 import { type TextCaptureFormState } from "@/types/items"
 import { updateItemsCacheList, writeItemsCache } from "@/lib/itemsCache"
 import {
-  type OpenItemEntry,
   type OpenItemKey,
   createEmptyOpenItemsState,
   findEntryForItem,
@@ -61,7 +60,6 @@ import {
 } from "@/lib/itemFiling"
 import {
   applyTaxonomyToOpenOrDetached,
-  classifyTrashDeleteFailure,
   runTrackedTaxonomy,
 } from "@/lib/detachedTaxonomy"
 import { isResultsDrawerLayout } from "@/lib/resultsColumn"
@@ -1384,7 +1382,18 @@ export function useTaxonomyActions(
     // Marked before the request: a save of the open entry that is answered 404 must not
     // create the note again.
     markItemDeletedByUser(itemId)
-    const finishDeletedLocally = () => {
+    try {
+      await settlePendingItemWrites()
+      if (userRef.current?.id !== user.id || activeWorkspaceIdRef.current !== workspaceId)
+        return false
+      const response = await fetch("/api/items", {
+        method: "DELETE",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ userId: user.id, itemId, workspaceId }),
+      })
+      await readJson<{ ok: true }>(response)
+      if (userRef.current?.id !== user.id || activeWorkspaceIdRef.current !== workspaceId)
+        return true
       closeEntriesForItemInStore(itemId)
       for (const [key, entry] of detachedSavesRef.current) {
         if (entry.itemId !== itemId) continue
@@ -1397,44 +1406,13 @@ export function useTaxonomyActions(
       updateItemsCacheList(user.id, workspaceId, "items", latestItems)
       setSearchResults((previous) => previous.filter(({ item }) => item.id !== itemId))
       persistOpenItemsRef.current()
-    }
-    let deleteRequested = false
-    try {
-      await settlePendingItemWrites()
-      if (userRef.current?.id !== user.id || activeWorkspaceIdRef.current !== workspaceId)
-        return false
-      deleteRequested = true
-      const response = await fetch("/api/items", {
-        method: "DELETE",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ userId: user.id, itemId, workspaceId }),
-      })
-      await readJson<{ ok: true }>(response)
-      if (userRef.current?.id !== user.id || activeWorkspaceIdRef.current !== workspaceId)
-        return true
-      finishDeletedLocally()
       setStatusMessage("Item moved to the trash.")
       await refreshAfterWorkspaceCleanup(user.id, workspaceId).catch((error) =>
         setErrorMessage(`The item was deleted. ${getErrorMessage(error)}`),
       )
       return true
     } catch (error) {
-      const failure = classifyTrashDeleteFailure(deleteRequested, error)
-      if (failure !== "ambiguous") {
-        unmarkItemDeletedByUser(itemId)
-      }
-      if (
-        failure === "not_sent" &&
-        userRef.current?.id === user.id &&
-        activeWorkspaceIdRef.current === workspaceId
-      ) {
-        for (const [key, entry] of detachedSavesRef.current) {
-          if (entry.itemId !== itemId) continue
-          if (isEntryDirty({ ...entry, key } as OpenItemEntry) && canSaveEntry(entry)) {
-            void saveEntry(key, "detached")
-          }
-        }
-      }
+      unmarkItemDeletedByUser(itemId)
       setErrorMessage(getErrorMessage(error))
       return false
     } finally {

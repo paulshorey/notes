@@ -30,6 +30,8 @@ interface TextCaptureFormProps extends ItemPickerProps {
   editingItemId: number | null
   pasteUrlAsMarkdown?: boolean
   statuses: StatusRecord[]
+  /** Stable per-entry identity for non-CodeMirror controls (dates, options panel). */
+  entryIdentity?: string | number
   descriptionEditorSessionId: string | number
   editorAutofocus: boolean
   editorFocusNonce?: number
@@ -80,6 +82,7 @@ export function TextCaptureForm({
   statuses,
   tags,
   pendingTagLabels,
+  entryIdentity,
   descriptionEditorSessionId,
   editorAutofocus,
   editorFocusNonce = 0,
@@ -276,9 +279,10 @@ export function TextCaptureForm({
             (field) =>
               (isScheduleFieldExpanded(form, field) || inToolbar("schedule")) && (
                 <ScheduleField
-                  // A date being retyped belongs to one entry: the field starts over
-                  // when another entry takes the form.
-                  key={`${field}:${descriptionEditorSessionId}`}
+                  // A date being retyped belongs to one entry: keep it keyed on entry
+                  // identity so text-only server refreshes (`editorSessionId` bumps)
+                  // do not unmount an in-progress date input.
+                  key={`${field}:${entryIdentity ?? descriptionEditorSessionId}`}
                   field={field}
                   draft={form}
                   onChange={patchForm}
@@ -314,7 +318,7 @@ export function TextCaptureForm({
             >
               {morePickerOpen && (
                 <ItemOptionsPanel
-                  key={descriptionEditorSessionId}
+                  key={entryIdentity ?? descriptionEditorSessionId}
                   itemId={editingItemId}
                   form={form}
                   pickers={pickers}

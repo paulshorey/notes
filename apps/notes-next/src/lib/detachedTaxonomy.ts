@@ -1,4 +1,3 @@
-import { RequestError } from "@/lib/api"
 import { wasItemDeletedByUser } from "@/lib/userDeletedItems"
 import type { OpenItemEntry, OpenItemKey } from "@/stores/openItems"
 import { canSaveEntry } from "@/views/registry"
@@ -195,31 +194,4 @@ export function runTrackedTaxonomy(
   deps.directWrites.add(run)
   void run.finally(() => deps.directWrites.delete(run))
   return run
-}
-
-/**
- * Decide how `handleDeleteItem` should treat a caught failure:
- * - `"not_sent"`: failed before `DELETE` was dispatched (e.g. `settlePendingItemWrites`);
- *   safe to unmark and resume detached saves for the item.
- * - `"rejected"`: server returned a definitive 4xx refusal (excluding 404/408), so the
- *   item was not deleted; safe to unmark while preserving the server's error message.
- * - `"ambiguous"`: transport error, timeout, 5xx, or 404 where the delete may have
- *   committed on the server; keep `markItemDeletedByUser` set so no detached PATCH/POST
- *   can recreate the trashed note until the user retries Delete.
- */
-export function classifyTrashDeleteFailure(
-  deleteRequested: boolean,
-  error: unknown,
-): "not_sent" | "rejected" | "ambiguous" {
-  if (!deleteRequested) return "not_sent"
-  if (
-    error instanceof RequestError &&
-    error.status >= 400 &&
-    error.status < 500 &&
-    error.status !== 404 &&
-    error.status !== 408
-  ) {
-    return "rejected"
-  }
-  return "ambiguous"
 }

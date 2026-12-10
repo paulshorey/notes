@@ -1,10 +1,8 @@
 import assert from "node:assert/strict"
 import test from "node:test"
 import type { ItemRecord } from "@lib/db-items"
-import { RequestError } from "../src/lib/api"
 import {
   applyTaxonomyToOpenOrDetached,
-  classifyTrashDeleteFailure,
   incrementPendingTaxonomy,
   releasePendingTaxonomy,
   runTrackedTaxonomy,
@@ -1344,17 +1342,7 @@ test("a clean saved note closed with only a pending taxonomy request is omitted 
   assert.equal(await h.engine.flushAllPendingSaves(), true)
 })
 
-test("ambiguous trash failures keep delete intent bounded in flush without PATCH/POST loops, while definitive refusals unmark cleanly", async () => {
-  assert.equal(classifyTrashDeleteFailure(false, new Error("save failed")), "not_sent")
-  assert.equal(
-    classifyTrashDeleteFailure(true, new RequestError("This item moved to another workspace.", 409)),
-    "rejected",
-  )
-  assert.equal(classifyTrashDeleteFailure(true, new TypeError("Failed to fetch")), "ambiguous")
-  assert.equal(classifyTrashDeleteFailure(true, new RequestError("Bad gateway", 502)), "ambiguous")
-  assert.equal(classifyTrashDeleteFailure(true, new RequestError("Not found", 404)), "ambiguous")
-
-  // Close a note while a tag create is pending, mark it deleted, then lose the DELETE response.
+test("a tag completed while trash DELETE is in flight stays paused during delete and saves once unmarked", async () => {
   unmarkItemDeletedByUser(original.id)
   const h = setup()
   const item = h.active()
@@ -1398,17 +1386,22 @@ test("ambiguous trash failures keep delete intent bounded in flush without PATCH
   resolveTag(42)
   assert.equal(await tracked, true)
 
-  // Ambiguous trash failure leaves the delete marker set: flush sends zero PATCH/POST requests
-  // and does not loop, while keeping the detached record until confirmed trash cleanup removes it.
+  // While the delete request is in flight, the tag stays on the detached record without sending PATCH/POST.
   assert.equal(wasItemDeletedByUser(original.id), true)
   assert.equal(await h.engine.flushAllPendingSaves(), true)
-  assert.equal(h.requests.length, 0, "must not send PATCH or POST while delete intent is active")
-  assert.ok(h.detachedSaves.has(closedKey), "detached record remains until confirmed trash cleanup")
+  assert.equal(h.requests.length, 0)
+  assert.deepEqual(h.detachedSaves.get(closedKey)?.form.selectedTagIds, [42])
+  assert.deepEqual(h.detachedSaves.get(closedKey)?.pendingTagLabels, [])
 
-  // Confirmed retry of trash clears the detached record cleanly.
-  h.detachedSaves.delete(closedKey)
-  assert.equal(h.detachedSaves.has(closedKey), false)
+  // Once a failed delete unmarks the item, a subsequent flush saves the tag against the original revision.
   unmarkItemDeletedByUser(original.id)
+  h.replies.push(saved({ ...revision("original", 2), tags: [{ id: 42, label: "urgent" }] }))
+  assert.equal(await h.engine.flushAllPendingSaves(), true)
+  assert.equal(h.requests.length, 1)
+  assert.equal(h.requests[0]?.method, "PATCH")
+  assert.equal(h.requests[0]?.body.expectedRevision, original.revision)
+  assert.deepEqual(h.requests[0]?.body.item.tagIds, [42])
+  assert.equal(h.detachedSaves.has(closedKey), false)
 })
 
 test("selecting a note created in the current session from sidebar search targets its draft key for revealText", async () => {
