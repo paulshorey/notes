@@ -1,5 +1,7 @@
 "use client"
 
+import { mergeStartupItems, refreshOpenEntries } from "@/lib/startupItems"
+import { existingFiling, filingLabel } from "@/lib/itemFiling"
 import { readItemsUrlSelection } from "@/lib/itemsUrlSelection"
 import { type BootstrapResponse, type SessionResponse } from "@lib/db-items"
 import { useEffect } from "react"
@@ -58,6 +60,7 @@ export function useSessionLifecycle(
     preferenceSavesInFlightRef,
     rehydrateOpenItems,
     resetItemsAppStore,
+    saveInFlightRef,
     setActiveWorkspaceId,
     setAnonymousSignInPending,
     setCategories,
@@ -101,6 +104,8 @@ export function useSessionLifecycle(
         selection?: ReturnType<typeof readItemsUrlSelection>
       },
     ) => {
+      const initialItems = useWorkspaceStore.getState().items
+      const initialRing = useItemsAppStore.getState()
       const bootstrapResponse = await fetchWithTimeout(
         workspaceId !== undefined
           ? `/api/bootstrap?workspaceId=${workspaceId}`
@@ -154,11 +159,25 @@ export function useSessionLifecycle(
         updateItemsCacheUser(sessionData.user.id, userForCache)
       }
 
-      const loadedItems = bootstrapData.items
+      const loadedItems = applyUser
+        ? bootstrapData.items
+        : mergeStartupItems(initialItems, useWorkspaceStore.getState().items, bootstrapData.items)
       const loadedCategories = bootstrapData.categories
       const loadedStatuses = bootstrapData.statuses
       const loadedTags = bootstrapData.tags
 
+      if (!applyUser) {
+        const live = useItemsAppStore.getState()
+        const statusIds = new Set(loadedStatuses.map((status) => status.id))
+        const tagIds = new Set(loadedTags.map((tag) => tag.id))
+        const ring = refreshOpenEntries(initialRing, live, loadedItems, saveInFlightRef.current, {
+          existingFiling: (filing) => existingFiling(loadedCategories, filing),
+          filingLabel: (filing) => filingLabel(loadedCategories, filing),
+          statusExists: (id) => statusIds.has(id),
+          tagExists: (id) => tagIds.has(id),
+        })
+        if (ring !== live) live.replaceOpenItems(ring)
+      }
       setItems(loadedItems)
       setCategories(loadedCategories)
       setStatuses(loadedStatuses)
@@ -304,6 +323,7 @@ export function useSessionLifecycle(
         setActiveWorkspaceId(cachedSnapshot.activeWorkspaceId)
         // Reconcile against the cached list so the ring paints immediately…
         rehydrateOpenItems(cachedSnapshot.userId, {
+          provisional: true,
           workspaceId: cachedSnapshot.activeWorkspaceId,
           itemList: cachedSnapshot.items,
           categoryList: cachedSnapshot.categories,
@@ -324,19 +344,6 @@ export function useSessionLifecycle(
             workspaceId: cachedSnapshot.activeWorkspaceId,
           })
           if (!active || !refreshed) return
-          // …then again once the real data lands. The cached list can be up to
-          // two weeks old, so it cannot be trusted to say whether a note still
-          // exists. Reconciling is idempotent and never touches a dirty entry,
-          // so the second pass only corrects clean ones.
-          rehydrateOpenItems(cachedSnapshot.userId, {
-            workspaceId: refreshed.activeWorkspaceId,
-            itemList: refreshed.loadedItems,
-            categoryList: refreshed.loadedCategories,
-            statusList: refreshed.loadedStatuses,
-            tagList: refreshed.loadedTags,
-            pendingMerge: false,
-            force: true,
-          })
         } catch (error) {
           if (!active) return
           try {
@@ -416,6 +423,7 @@ export function useSessionLifecycle(
     setStatuses,
     setTags,
     setWorkspaces,
+    saveInFlightRef,
     setActiveWorkspaceId,
     persistOpenItemsRef,
     setUser,

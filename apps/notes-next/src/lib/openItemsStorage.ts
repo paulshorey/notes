@@ -5,8 +5,8 @@ import { newPublicUid } from "@/lib/publicUid"
 import { ITEM_KINDS, type ItemKindKey } from "@lib/db-items/contracts/item-kinds"
 import { DEFAULT_VIEW_KIND } from "@/views/registry"
 import type { ItemRecord } from "@lib/db-items"
-import { itemToFormState, type TextCaptureFormState } from "@/types/items"
-import { serializeItemDraft } from "@/lib/itemDraft"
+import type { TextCaptureFormState } from "@/types/items"
+import { acknowledgedForm, serializeItemDraft } from "@/lib/itemDraft"
 import { itemFilingLabel, type ItemFiling } from "@/lib/itemFiling"
 import {
   createEmptyOpenItemsState,
@@ -49,6 +49,9 @@ interface PersistedEntry {
   itemId: number | null
   /** Absent in snapshots written before entries carried a uid. */
   uid?: string
+  baseRevision?: number | null
+  needsReconcile?: boolean
+  conflict?: OpenItemEntry["conflict"]
   baseTimeModified: string | null
   form: TextCaptureFormState
   /** Absent in snapshots written before entries recorded their view. */
@@ -172,6 +175,9 @@ export const toSnapshot = (
     key: entry.key,
     itemId: entry.itemId,
     uid: entry.uid,
+    baseRevision: entry.baseRevision,
+    needsReconcile: entry.needsReconcile || entry.deferredCreateLookup,
+    conflict: entry.conflict,
     baseTimeModified: entry.baseTimeModified,
     form: entry.form,
     view: entry.view,
@@ -401,6 +407,51 @@ export interface ReconcileResult {
   orphanedDraftCount: number
 }
 
+export interface OpenEntryTaxonomy {
+  existingFiling?: (filing: ItemFiling) => ItemFiling
+  statusExists?: (statusId: number) => boolean
+  tagExists?: (tagId: number) => boolean
+  filingLabel?: (filing: ItemFiling) => string
+}
+
+/** Drop unavailable vocabulary choices without making a clean draft dirty. */
+export function repairOpenEntryTaxonomy(entry: OpenItemEntry, taxonomy: OpenEntryTaxonomy) {
+  if (entry.conflict || entry.needsReconcile) return entry
+  const current = {
+    categoryId: entry.form.selectedCategoryId,
+    subcategoryId: entry.form.selectedSubcategoryId,
+  }
+  const filing = taxonomy.existingFiling?.(current) ?? current
+  const statusId = entry.form.selectedStatusId
+  const validStatusId =
+    statusId !== null && taxonomy.statusExists?.(statusId) === false ? null : statusId
+  const validTagIds = entry.form.selectedTagIds.filter((id) => taxonomy.tagExists?.(id) !== false)
+  const filingChanged =
+    filing.categoryId !== current.categoryId || filing.subcategoryId !== current.subcategoryId
+  if (
+    !filingChanged &&
+    validStatusId === statusId &&
+    validTagIds.length === entry.form.selectedTagIds.length
+  )
+    return entry
+
+  const form = {
+    ...entry.form,
+    selectedCategoryId: filing.categoryId,
+    selectedSubcategoryId: filing.subcategoryId,
+    selectedStatusId: validStatusId,
+    selectedTagIds: validTagIds,
+  }
+  const wasDirty = serializeItemDraft(entry.itemId, entry.form) !== entry.savedSignature
+  return {
+    ...entry,
+    form,
+    savedSignature: wasDirty ? entry.savedSignature : serializeItemDraft(entry.itemId, form),
+    categoryInputValue:
+      filingChanged && taxonomy.filingLabel ? taxonomy.filingLabel(filing) : entry.categoryInputValue,
+  }
+}
+
 /**
  * Rebuild ring state from a snapshot against the notes that actually exist.
  *
@@ -416,18 +467,9 @@ export interface ReconcileResult {
 export const reconcileOpenItems = (
   snapshot: OpenItemsSnapshot,
   lookupItem: (itemId: number) => ItemRecord | undefined,
-  options: {
-    now?: number
-    /** The part of a category and subcategory selection that still exists. */
-    existingFiling?: (filing: ItemFiling) => ItemFiling
-    statusExists?: (statusId: number) => boolean
-    tagExists?: (tagId: number) => boolean
-  } = {},
+  options: OpenEntryTaxonomy & { provisional?: boolean; now?: number } = {},
 ): ReconcileResult => {
   const now = options.now ?? Date.now()
-  const existingFiling = options.existingFiling ?? ((filing: ItemFiling) => filing)
-  const statusExists = options.statusExists ?? (() => true)
-  const tagExists = options.tagExists ?? (() => true)
 
   const entries: OpenItemEntry[] = []
   let orphanedDraftCount = 0
@@ -439,11 +481,14 @@ export const reconcileOpenItems = (
       itemId: persisted.itemId,
       // A draft keeps the uid it may already have sent a create with.
       uid: isPublicUid(persisted.uid) ? persisted.uid : newPublicUid(),
+      baseRevision: persisted.baseRevision,
+      needsReconcile: persisted.needsReconcile,
+      conflict: persisted.conflict,
       baseTimeModified: persisted.baseTimeModified ?? null,
       form: persisted.form,
       view: isItemKindKey(persisted.view) ? persisted.view : DEFAULT_VIEW_KIND,
       savedSignature: persisted.savedSignature ?? null,
-      saveStatus: "idle",
+      saveStatus: persisted.conflict ? "error" : "idle",
       editorSessionId: 0,
       categoryInputValue: persisted.categoryInputValue ?? "",
       pendingTagLabels: persisted.pendingTagLabels ?? [],
@@ -453,16 +498,30 @@ export const reconcileOpenItems = (
       lastActivatedAt: persisted.lastActivatedAt ?? now,
     }
 
-    const dirty = serializeItemDraft(base.itemId, base.form) !== base.savedSignature
+    const dirty =
+      base.conflict ||
+      base.needsReconcile ||
+      serializeItemDraft(base.itemId, base.form) !== base.savedSignature
 
     if (base.itemId === null) {
       // A never-saved draft is worth restoring only if it has content.
-      if (!isEmptyDraft(base)) entries.push(base)
+      if (!isEmptyDraft(base) || base.needsReconcile || base.conflict) entries.push(base)
       continue
     }
 
+    if (base.conflict) {
+      entries.push(base)
+      continue
+    }
     const record = lookupItem(base.itemId)
 
+    if (
+      (options.provisional && !record) ||
+      (record && (base.baseRevision ?? 0) > (record.revision ?? 0))
+    ) {
+      entries.push(base)
+      continue
+    }
     if (!record) {
       if (!dirty) continue
 
@@ -478,6 +537,9 @@ export const reconcileOpenItems = (
         form: { ...base.form, ...timePart.empty() },
         // The item is gone; what was typed becomes a new item with its own identity.
         uid: newPublicUid(),
+        baseRevision: null,
+        needsReconcile: false,
+        conflict: null,
         baseTimeModified: null,
         savedSignature: null,
       }
@@ -497,11 +559,12 @@ export const reconcileOpenItems = (
       // Clean, so the server copy wins. Recompute the signature from the form
       // we just adopted, otherwise the entry loads dirty and autosaves the
       // server's own data straight back at it.
-      const form = itemToFormState(record)
+      const form = acknowledgedForm(record, base.form)
       entries.push({
         ...base,
         uid: record.uid,
         form,
+        baseRevision: record.revision,
         baseTimeModified: record.timeModified,
         savedSignature: serializeItemDraft(record.id, form),
         categoryInputValue: itemFilingLabel(record),
@@ -514,41 +577,9 @@ export const reconcileOpenItems = (
 
   // Repair references to categories and tags that no longer exist. Same rule:
   // this is not a user edit, so the signature moves with the form.
-  const repaired = entries.map((entry) => {
-    const filing = existingFiling({
-      categoryId: entry.form.selectedCategoryId,
-      subcategoryId: entry.form.selectedSubcategoryId,
-    })
-    const validStatusId =
-      entry.form.selectedStatusId === null || statusExists(entry.form.selectedStatusId)
-        ? entry.form.selectedStatusId
-        : null
-    const validTagIds = entry.form.selectedTagIds.filter(tagExists)
-
-    if (
-      filing.categoryId === entry.form.selectedCategoryId &&
-      filing.subcategoryId === entry.form.selectedSubcategoryId &&
-      validStatusId === entry.form.selectedStatusId &&
-      validTagIds.length === entry.form.selectedTagIds.length
-    ) {
-      return entry
-    }
-
-    const form: TextCaptureFormState = {
-      ...entry.form,
-      selectedCategoryId: filing.categoryId,
-      selectedSubcategoryId: filing.subcategoryId,
-      selectedStatusId: validStatusId,
-      selectedTagIds: validTagIds,
-    }
-    const wasDirty = serializeItemDraft(entry.itemId, entry.form) !== entry.savedSignature
-
-    return {
-      ...entry,
-      form,
-      savedSignature: wasDirty ? entry.savedSignature : serializeItemDraft(entry.itemId, form),
-    }
-  })
+  const repaired = options.provisional
+    ? entries
+    : entries.map((entry) => repairOpenEntryTaxonomy(entry, options))
 
   const keys = new Set(repaired.map((entry) => entry.key))
   const activeKey =

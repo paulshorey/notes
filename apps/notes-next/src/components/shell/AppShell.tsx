@@ -56,8 +56,7 @@ export function AppShell({ children }: { children: ReactNode }) {
     editingTag,
     embeddingMaintenancePending,
     errorMessage,
-    saveConflictItem,
-    setSaveConflictItem,
+    acceptStoredItem,
     keepEntryOverStoredItem,
     fallbackTagId,
     filingLabelFor,
@@ -211,8 +210,9 @@ export function AppShell({ children }: { children: ReactNode }) {
   return (
     <div className={styles.page}>
       <FeedbackNotifications
-        saveConflictItem={saveConflictItem}
-        onDismissConflict={() => setSaveConflictItem(null)}
+        key={activeEntry?.uid}
+        entry={activeEntry}
+        onAcceptStoredItem={acceptStoredItem}
         onKeepConflictingEdits={keepEntryOverStoredItem}
         statusMessage={statusMessage}
         errorMessage={errorMessage}

@@ -20,7 +20,7 @@ import {
   applyItemGroupResultToCategories,
   refileAfterGroupResult,
 } from "@/lib/itemGroupActions"
-import { useCallback, useRef } from "react"
+import { useCallback, useMemo, useRef } from "react"
 import { RequestError, getErrorMessage, readJson } from "@/lib/api"
 import { normalizeLabel } from "@/lib/strings"
 import { type TextCaptureFormState } from "@/types/items"
@@ -33,7 +33,8 @@ import {
 } from "@/stores/openItems"
 import { useItemsAppStore } from "@/stores/itemsAppStore"
 import { useWorkspaceStore } from "@/stores/workspaceStore"
-import { serializeItemDraft } from "@/lib/itemDraft"
+import { createSaveAttempts } from "@/lib/saveAttempts"
+import { differingItemFields, serializeItemDraft } from "@/lib/itemDraft"
 import { itemToFormState } from "@/types/items"
 import { timePart } from "@/capabilities/time/draft"
 import { filingPart } from "@/capabilities/taxonomy"
@@ -46,6 +47,7 @@ import {
 } from "@/lib/listWrites"
 import { collectSessionFlushEntries, stateWithDetachedSaves } from "@/lib/openItemsExit"
 import { isPreferencesObject } from "@/lib/userPreferences"
+import { newPublicUid } from "@/lib/publicUid"
 import { canSaveEntry } from "@/views/registry"
 import {
   type ItemFiling,
@@ -73,6 +75,7 @@ export function useTaxonomyActions(
     OpenItemEntriesOutput &
     ItemListsOutput,
 ) {
+  const timeSaveAttempts = useMemo(createSaveAttempts, [])
   // The last list write for each item, so the next one for that item waits its turn.
   const listWritesByItemRef = useRef(new Map<number, Promise<void>>())
   const latestCleanupRefreshRef = useRef(0)
@@ -601,6 +604,8 @@ export function useTaxonomyActions(
         body: JSON.stringify({
           userId: user.id,
           itemId: item.id,
+          saveId: newPublicUid(),
+          expectedRevision: item.revision,
           expectedTimeModified: item.timeModified,
           item: { workspaceId: activeWorkspaceId, ...changed },
         }),
@@ -624,6 +629,7 @@ export function useTaxonomyActions(
   ) => {
     const stored = itemToFormState(item)
     const baseline = {
+      baseRevision: item.revision,
       baseTimeModified: item.timeModified,
       savedSignature: serializeItemDraft(item.id, stored),
     }
@@ -1074,23 +1080,43 @@ export function useTaxonomyActions(
           : values.description
       if (stored?.statusId != null && description.trim() === "")
         throw new Error("A task needs text. Remove its status before clearing the text.")
-      const body = JSON.stringify({
-        userId,
-        ...(current ? { itemId: current.id, expectedTimeModified: current.timeModified } : {}),
-        item: {
-          ...(current ? {} : { uid: values.uid }),
-          workspaceId,
-          categoryId,
-          subcategoryId: keepsFiling ? stored.subcategoryId : (values.subcategoryId ?? null),
-          statusId: stored?.statusId ?? null,
-          tagIds: stored?.tagIds ?? [],
-          description,
-          timeStart: values.timeStart,
-          timeEnd: values.timeEnd,
-          timeDue: current?.timeDue ?? null,
-          timeRemind: current?.timeRemind ?? null,
-        },
-      })
+      const itemFields = {
+        categoryId,
+        subcategoryId: keepsFiling ? stored.subcategoryId : (values.subcategoryId ?? null),
+        description,
+        timeStart: values.timeStart,
+        timeEnd: values.timeEnd,
+      }
+      const change = current
+        ? Object.fromEntries(
+            differingItemFields(itemFields, current).map((field) => [
+              field,
+              itemFields[field as keyof typeof itemFields],
+            ]),
+          )
+        : { ...itemFields, uid: values.uid }
+      if (current && !Object.keys(change).length) return current
+      if (current && ("timeStart" in change || "timeEnd" in change))
+        Object.assign(change, { timeStart: values.timeStart, timeEnd: values.timeEnd })
+      if (current && ("categoryId" in change || "subcategoryId" in change))
+        Object.assign(change, { categoryId, subcategoryId: itemFields.subcategoryId })
+      const operation = {
+        ...(current
+          ? {
+              itemId: current.id,
+              expectedRevision: current.revision,
+              expectedTimeModified: current.timeModified,
+            }
+          : {}),
+        item: { workspaceId, ...change },
+      }
+      const journalKey = `notes-time-save:${userId}:${workspaceId}:${values.uid}`
+      const saveId = timeSaveAttempts.begin(
+        journalKey,
+        current ? "PATCH" : "POST",
+        operation,
+      )
+      const body = JSON.stringify({ userId, ...operation, saveId })
       const response = await fetch("/api/items", {
         method: current ? "PATCH" : "POST",
         headers: { "Content-Type": "application/json" },
@@ -1102,7 +1128,18 @@ export function useTaxonomyActions(
       const data = await readJson<{ item: ItemRecord }>(response)
       // A repeated create answers 200 with the item an earlier attempt stored and writes
       // nothing, so this attempt's values are sent to that item.
-      if (!current && response.status === 200) return send(data.item)
+      if (
+        !current &&
+        response.status === 200 &&
+        differingItemFields(itemFields, data.item).length
+      ) {
+        if (!timeSaveAttempts.owns(journalKey, data.item.lastSaveId))
+          throw new Error(
+            "This time block has a newer saved version. Open it to compare before saving.",
+          )
+        return send(data.item)
+      }
+      timeSaveAttempts.clear(journalKey)
       mergeSavedItem(userId, data.item)
       // An open entry edited since it was read keeps those edits and takes the block
       // and the filing this write stored, with the stored item as its new baseline.
@@ -1116,6 +1153,7 @@ export function useTaxonomyActions(
             ...timePart.fromItem(data.item),
             ...filingPart.fromItem(data.item),
           },
+          baseRevision: data.item.revision,
           baseTimeModified: data.item.timeModified,
           savedSignature: serializeItemDraft(data.item.id, itemToFormState(data.item)),
           categoryInputValue: itemFilingLabel(data.item),

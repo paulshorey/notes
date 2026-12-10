@@ -158,12 +158,13 @@ Updates and individual deletes can supply `expectedRevision` or `expectedTimeMod
 The service checks each supplied precondition under the row lock and answers a stale
 write with `409 item_changed` and the current item.
 
-Editor autosaves, detached saves, and exit requests carry the version the user edited.
-A detached draft retains that version when reopened. If a stored draft has only a saved
-signature, the foreground save checks it against the stored item before writing.
-A matching version conflict can continue from a known local write. An unrelated edit
-stays available for comparison, and choosing the local draft saves against the version
-displayed in the notice. List actions send the fields they change without a version.
+The editor persists its draft before dispatch and keeps recent save IDs in the tab's
+session storage. A duplicate create or stale update can acknowledge edits that the
+stored item already satisfies. To write further changes it must recognize the
+current save ID and use that item's revision. Text remains as typed in the editor.
+Updates name the edited fields. A conflicting item retains its draft and pauses
+automatic writes until the user chooses the saved version or confirms their edits.
+A dirty snapshot without revision evidence requires the same comparison.
 
 ## Embeddings
 

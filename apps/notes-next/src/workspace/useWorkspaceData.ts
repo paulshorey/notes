@@ -211,6 +211,8 @@ export function useWorkspaceData(ctx: WorkspaceStateOutput & ResultsColumnLayout
     (userId: number, item: ItemRecord) => {
       if (activeWorkspaceIdRef.current !== item.workspaceId) return
       setItems((prev) => {
+        if (prev.some((existing) => existing.id === item.id && existing.revision > item.revision))
+          return prev
         const next = [...prev.filter((existing) => existing.id !== item.id), item]
         updateItemsCacheList(userId, item.workspaceId, "items", next)
         return next
@@ -219,7 +221,11 @@ export function useWorkspaceData(ctx: WorkspaceStateOutput & ResultsColumnLayout
       // an already-listed note would otherwise leave stale text in the results.
       setSearchResults((prev) =>
         prev.some((result) => result.item.id === item.id)
-          ? prev.map((result) => (result.item.id === item.id ? { ...result, item } : result))
+          ? prev.map((result) =>
+              result.item.id === item.id && !(result.item.revision > item.revision)
+                ? { ...result, item }
+                : result,
+            )
           : prev,
       )
     },
