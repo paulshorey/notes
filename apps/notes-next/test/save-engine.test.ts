@@ -1,7 +1,11 @@
 import assert from "node:assert/strict"
 import test from "node:test"
 import type { ItemRecord } from "@lib/db-items"
-import { applyTaxonomyToOpenOrDetached } from "../src/lib/detachedTaxonomy"
+import {
+  applyTaxonomyToOpenOrDetached,
+  incrementPendingTaxonomy,
+  releasePendingTaxonomy,
+} from "../src/lib/detachedTaxonomy"
 import { createSaveAttempts } from "../src/lib/saveAttempts"
 import { createSaveEngine, openItemWithDetachedSave } from "../src/lib/saveEngine"
 import {
@@ -63,7 +67,7 @@ function setup(item: ItemRecord | null = original) {
       itemId?: number
       expectedRevision?: number
       saveId?: string
-      item: { description: string; uid?: string; tagIds?: number[] }
+      item: { description?: string; uid?: string; tagIds?: number[]; categoryId?: number | null }
     }
   }[] = []
   const notices: { uid: string | null; text: string | null; error: string | null } = {
@@ -72,6 +76,8 @@ function setup(item: ItemRecord | null = original) {
     error: null,
   }
   const detachedSaves = new Map<string, DetachedSave>()
+  const directWrites = new Set<Promise<boolean>>()
+  const pendingTaxonomyByUid = new Map<string, number>()
   const saveInFlight = new Map<string, Promise<void>>()
   const queuedAutosaveKeys = new Set<string>()
   const exitKeys = new Set<string>()
@@ -106,11 +112,12 @@ function setup(item: ItemRecord | null = original) {
     getUser: () => ({ id: 1 }),
     getWorkspaceId: () => original.workspaceId,
     isGroupDialogOpen: () => false,
-    directWrites: new Set(),
+    directWrites,
     groupDeferredSaveKeys: new Set(),
     exitKeepaliveKeys: exitKeys,
     attempts: createSaveAttempts(),
     failedSignatures: new Map(),
+    hasPendingTaxonomy: (uid) => (pendingTaxonomyByUid.get(uid) ?? 0) > 0,
     persistOpenItems: () => {},
     finishViewClaim: () => {},
     mergeSavedItem: (_, item) => {
@@ -135,6 +142,8 @@ function setup(item: ItemRecord | null = original) {
     requests,
     notices,
     detachedSaves,
+    directWrites,
+    pendingTaxonomyByUid,
     getOpenItems: () => ring.openItems,
     patchEntry: (
       key: string,
@@ -775,50 +784,192 @@ test("a closed card's detached conflict can be resolved while closed and clears 
   assert.equal(await h.engine.flushAllPendingSaves(), true)
 })
 
-test("closing a card while a new tag is still being created still saves that tag onto the item", async () => {
+test("flushing before a pending tag request completes awaits the tag, saves it, and handles failure/retry and duplicate cards", async () => {
   const h = setup()
-  const key = h.active().key
-  const captured = h.active()
-
-  // Simulate user typing a new tag label and clicking close before POST /api/tags returns.
-  h.patchEntry(key, { pendingTagLabels: ["urgent"] })
-  const closedKey = h.close()
-  assert.equal(h.entry(closedKey), undefined)
-  assert.ok(h.detachedSaves.has(closedKey), "closing with pendingTagLabels detaches the entry")
-
-  // Tag creation completes after the card is closed.
-  const taggedItem: ItemRecord = {
-    ...revision("original", 2),
-    tags: [{ id: 42, label: "urgent" }],
+  const secondItem: ItemRecord = {
+    ...original,
+    id: 18,
+    uid: "00000000-0000-4000-8000-000000000018",
+    description: "second note",
   }
-  h.replies.push(saved(taggedItem))
-  applyTaxonomyToOpenOrDetached(
-    {
-      getOpenItems: h.getOpenItems,
-      detachedSaves: h.detachedSaves,
-      patchEntry: h.patchEntry,
-      persistOpenItems: () => {},
-      saveEntry: h.engine.saveEntry,
-    },
-    closedKey,
-    captured,
-    (entry) => ({
-      pendingTagLabels: [],
-      form: { ...entry.form, selectedTagIds: [42] },
-    }),
-    (record) => ({
-      ...record,
-      pendingTagLabels: [],
-      form: { ...record.form, selectedTagIds: [42] },
-    }),
+  h.openExisting(secondItem)
+  const card2 = h.active()
+  const card1 = h.entry("note:17")!
+
+  const deps = {
+    getOpenItems: h.getOpenItems,
+    detachedSaves: h.detachedSaves,
+    pendingTaxonomyByUid: h.pendingTaxonomyByUid,
+    patchEntry: h.patchEntry,
+    persistOpenItems: () => {},
+    saveEntry: h.engine.saveEntry,
+  }
+
+  // Both cards request the same new tag "urgent", then card 1 closes before the tag POST returns.
+  h.patchEntry(card1.key, { pendingTagLabels: ["urgent"] })
+  h.patchEntry(card2.key, { pendingTagLabels: ["urgent"] })
+  incrementPendingTaxonomy(h.pendingTaxonomyByUid, card1.uid)
+  incrementPendingTaxonomy(h.pendingTaxonomyByUid, card2.uid)
+
+  h.focus(card1.key)
+  const closedKey = h.close()
+  assert.ok(h.detachedSaves.has(closedKey), "closing with pending tag detaches card 1")
+
+  let resolveTag!: (tagId: number | null) => void
+  const sharedTagRequest = new Promise<number | null>((resolve) => {
+    resolveTag = resolve
+  })
+
+  const trackFor = (targetKey: string, targetUid: string) => {
+    const run = (async () => {
+      try {
+        const tagId = await sharedTagRequest
+        applyTaxonomyToOpenOrDetached(
+          deps,
+          targetKey,
+          targetUid,
+          (entry) => ({
+            pendingTagLabels: [],
+            ...(tagId !== null
+              ? { form: { ...entry.form, selectedTagIds: [...entry.form.selectedTagIds, tagId] } }
+              : {}),
+          }),
+          (record) => ({
+            ...record,
+            pendingTagLabels: [],
+            ...(tagId !== null
+              ? { form: { ...record.form, selectedTagIds: [...record.form.selectedTagIds, tagId] } }
+              : {}),
+          }),
+        )
+        return tagId !== null
+      } finally {
+        releasePendingTaxonomy(deps, targetKey, targetUid)
+      }
+    })()
+    h.directWrites.add(run)
+    void run.finally(() => h.directWrites.delete(run))
+    return run
+  }
+
+  trackFor(closedKey, card1.uid)
+  trackFor(card2.key, card2.uid)
+
+  // Flush starts BEFORE the tag request completes (must await directWrites rather than spinning).
+  const firstFlush = h.engine.flushAllPendingSaves()
+  // First attempt fails: flush returns false, pending labels clear, clean detached card drops.
+  resolveTag(null)
+  assert.equal(await firstFlush, false)
+  assert.equal(h.detachedSaves.has(closedKey), false)
+  assert.deepEqual(h.entry(card2.key)?.pendingTagLabels, [])
+
+  // Retry succeeds on both a closed card and an open card sharing the same tag label.
+  h.openExisting(original)
+  h.patchEntry(card1.key, { pendingTagLabels: ["urgent"] })
+  h.patchEntry(card2.key, { pendingTagLabels: ["urgent"] })
+  incrementPendingTaxonomy(h.pendingTaxonomyByUid, card1.uid)
+  incrementPendingTaxonomy(h.pendingTaxonomyByUid, card2.uid)
+  h.focus(card1.key)
+  h.close()
+
+  let resolveRetry!: (tagId: number | null) => void
+  const retryTagRequest = new Promise<number | null>((resolve) => {
+    resolveRetry = resolve
+  })
+  const trackRetry = (targetKey: string, targetUid: string) => {
+    const run = (async () => {
+      try {
+        const tagId = await retryTagRequest
+        applyTaxonomyToOpenOrDetached(
+          deps,
+          targetKey,
+          targetUid,
+          (entry) => ({
+            pendingTagLabels: [],
+            ...(tagId !== null
+              ? { form: { ...entry.form, selectedTagIds: [...entry.form.selectedTagIds, tagId] } }
+              : {}),
+          }),
+          (record) => ({
+            ...record,
+            pendingTagLabels: [],
+            ...(tagId !== null
+              ? { form: { ...record.form, selectedTagIds: [...record.form.selectedTagIds, tagId] } }
+              : {}),
+          }),
+        )
+        return tagId !== null
+      } finally {
+        releasePendingTaxonomy(deps, targetKey, targetUid)
+      }
+    })()
+    h.directWrites.add(run)
+    void run.finally(() => h.directWrites.delete(run))
+    return run
+  }
+  trackRetry(closedKey, card1.uid)
+  trackRetry(card2.key, card2.uid)
+
+  const tagged1: ItemRecord = { ...revision("original", 2), tags: [{ id: 42, label: "urgent" }] }
+  const tagged2: ItemRecord = { ...secondItem, revision: 2, tags: [{ id: 42, label: "urgent" }] }
+  h.replies.push(saved(tagged1), saved(tagged2))
+
+  const secondFlush = h.engine.flushAllPendingSaves()
+  resolveRetry(42)
+  assert.equal(await secondFlush, true)
+  assert.equal(h.detachedSaves.has(closedKey), false)
+  assert.deepEqual(h.entry(card2.key)?.form.selectedTagIds, [42])
+  assert.deepEqual(
+    h.requests.map((r) => r.body.item.tagIds),
+    [[42], [42]],
   )
+})
+
+test("a late category reply after undoing edits and closing saves only the category and keeps undone text out", async () => {
+  const h = setup()
+  const uid = h.active().uid
+  const deps = {
+    getOpenItems: h.getOpenItems,
+    detachedSaves: h.detachedSaves,
+    pendingTaxonomyByUid: h.pendingTaxonomyByUid,
+    patchEntry: h.patchEntry,
+    persistOpenItems: () => {},
+    saveEntry: h.engine.saveEntry,
+  }
+
+  // Saved text is "original" (A). User types "temporary B", starts category creation, undoes back to "original", then closes.
+  h.edit("temporary B")
+  incrementPendingTaxonomy(h.pendingTaxonomyByUid, uid)
+  h.edit("original")
+  const closedKey = h.close()
+  assert.ok(h.detachedSaves.has(closedKey))
+  assert.equal(h.detachedSaves.get(closedKey)?.form.description, "original")
+
+  // Category creation finishes after close: outgoing PATCH must include only categoryId, never "temporary B".
+  const categorized: ItemRecord = {
+    ...revision("original", 2),
+    category: { id: 9, label: "work" },
+  }
+  h.replies.push(saved(categorized))
+  applyTaxonomyToOpenOrDetached(
+    deps,
+    closedKey,
+    uid,
+    (entry) => ({ form: { ...entry.form, selectedCategoryId: 9 } }),
+    (record) => ({ ...record, form: { ...record.form, selectedCategoryId: 9 } }),
+  )
+  releasePendingTaxonomy(deps, closedKey, uid)
 
   assert.equal(await h.engine.flushAllPendingSaves(), true)
-  assert.deepEqual(h.requests[0]?.body.item.tagIds, [42])
+  assert.equal(h.requests.length, 1)
+  assert.equal(h.requests[0]?.method, "PATCH")
+  assert.equal(h.requests[0]?.body.item.categoryId, 9)
+  assert.equal("description" in h.requests[0]!.body.item, false)
+  assert.equal(h.cached()?.description, "original")
   assert.equal(h.detachedSaves.has(closedKey), false)
 })
 
-test("clearing the lone draft while its POST is pending keeps it closable into a fresh isolated draft", async () => {
+test("clearing the lone draft while its POST is pending keeps it closable, isolates the fresh draft, and retries failed DELETE", async () => {
   const h = setup(null)
   const firstKey = h.active().key
   const firstUid = h.active().uid
@@ -840,10 +991,29 @@ test("clearing the lone draft while its POST is pending keeps it closable into a
   assert.notEqual(fresh.uid, firstUid)
   assert.equal(isEmptyDraft(fresh), true)
 
-  // The delayed reply lands on the detached record (and deletes the cleared item) without affecting the fresh draft.
+  // Queue a failed reply for the automatic follow-up DELETE triggered after POST 201 lands.
   const created = { ...original, id: 77, uid: firstUid, description: "pending create", revision: 1 }
+  h.replies.push(failed())
   releaseCreate(saved(created, 201))
   assert.equal(await saving, true)
+
+  // Flush observes the failed follow-up DELETE (or retries it) and keeps the detached record until acknowledged.
+  h.replies.push(failed())
+  assert.equal(await h.engine.flushAllPendingSaves(), false)
+  const failedDelete = h.requests.find((request) => request.method === "DELETE")
+  assert.ok(failedDelete)
+  assert.equal(failedDelete.body.itemId, 77)
+  assert.equal(failedDelete.body.expectedRevision, 1)
+  assert.ok(h.detachedSaves.has(firstKey), "detached record stays pending after failed DELETE")
+
+  // Retrying DELETE succeeds, clears the detached record, and leaves the fresh draft isolated.
+  h.replies.push(Response.json({ deleted: true }, { status: 200 }))
+  assert.equal(await h.engine.flushAllPendingSaves(), true)
+  const lastDelete = h.requests[h.requests.length - 1]
+  assert.equal(lastDelete?.method, "DELETE")
+  assert.equal(lastDelete?.body.itemId, 77)
+  assert.equal(lastDelete?.body.expectedRevision, 1)
+  assert.equal(h.detachedSaves.has(firstKey), false)
   assert.equal(h.active().key, fresh.key)
   assert.equal(h.active().itemId, null)
   assert.equal(h.active().form.description, "")

@@ -39,6 +39,7 @@ interface SaveDependencies {
   exitKeepaliveKeys: Set<OpenItemKey>
   attempts: ReturnType<typeof createSaveAttempts>
   failedSignatures: Map<OpenItemKey, string>
+  hasPendingTaxonomy?: (uid: string) => boolean
   patchEntry: PatchEntry
   persistOpenItems: () => void
   finishViewClaim: (key: OpenItemKey) => void
@@ -97,6 +98,7 @@ export function createSaveEngine({
   exitKeepaliveKeys,
   attempts,
   failedSignatures,
+  hasPendingTaxonomy = () => false,
   patchEntry,
   persistOpenItems,
   finishViewClaim,
@@ -107,21 +109,20 @@ export function createSaveEngine({
   setStatusMessage,
 }: SaveDependencies) {
   const getEntry = (key: OpenItemKey) => getOpenItems().find((entry) => entry.key === key)
+  const hasPendingDetachedTaxonomy = (record: Pick<DetachedSave, "uid" | "pendingTagLabels">) =>
+    Boolean(record.pendingTagLabels?.length) || hasPendingTaxonomy(record.uid)
 
   function detachRemovedEntries(removed: OpenItemEntry[]) {
     let captured = false
     for (const entry of removed) {
       // An earlier request may still replace what currently looks clean, or create
       // the item after the user has cleared the draft.
-      if (
-        !entry.deferredCreateLookup &&
-        !entry.needsReconcile &&
-        !entry.conflict &&
-        entry.pendingTagLabels.length === 0 &&
-        !saveInFlight.has(entry.key) &&
-        !(isEntryDirty(entry) && canSaveEntry(entry))
-      )
-        continue
+      const hasPendingTax = hasPendingDetachedTaxonomy(entry)
+      const needsWrite =
+        entry.needsReconcile ||
+        saveInFlight.has(entry.key) ||
+        (isEntryDirty(entry) && canSaveEntry(entry))
+      if (!entry.deferredCreateLookup && !entry.conflict && !hasPendingTax && !needsWrite) continue
       captured = true
 
       detachedSaves.set(entry.key, {
@@ -137,11 +138,7 @@ export function createSaveEngine({
         uid: entry.uid,
         pendingTagLabels: [...entry.pendingTagLabels],
       })
-      if (
-        !entry.deferredCreateLookup &&
-        !entry.conflict &&
-        (entry.needsReconcile || saveInFlight.has(entry.key) || (isEntryDirty(entry) && canSaveEntry(entry)))
-      ) {
+      if (!entry.deferredCreateLookup && !entry.conflict && needsWrite) {
         void saveEntry(entry.key, "detached")
       }
     }
@@ -201,7 +198,7 @@ export function createSaveEngine({
       (!source.needsReconcile && draftSignature === source.savedSignature) ||
       (action === null && !source.needsReconcile)
     ) {
-      if (detached && !detached.pendingTagLabels?.length) forgetDetachedSave(key, detached)
+      if (detached && !hasPendingDetachedTaxonomy(detached)) forgetDetachedSave(key, detached)
       return draftSignature === source.savedSignature || mode !== "autosave"
     }
 
@@ -211,7 +208,7 @@ export function createSaveEngine({
       source.baseRevision != null &&
       !Object.keys(editedItemFields(formSnapshot, source.savedSignature)).length
     ) {
-      if (detached && !detached.pendingTagLabels?.length) forgetDetachedSave(key, detached)
+      if (detached && !hasPendingDetachedTaxonomy(detached)) forgetDetachedSave(key, detached)
       else if (!detached) patchEntry(key, { savedSignature: draftSignature, saveStatus: "saved" })
       persistOpenItems()
       return true
@@ -454,7 +451,7 @@ export function createSaveEngine({
         if (
           remaining &&
           !remaining.deferredCreateLookup &&
-          !remaining.pendingTagLabels?.length &&
+          !hasPendingDetachedTaxonomy(remaining) &&
           (remaining.savedSignature === serializeItemDraft(remaining.itemId, remaining.form) ||
             !canSaveEntry(remaining))
         )
@@ -491,7 +488,16 @@ export function createSaveEngine({
     while (getUser()?.id === userId && getWorkspaceId() === workspaceId) {
       const entries = collectSessionFlushEntries(getOpenItems(), isEntryDirty, canSaveEntry)
       const keys = new Set(saveInFlight.keys())
-      for (const [key, draft] of detachedSaves) if (!draft.deferredCreateLookup) keys.add(key)
+      for (const [key, draft] of detachedSaves) {
+        if (draft.deferredCreateLookup) continue
+        if (
+          draft.needsReconcile ||
+          draft.conflict ||
+          (isEntryDirty({ ...draft, key } as OpenItemEntry) && canSaveEntry(draft))
+        ) {
+          keys.add(key)
+        }
+      }
       for (const entry of entries) {
         if (entry.itemId === null || !wasItemDeletedByUser(entry.itemId)) keys.add(entry.key)
       }

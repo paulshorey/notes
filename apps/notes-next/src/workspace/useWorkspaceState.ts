@@ -235,7 +235,9 @@ export function useWorkspaceState() {
   // the tab is visible again.
   const exitKeepaliveKeysRef = useRef(new Set<OpenItemKey>())
 
-  const creatingTagLabelsRef = useRef(new Set<string>())
+  const creatingTagLabelsRef = useRef(new Map<string, Promise<TagRecord | null>>())
+
+  const pendingTaxonomyByUidRef = useRef(new Map<string, number>())
 
   const preferenceSavesInFlightRef = useRef(new Set<Promise<void>>())
 
@@ -414,6 +416,7 @@ export function useWorkspaceState() {
     saveEntryRef,
     exitKeepaliveKeysRef,
     creatingTagLabelsRef,
+    pendingTaxonomyByUidRef,
     preferenceSavesInFlightRef,
     lastSavedPreferencesRef,
     preferenceSaveRequestIdRef,

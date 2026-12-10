@@ -53,3 +53,23 @@ test("scrollCardIntoView ignores a fading match highlight when selection is not 
   assert.equal(scrolled, true)
   assert.deepEqual(calls, [{ behavior: "auto", block: "start" }])
 })
+
+test("two successive searches on the same card fall back to card scroll once the stale literal highlight clears", () => {
+  let hasRevealMatch = true
+  const calls: ScrollIntoViewOptions[] = []
+  const card: ScrollableCardElement = {
+    querySelector: (selector) => (selector === ".cm-initialRevealMatch" && hasRevealMatch ? {} : null),
+    scrollIntoView: (options) => {
+      calls.push(options)
+    },
+  }
+
+  // First search has a literal match: CodeMirror owns scrolling.
+  assert.equal(scrollCardIntoView(card, { behavior: "smooth", respectRevealMatch: true }), false)
+  assert.equal(calls.length, 0)
+
+  // Second search is semantic-only: revealInitialMatch clears the stale highlight before the stack checks.
+  hasRevealMatch = false
+  assert.equal(scrollCardIntoView(card, { behavior: "smooth", respectRevealMatch: true }), true)
+  assert.deepEqual(calls, [{ behavior: "smooth", block: "start" }])
+})
