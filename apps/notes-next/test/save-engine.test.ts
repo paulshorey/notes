@@ -3395,9 +3395,9 @@ test("a lost tag-delete reply on a separate same-label lineage prevents recreati
   assert.deepEqual(h.cached()?.tags, [])
 })
 
-test("a slow recovery tag lookup preserves a completed local tag rename in the shared picker", async () => {
+test("a slow recovery tag lookup preserves a completed local tag rename in the shared picker and does not match the renamed tag by its old label", async () => {
   const tracker = createTagRecoveryTracker()
-  tracker.recordCreated(1, original.workspaceId, { id: 42, label: "pruned" })
+  tracker.recordCreated(1, original.workspaceId, { id: 42, label: "urgent" })
   const urgentBefore: TagRecord = {
     id: 70,
     workspaceId: original.workspaceId,
@@ -3408,28 +3408,54 @@ test("a slow recovery tag lookup preserves a completed local tag rename in the s
   let sharedTags: TagRecord[] = [urgentBefore]
   let releaseLookup!: (tags: TagRecord[]) => void
 
-  const recoveryPromise = recoverPrunedTagIds([42], {
-    userId: 1,
-    workspaceId: original.workspaceId,
-    tracker,
-    isSameScope: () => true,
-    getTags: () => sharedTags,
-    fetchLiveTags: () =>
-      new Promise<TagRecord[]>((resolve) => {
-        releaseLookup = resolve
+  const h = setup(original, {
+    recoverPrunedTagIds: (tagIds) =>
+      recoverPrunedTagIds(tagIds, {
+        userId: 1,
+        workspaceId: original.workspaceId,
+        tracker,
+        isSameScope: () => true,
+        getTags: () => sharedTags,
+        fetchLiveTags: () =>
+          new Promise<TagRecord[]>((resolve) => {
+            releaseLookup = resolve
+          }),
+        setTags: (next) => {
+          sharedTags = next
+        },
+        createTag: async (label) => {
+          const recreated: TagRecord = {
+            id: 99,
+            workspaceId: original.workspaceId,
+            label,
+            itemCount: 0,
+            lastUsedAt: null,
+          }
+          sharedTags = [...sharedTags, recreated]
+          return recreated
+        },
       }),
-    setTags: (next) => {
-      sharedTags = next
-    },
-    createTag: async (label) => ({
-      id: 99,
-      workspaceId: original.workspaceId,
-      label,
-      itemCount: 0,
-      lastUsedAt: null,
-    }),
   })
 
+  h.patchEntry(h.active().key, (entry) => ({
+    form: { ...entry.form, description: "saved with real urgent", selectedTagIds: [42] },
+  }))
+  h.replies.push(
+    Response.json(
+      { error: "One or more tag ids were not found for this workspace." },
+      { status: 400 },
+    ),
+  )
+  h.replies.push(
+    saved({
+      ...original,
+      description: "saved with real urgent",
+      revision: 2,
+      tags: [{ id: 99, label: "urgent" }],
+    }),
+  )
+  h.close()
+  const flushPromise = h.engine.flushAllPendingSaves()
   await new Promise((resolve) => setTimeout(resolve, 0))
   assert.ok(releaseLookup)
 
@@ -3438,12 +3464,18 @@ test("a slow recovery tag lookup preserves a completed local tag rename in the s
   sharedTags = [renamedToday]
   tracker.recordRenamed(renamedToday)
 
-  // Older lookup arrives with stale label "urgent" for id 70.
+  // Older lookup arrives with stale label "urgent" for id 70: picker keeps "today",
+  // and recovery recreates "urgent" (99) instead of attaching renamed tag 70 ("today").
   releaseLookup([urgentBefore])
-  await recoveryPromise
+  assert.equal(await flushPromise, true)
   assert.equal(
     sharedTags.find((tag) => tag.id === 70)?.label,
     "today",
     "slow tag lookup must not roll back a completed local rename",
+  )
+  assert.deepEqual(
+    h.requests[1]?.body.item.tagIds,
+    [99],
+    "retry PATCH must attach recreated 'urgent' (99), not renamed tag 70 ('today')",
   )
 })

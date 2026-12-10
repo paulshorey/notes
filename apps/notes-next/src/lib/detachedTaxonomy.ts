@@ -557,9 +557,11 @@ export async function recoverPrunedTagIds(
   const mergedTags = mergeStartupTags(beforeTags, deps.getTags(), filteredFreshTags)
   deps.setTags(mergedTags)
 
-  const liveById = new Map(filteredFreshTags.map((tag) => [tag.id, tag]))
+  const serverIds = new Set(filteredFreshTags.map((tag) => tag.id))
+  const reconciledServerTags = mergedTags.filter((tag) => serverIds.has(tag.id))
+  const liveById = new Map(reconciledServerTags.map((tag) => [tag.id, tag]))
   const liveByNormalized = new Map(
-    filteredFreshTags.map((tag) => [normalizeLabel(tag.label), tag]),
+    reconciledServerTags.map((tag) => [normalizeLabel(tag.label), tag]),
   )
   const replacements = new Map<number, number>()
   const removedIds = new Set<number>()
