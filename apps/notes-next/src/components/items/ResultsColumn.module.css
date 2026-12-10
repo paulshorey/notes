@@ -399,10 +399,12 @@
   }
 
   .resultsColumn {
+    box-sizing: border-box;
     width: 100% !important;
     max-width: none !important;
     flex: 1 1 0 !important;
     padding-bottom: env(safe-area-inset-bottom, 0px);
+    padding-left: 10px;
     transition: none;
   }
 
@@ -435,8 +437,8 @@
   }
 
   .resultsColumn {
-    box-sizing: border-box;
-    padding: 0 0 0 10px;
+    --notes-sidebar-row-overlap: 6px;
+    padding-bottom: 0;
     background: transparent;
   }
 
@@ -452,8 +454,11 @@
   }
 
   .itemResults {
+    /* Let the action row move up without clipping its buttons at the scroll edge. */
+    margin-block-start: calc(-1 * var(--notes-sidebar-row-overlap));
     overflow-y: auto;
     overscroll-behavior: contain;
+    padding-block-start: var(--notes-sidebar-row-overlap);
     padding-block-end: env(safe-area-inset-bottom, 0px);
   }
 
