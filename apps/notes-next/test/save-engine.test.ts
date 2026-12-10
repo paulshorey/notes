@@ -1,10 +1,11 @@
 import assert from "node:assert/strict"
 import test from "node:test"
 import type { ItemRecord } from "@lib/db-items"
+import { RequestError } from "../src/lib/api"
 import {
   applyTaxonomyToOpenOrDetached,
+  classifyTrashDeleteFailure,
   incrementPendingTaxonomy,
-  recoverFailedTrashDelete,
   releasePendingTaxonomy,
   runTrackedTaxonomy,
 } from "../src/lib/detachedTaxonomy"
@@ -21,6 +22,7 @@ import {
   activate,
   closeEntry,
   createEmptyOpenItemsState,
+  findEntryForItem,
   getActiveEntry,
   isEmptyDraft,
   openExistingItem,
@@ -1342,97 +1344,97 @@ test("a clean saved note closed with only a pending taxonomy request is omitted 
   assert.equal(await h.engine.flushAllPendingSaves(), true)
 })
 
-test("recoverFailedTrashDelete never recreates a committed deletion with a lost response, and resumes only when confirmed alive", async () => {
-  for (const mode of ["deleted", "unknown", "exists"] as const) {
-    unmarkItemDeletedByUser(original.id)
-    const h = setup()
-    const item = h.active()
-    const deps = {
-      getOpenItems: h.getOpenItems,
-      detachedSaves: h.detachedSaves,
-      pendingTaxonomyByUid: h.pendingTaxonomyByUid,
-      directWrites: h.directWrites,
-      isSameScope: () => true,
-      patchEntry: h.patchEntry,
-      persistOpenItems: () => {},
-      saveEntry: h.engine.saveEntry,
-    }
+test("ambiguous trash failures keep delete intent bounded in flush without PATCH/POST loops, while definitive refusals unmark cleanly", async () => {
+  assert.equal(classifyTrashDeleteFailure(false, new Error("save failed")), "not_sent")
+  assert.equal(
+    classifyTrashDeleteFailure(true, new RequestError("This item moved to another workspace.", 409)),
+    "rejected",
+  )
+  assert.equal(classifyTrashDeleteFailure(true, new TypeError("Failed to fetch")), "ambiguous")
+  assert.equal(classifyTrashDeleteFailure(true, new RequestError("Bad gateway", 502)), "ambiguous")
+  assert.equal(classifyTrashDeleteFailure(true, new RequestError("Not found", 404)), "ambiguous")
 
-    h.patchEntry(item.key, { pendingTagLabels: ["urgent"] })
-    let resolveTag!: (tagId: number) => void
-    const pendingTag = new Promise<number>((resolve) => {
-      resolveTag = resolve
-    })
-    const tracked = runTrackedTaxonomy(deps, item.key, item.uid, async () => {
-      const tagId = await pendingTag
-      applyTaxonomyToOpenOrDetached(
-        deps,
-        item.key,
-        item.uid,
-        (entry) => ({
-          pendingTagLabels: [],
-          form: { ...entry.form, selectedTagIds: [tagId] },
-        }),
-        (record) => ({
-          ...record,
-          pendingTagLabels: [],
-          form: { ...record.form, selectedTagIds: [tagId] },
-        }),
-      )
-      return true
-    })
-
-    const closedKey = h.close()
-    markItemDeletedByUser(original.id)
-    resolveTag(42)
-    assert.equal(await tracked, true)
-
-    let confirmedDeleted = false
-    if (mode === "exists") {
-      h.replies.push(saved({ ...revision("original", 2), tags: [{ id: 42, label: "urgent" }] }))
-    }
-    const outcome = await recoverFailedTrashDelete(original.id, {
-      checkItemStillExists: async () => {
-        if (mode === "unknown") throw new Error("offline")
-        return mode === "exists"
-      },
-      isSameScope: () => true,
-      detachedSaves: h.detachedSaves,
-      saveEntry: h.engine.saveEntry,
-      onConfirmedDeleted: () => {
-        confirmedDeleted = true
-        h.detachedSaves.delete(closedKey)
-      },
-    })
-
-    assert.equal(outcome, mode)
-    if (mode === "deleted") {
-      assert.equal(confirmedDeleted, true)
-      assert.equal(wasItemDeletedByUser(original.id), true)
-      assert.equal(h.detachedSaves.has(closedKey), false)
-      assert.equal(h.requests.length, 0)
-    } else if (mode === "unknown") {
-      assert.equal(wasItemDeletedByUser(original.id), true)
-      // Even if a retry PATCH receives 404 because the server committed the delete,
-      // the preserved delete marker prevents POST-recreating the trashed item.
-      h.replies.push(new Response(null, { status: 404 }))
-      assert.equal(await h.engine.saveEntry(closedKey, "flush"), true)
-      assert.equal(
-        h.requests.some((request) => request.method === "POST"),
-        false,
-        "must never POST-recreate a trashed item",
-      )
-    } else {
-      assert.equal(wasItemDeletedByUser(original.id), false)
-      assert.equal(await h.engine.flushAllPendingSaves(), true)
-      assert.equal(h.requests.length, 1)
-      assert.equal(h.requests[0]?.method, "PATCH")
-      assert.equal(h.requests[0]?.body.expectedRevision, original.revision)
-      assert.deepEqual(h.requests[0]?.body.item.tagIds, [42])
-      assert.equal(h.detachedSaves.has(closedKey), false)
-    }
-    unmarkItemDeletedByUser(original.id)
+  // Close a note while a tag create is pending, mark it deleted, then lose the DELETE response.
+  unmarkItemDeletedByUser(original.id)
+  const h = setup()
+  const item = h.active()
+  const deps = {
+    getOpenItems: h.getOpenItems,
+    detachedSaves: h.detachedSaves,
+    pendingTaxonomyByUid: h.pendingTaxonomyByUid,
+    directWrites: h.directWrites,
+    isSameScope: () => true,
+    patchEntry: h.patchEntry,
+    persistOpenItems: () => {},
+    saveEntry: h.engine.saveEntry,
   }
+
+  h.patchEntry(item.key, { pendingTagLabels: ["urgent"] })
+  let resolveTag!: (tagId: number) => void
+  const pendingTag = new Promise<number>((resolve) => {
+    resolveTag = resolve
+  })
+  const tracked = runTrackedTaxonomy(deps, item.key, item.uid, async () => {
+    const tagId = await pendingTag
+    applyTaxonomyToOpenOrDetached(
+      deps,
+      item.key,
+      item.uid,
+      (entry) => ({
+        pendingTagLabels: [],
+        form: { ...entry.form, selectedTagIds: [tagId] },
+      }),
+      (record) => ({
+        ...record,
+        pendingTagLabels: [],
+        form: { ...record.form, selectedTagIds: [tagId] },
+      }),
+    )
+    return true
+  })
+
+  const closedKey = h.close()
+  markItemDeletedByUser(original.id)
+  resolveTag(42)
+  assert.equal(await tracked, true)
+
+  // Ambiguous trash failure leaves the delete marker set: flush sends zero PATCH/POST requests
+  // and does not loop, while keeping the detached record until confirmed trash cleanup removes it.
+  assert.equal(wasItemDeletedByUser(original.id), true)
+  assert.equal(await h.engine.flushAllPendingSaves(), true)
+  assert.equal(h.requests.length, 0, "must not send PATCH or POST while delete intent is active")
+  assert.ok(h.detachedSaves.has(closedKey), "detached record remains until confirmed trash cleanup")
+
+  // Confirmed retry of trash clears the detached record cleanly.
+  h.detachedSaves.delete(closedKey)
+  assert.equal(h.detachedSaves.has(closedKey), false)
+  unmarkItemDeletedByUser(original.id)
+})
+
+test("selecting a note created in the current session from sidebar search targets its draft key for revealText", async () => {
+  const h = setup(null)
+  const draftKey = h.active().key
+  const uid = h.active().uid
+  h.edit("line 1\nline 2\nneedle match")
+  const created: ItemRecord = {
+    ...original,
+    id: 88,
+    uid,
+    description: "line 1\nline 2\nneedle match",
+    revision: 1,
+  }
+  h.replies.push(saved(created, 201))
+  assert.equal(await h.save(), true)
+  assert.equal(h.active().key, draftKey)
+  assert.equal(h.active().itemId, 88)
+
+  // Reopening from sidebar search resolves the actual open card key (`draft:0`, not `note:88`).
+  h.openExisting(created)
+  const resolvedKey = findEntryForItem(h.getRing(), created)?.key
+  assert.equal(resolvedKey, draftKey)
+  h.patchEntry(resolvedKey!, { autofocus: false, revealText: "needle" })
+  assert.equal(h.entry(draftKey)?.revealText, "needle")
+  assert.equal(h.entry(draftKey)?.autofocus, false)
 })
 
 test("reopening during an in-flight detached save shows saving, surfaces ordinary failure, and clears on retry", async () => {

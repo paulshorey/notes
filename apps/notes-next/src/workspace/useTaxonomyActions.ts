@@ -1,6 +1,6 @@
 "use client"
 
-import { markItemDeletedByUser } from "@/lib/userDeletedItems"
+import { markItemDeletedByUser, unmarkItemDeletedByUser } from "@/lib/userDeletedItems"
 import {
   type BootstrapResponse,
   type CategoryRecord,
@@ -26,8 +26,10 @@ import { normalizeLabel } from "@/lib/strings"
 import { type TextCaptureFormState } from "@/types/items"
 import { updateItemsCacheList, writeItemsCache } from "@/lib/itemsCache"
 import {
+  type OpenItemEntry,
   type OpenItemKey,
   createEmptyOpenItemsState,
+  findEntryForItem,
   isEmptyDraft,
   itemEntryKey,
 } from "@/stores/openItems"
@@ -59,7 +61,7 @@ import {
 } from "@/lib/itemFiling"
 import {
   applyTaxonomyToOpenOrDetached,
-  recoverFailedTrashDelete,
+  classifyTrashDeleteFailure,
   runTrackedTaxonomy,
 } from "@/lib/detachedTaxonomy"
 import { isResultsDrawerLayout } from "@/lib/resultsColumn"
@@ -281,7 +283,7 @@ export function useTaxonomyActions(
     clearMessages()
     openItemEntry(item)
 
-    const key = itemEntryKey(item.id)
+    const key = findEntryForItem(useItemsAppStore.getState(), item)?.key ?? itemEntryKey(item.id)
     patchEntry(key, {
       autofocus: !isResultsDrawerLayout(),
       revealText: searchMode ? trimmedSearchQuery : null,
@@ -1396,10 +1398,12 @@ export function useTaxonomyActions(
       setSearchResults((previous) => previous.filter(({ item }) => item.id !== itemId))
       persistOpenItemsRef.current()
     }
+    let deleteRequested = false
     try {
       await settlePendingItemWrites()
       if (userRef.current?.id !== user.id || activeWorkspaceIdRef.current !== workspaceId)
         return false
+      deleteRequested = true
       const response = await fetch("/api/items", {
         method: "DELETE",
         headers: { "Content-Type": "application/json" },
@@ -1415,28 +1419,21 @@ export function useTaxonomyActions(
       )
       return true
     } catch (error) {
-      const outcome = await recoverFailedTrashDelete(itemId, {
-        checkItemStillExists: async () => {
-          const check = await fetch(`/api/items?userId=${user.id}&workspaceId=${workspaceId}`, {
-            cache: "no-store",
-          })
-          const data = await readJson<{ items: ItemRecord[] }>(check)
-          return data.items.some((item) => item.id === itemId)
-        },
-        isSameScope: () =>
-          userRef.current?.id === user.id && activeWorkspaceIdRef.current === workspaceId,
-        detachedSaves: detachedSavesRef.current,
-        saveEntry,
-        onConfirmedDeleted: () => {
-          finishDeletedLocally()
-          setStatusMessage("Item moved to the trash.")
-        },
-      })
-      if (outcome === "deleted") {
-        await refreshAfterWorkspaceCleanup(user.id, workspaceId).catch((cleanupError) =>
-          setErrorMessage(`The item was deleted. ${getErrorMessage(cleanupError)}`),
-        )
-        return true
+      const failure = classifyTrashDeleteFailure(deleteRequested, error)
+      if (failure !== "ambiguous") {
+        unmarkItemDeletedByUser(itemId)
+      }
+      if (
+        failure === "not_sent" &&
+        userRef.current?.id === user.id &&
+        activeWorkspaceIdRef.current === workspaceId
+      ) {
+        for (const [key, entry] of detachedSavesRef.current) {
+          if (entry.itemId !== itemId) continue
+          if (isEntryDirty({ ...entry, key } as OpenItemEntry) && canSaveEntry(entry)) {
+            void saveEntry(key, "detached")
+          }
+        }
       }
       setErrorMessage(getErrorMessage(error))
       return false

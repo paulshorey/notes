@@ -111,6 +111,19 @@ export function createSaveEngine({
   const getEntry = (key: OpenItemKey) => getOpenItems().find((entry) => entry.key === key)
   const hasPendingDetachedTaxonomy = (record: Pick<DetachedSave, "uid" | "pendingTagLabels">) =>
     Boolean(record.pendingTagLabels?.length) || hasPendingTaxonomy(record.uid)
+  const isDeletedByUser = (record: Pick<DetachedSave, "itemId">) =>
+    record.itemId !== null && wasItemDeletedByUser(record.itemId)
+  const isDetachedReadyToWrite = (key: OpenItemKey, record: DetachedSave) =>
+    !record.deferredCreateLookup &&
+    !isDeletedByUser(record) &&
+    (Boolean(record.needsReconcile) ||
+      Boolean(record.conflict) ||
+      (isEntryDirty({ ...record, key } as OpenItemEntry) && canSaveEntry(record)))
+  const canReleaseDetached = (record: DetachedSave) =>
+    !record.deferredCreateLookup &&
+    !hasPendingDetachedTaxonomy(record) &&
+    (record.savedSignature === serializeItemDraft(record.itemId, record.form) ||
+      !canSaveEntry(record))
 
   function detachRemovedEntries(removed: OpenItemEntry[]) {
     let captured = false
@@ -188,6 +201,7 @@ export function createSaveEngine({
     const detached = detachedSaves.get(key)
     const source = detached ?? getEntry(key)
     if (!source) return true
+    if (isDeletedByUser(source)) return true
     if (source.conflict) return false
     const formSnapshot = snapshotTextCaptureForm(source.form)
     const itemId = source.itemId
@@ -450,19 +464,12 @@ export function createSaveEngine({
       // pre-sign-out flush still find the words that left the ring.
       if (persisted && detached) {
         const remaining = detachedSaves.get(key)
-        if (
-          remaining &&
-          !remaining.deferredCreateLookup &&
-          !hasPendingDetachedTaxonomy(remaining) &&
-          (remaining.savedSignature === serializeItemDraft(remaining.itemId, remaining.form) ||
-            !canSaveEntry(remaining))
-        )
-          forgetDetachedSave(key, remaining)
+        if (remaining && canReleaseDetached(remaining)) forgetDetachedSave(key, remaining)
         else if (
           remaining &&
-          !remaining.deferredCreateLookup &&
-          remaining.savedSignature !== serializeItemDraft(remaining.itemId, remaining.form) &&
-          canSaveEntry(remaining)
+          !remaining.conflict &&
+          isDetachedReadyToWrite(key, remaining) &&
+          remaining.savedSignature !== serializeItemDraft(remaining.itemId, remaining.form)
         )
           void saveEntry(key, "detached")
       }
@@ -491,14 +498,7 @@ export function createSaveEngine({
       const entries = collectSessionFlushEntries(getOpenItems(), isEntryDirty, canSaveEntry)
       const keys = new Set(saveInFlight.keys())
       for (const [key, draft] of detachedSaves) {
-        if (draft.deferredCreateLookup) continue
-        if (
-          draft.needsReconcile ||
-          draft.conflict ||
-          (isEntryDirty({ ...draft, key } as OpenItemEntry) && canSaveEntry(draft))
-        ) {
-          keys.add(key)
-        }
+        if (isDetachedReadyToWrite(key, draft)) keys.add(key)
       }
       for (const entry of entries) {
         if (entry.itemId === null || !wasItemDeletedByUser(entry.itemId)) keys.add(entry.key)

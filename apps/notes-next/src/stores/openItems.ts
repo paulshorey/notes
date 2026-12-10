@@ -103,6 +103,14 @@ export const findEntry = (state: OpenItemsState, key: OpenItemKey | null): OpenI
 export const findEntryByItemId = (state: OpenItemsState, itemId: ItemRef): OpenItemEntry | null =>
   state.openItems.find((entry) => entry.itemId === itemId) ?? null
 
+export const findEntryForItem = (
+  state: Pick<OpenItemsState, "openItems">,
+  item: Pick<ItemRecord, "id" | "uid">,
+): OpenItemEntry | null =>
+  state.openItems.find((entry) => entry.itemId === item.id) ??
+  state.openItems.find((entry) => entry.uid === item.uid) ??
+  null
+
 export const getActiveEntry = (state: OpenItemsState): OpenItemEntry | null =>
   findEntry(state, state.activeKey)
 
@@ -304,8 +312,7 @@ export const openExistingItem = (
   item: ItemRecord,
   cap: number = MAX_OPEN_ITEMS_DEFAULT,
 ): OpenItemsResult => {
-  const existing =
-    findEntryByItemId(state, item.id) ?? state.openItems.find((entry) => entry.uid === item.uid)
+  const existing = findEntryForItem(state, item)
   if (existing) {
     // Keep the in-memory draft; the entry is the source of truth while open.
     return { state: activate(state, existing.key, cap), removed: [] }

@@ -1,4 +1,5 @@
-import { markItemDeletedByUser, unmarkItemDeletedByUser, wasItemDeletedByUser } from "@/lib/userDeletedItems"
+import { RequestError } from "@/lib/api"
+import { wasItemDeletedByUser } from "@/lib/userDeletedItems"
 import type { OpenItemEntry, OpenItemKey } from "@/stores/openItems"
 import { canSaveEntry } from "@/views/registry"
 import { isEntryDirty, type DetachedSave, type ItemSaveMode } from "@/workspace/shared"
@@ -197,45 +198,28 @@ export function runTrackedTaxonomy(
 }
 
 /**
- * Reconcile a trash DELETE whose request threw (for example a lost response
- * after the server already committed the deletion). Keeps `markItemDeletedByUser`
- * active until the server confirms whether `itemId` still exists:
- * - `"deleted"`: the server no longer holds `itemId`; finalize deletion cleanup
- *   without unmarking or resuming detached saves (so nothing can POST-recreate it).
- * - `"exists"`: the server still holds `itemId`; clear the delete marker and
- *   resume any dirty detached save for `itemId`.
- * - `"unknown"`: verification failed (still offline); keep the delete marker in
- *   place and do not resume detached saves.
+ * Decide how `handleDeleteItem` should treat a caught failure:
+ * - `"not_sent"`: failed before `DELETE` was dispatched (e.g. `settlePendingItemWrites`);
+ *   safe to unmark and resume detached saves for the item.
+ * - `"rejected"`: server returned a definitive 4xx refusal (excluding 404/408), so the
+ *   item was not deleted; safe to unmark while preserving the server's error message.
+ * - `"ambiguous"`: transport error, timeout, 5xx, or 404 where the delete may have
+ *   committed on the server; keep `markItemDeletedByUser` set so no detached PATCH/POST
+ *   can recreate the trashed note until the user retries Delete.
  */
-export async function recoverFailedTrashDelete(
-  itemId: number,
-  deps: {
-    checkItemStillExists: () => Promise<boolean>
-    isSameScope: () => boolean
-    detachedSaves: Map<OpenItemKey, DetachedSave>
-    saveEntry: (key: OpenItemKey, mode: ItemSaveMode) => Promise<boolean>
-    onConfirmedDeleted: () => void
-  },
-): Promise<"deleted" | "exists" | "unknown"> {
-  markItemDeletedByUser(itemId)
-  let stillExists: boolean
-  try {
-    stillExists = await deps.checkItemStillExists()
-  } catch {
-    return "unknown"
+export function classifyTrashDeleteFailure(
+  deleteRequested: boolean,
+  error: unknown,
+): "not_sent" | "rejected" | "ambiguous" {
+  if (!deleteRequested) return "not_sent"
+  if (
+    error instanceof RequestError &&
+    error.status >= 400 &&
+    error.status < 500 &&
+    error.status !== 404 &&
+    error.status !== 408
+  ) {
+    return "rejected"
   }
-  if (!stillExists) {
-    if (deps.isSameScope()) deps.onConfirmedDeleted()
-    return "deleted"
-  }
-  unmarkItemDeletedByUser(itemId)
-  if (deps.isSameScope()) {
-    for (const [key, entry] of deps.detachedSaves) {
-      if (entry.itemId !== itemId) continue
-      if (isEntryDirty({ ...entry, key } as OpenItemEntry) && canSaveEntry(entry)) {
-        void deps.saveEntry(key, "detached")
-      }
-    }
-  }
-  return "exists"
+  return "ambiguous"
 }
