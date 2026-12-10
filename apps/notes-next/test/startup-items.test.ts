@@ -2,7 +2,11 @@ import assert from "node:assert/strict"
 import test from "node:test"
 import type { ItemRecord } from "@lib/db-items"
 import { NO_FILING } from "../src/lib/itemFiling"
-import { mergeStartupItems, refreshOpenEntries } from "../src/lib/startupItems"
+import {
+  mergeStartupItems,
+  refreshOpenEntries,
+  remapOpenEntryAfterRefresh,
+} from "../src/lib/startupItems"
 import {
   closeEntry,
   createEmptyOpenItemsState,
@@ -115,4 +119,55 @@ test("startup refresh bumps editorSessionId when newer server text replaces a mo
     edited.openItems.find((entry) => entry.itemId === 2)?.form.description,
     "updated on another tab\nmore",
   )
+})
+
+test("stale cleanup refresh does not roll back a newer saved revision in the list or mounted editor", () => {
+  const noteA1 = { ...item(1, 1), description: "first version" }
+  const noteB1 = { ...item(2, 1), description: "trashed note" }
+  const beforeCleanup = [noteA1, noteB1]
+
+  // Note A autosaves to revision 2 while note B's Trash cleanup bootstrap (holding A at rev 1) is in flight.
+  const noteA2 = { ...item(1, 2), description: "saved version" }
+  let state = openExistingItem(createEmptyOpenItemsState(), noteA2).state
+  const entryBefore = state.openItems[0]!
+
+  const liveAfterSave = [noteA2]
+  const staleBootstrapItems = [noteA1]
+  const merged = mergeStartupItems(beforeCleanup, liveAfterSave, staleBootstrapItems)
+  assert.equal(merged.length, 1)
+  assert.equal(merged[0]?.revision, 2)
+  assert.equal(merged[0]?.description, "saved version")
+
+  // Even if raw stale items reach remapOpenEntryAfterRefresh directly, revision < baseRevision is ignored.
+  const patchFromStale = remapOpenEntryAfterRefresh(entryBefore, staleBootstrapItems, [], [], [])
+  assert.deepEqual(patchFromStale, {})
+
+  const patchFromMerged = remapOpenEntryAfterRefresh(entryBefore, merged, [], [], [])
+  state = patchEntry(state, entryBefore.key, patchFromMerged)
+  const entryAfter = state.openItems[0]!
+  assert.equal(entryAfter.baseRevision, 2)
+  assert.equal(entryAfter.form.description, "saved version")
+  assert.equal(entryAfter.editorSessionId, entryBefore.editorSessionId)
+})
+
+test("cleanup refresh preserves in-flight pendingTagLabels on a clean open card until attached on server", () => {
+  const noteA = item(1, 1)
+  let state = openExistingItem(createEmptyOpenItemsState(), noteA).state
+  const key = state.openItems[0]!.key
+  state = patchEntry(state, key, { pendingTagLabels: ["Urgent", "Done"] })
+
+  const refreshedServerA: ItemRecord = {
+    ...noteA,
+    tags: [{ id: 5, label: "done" }],
+  }
+  const patch = remapOpenEntryAfterRefresh(
+    state.openItems[0]!,
+    [refreshedServerA],
+    [],
+    [],
+    [{ id: 5, workspaceId: 1, label: "done", itemCount: 1, lastUsedAt: null }],
+  )
+  state = patchEntry(state, key, patch)
+  assert.deepEqual(state.openItems[0]?.pendingTagLabels, ["Urgent"])
+  assert.deepEqual(state.openItems[0]?.form.selectedTagIds, [5])
 })

@@ -1,4 +1,6 @@
+import type { TagRecord } from "@lib/db-items"
 import { RequestError } from "@/lib/api"
+import { normalizeLabel } from "@/lib/strings"
 import { markItemDeletedByUser, unmarkItemDeletedByUser, wasItemDeletedByUser } from "@/lib/userDeletedItems"
 import type { OpenItemEntry, OpenItemKey } from "@/stores/openItems"
 import { canSaveEntry } from "@/views/registry"
@@ -258,4 +260,63 @@ export function runTrackedDelete(
     deps.backgroundWrites.delete(run)
   })
   return run
+}
+
+export interface CreatedTagLabelRecord {
+  userId: number
+  workspaceId: number
+  label: string
+}
+
+/**
+ * Recreate any tags originally created by this client in the current workspace
+ * that were pruned by a concurrent workspace cleanup (for example trashing an
+ * unrelated note) before an item save could link them.
+ */
+export async function recoverPrunedTagIds(
+  tagIds: number[],
+  deps: {
+    userId: number
+    workspaceId: number
+    createdTagLabels: Map<number, CreatedTagLabelRecord>
+    isSameScope: () => boolean
+    fetchLiveTags: () => Promise<TagRecord[]>
+    setTags: (tags: TagRecord[]) => void
+    createTag: (label: string) => Promise<TagRecord | null>
+  },
+): Promise<Map<number, number> | null> {
+  const candidates: Array<{ id: number; label: string }> = []
+  for (const id of tagIds) {
+    const record = deps.createdTagLabels.get(id)
+    if (record && record.userId === deps.userId && record.workspaceId === deps.workspaceId) {
+      candidates.push({ id, label: record.label })
+    }
+  }
+  if (candidates.length === 0) return null
+
+  const liveTags = await deps.fetchLiveTags()
+  if (!deps.isSameScope()) return null
+  deps.setTags(liveTags)
+
+  const liveById = new Set(liveTags.map((tag) => tag.id))
+  const liveByNormalized = new Map(liveTags.map((tag) => [normalizeLabel(tag.label), tag]))
+  const replacements = new Map<number, number>()
+
+  for (const candidate of candidates) {
+    if (liveById.has(candidate.id)) continue
+    const normalized = normalizeLabel(candidate.label)
+    const existing = liveByNormalized.get(normalized)
+    const recreated = existing ?? (await deps.createTag(candidate.label))
+    if (!deps.isSameScope()) return null
+    if (!recreated) continue
+    deps.createdTagLabels.set(recreated.id, {
+      userId: deps.userId,
+      workspaceId: deps.workspaceId,
+      label: recreated.label,
+    })
+    liveByNormalized.set(normalized, recreated)
+    replacements.set(candidate.id, recreated.id)
+  }
+
+  return replacements.size > 0 ? replacements : null
 }

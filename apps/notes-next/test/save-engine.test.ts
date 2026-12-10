@@ -1,14 +1,17 @@
 import assert from "node:assert/strict"
 import test from "node:test"
-import type { ItemRecord } from "@lib/db-items"
+import type { ItemRecord, TagRecord } from "@lib/db-items"
 import { RequestError } from "../src/lib/api"
 import {
   applyTaxonomyToOpenOrDetached,
   incrementPendingTaxonomy,
+  recoverPrunedTagIds,
   releasePendingTaxonomy,
   runTrackedDelete,
   runTrackedTaxonomy,
+  type CreatedTagLabelRecord,
 } from "../src/lib/detachedTaxonomy"
+import { mergeStartupItems, remapOpenEntryAfterRefresh } from "../src/lib/startupItems"
 import { stateWithDetachedSaves } from "../src/lib/openItemsExit"
 import { reconcileOpenItems, toSnapshot } from "../src/lib/openItemsStorage"
 import {
@@ -66,7 +69,12 @@ const failed = () => Response.json({ error: "Save failed", code: "internal" }, {
 
 // Queue HTTP replies independently of the ring. A pending reply lets the test choose
 // exactly when a request is acknowledged, even after another request has been sent.
-function setup(item: ItemRecord | null = original) {
+function setup(
+  item: ItemRecord | null = original,
+  options?: {
+    recoverPrunedTagIds?: (tagIds: number[]) => Promise<Map<number, number> | null>
+  },
+) {
   const empty = createEmptyOpenItemsState()
   let ring = item ? openExistingItem(empty, item).state : openNewDraft(empty, {}).state
   let cached = item
@@ -131,6 +139,7 @@ function setup(item: ItemRecord | null = original) {
     attempts: createSaveAttempts(),
     failedSignatures: new Map(),
     hasPendingTaxonomy: (uid) => (pendingTaxonomyByUid.get(uid) ?? 0) > 0,
+    recoverPrunedTagIds: options?.recoverPrunedTagIds,
     persistOpenItems: () => {},
     finishViewClaim: () => {},
     mergeSavedItem: (_, item) => {
@@ -1786,4 +1795,290 @@ test("reopening and closing under note:id while a draft:n retry receives its own
   assert.equal(await h.engine.flushAllPendingSaves(), true)
   assert.equal(h.detachedSaves.get(noteKey)?.conflict, undefined)
   assert.equal(h.detachedSaves.size, 0)
+})
+
+test("a delayed stale Trash cleanup refresh after card A saves rev 2 keeps A at rev 2 for its next PATCH", async () => {
+  const noteB: ItemRecord = {
+    ...original,
+    id: 18,
+    uid: "00000000-0000-4000-8000-000000000018",
+    description: "note B",
+    revision: 1,
+  }
+  const h = setup(original)
+  let itemsList: ItemRecord[] = [original, noteB]
+
+  // Trash note B starts cleanup bootstrap while note A is still at revision 1.
+  const beforeCleanup = itemsList
+  itemsList = [original]
+  const staleCleanupResponse = [original]
+
+  // Before the stale bootstrap lands, edit A and acknowledge revision 2.
+  h.edit("saved revision 2")
+  const rev2 = revision("saved revision 2", 2)
+  h.replies.push(saved(rev2))
+  assert.equal(await h.save(), true)
+  itemsList = [rev2]
+  const sessionAfterRev2 = h.active().editorSessionId
+
+  // Delayed stale bootstrap arrives (A at rev 1): merge + remap must preserve rev 2 and editorSessionId.
+  itemsList = mergeStartupItems(beforeCleanup, itemsList, staleCleanupResponse)
+  assert.equal(itemsList.find((item) => item.id === original.id)?.revision, 2)
+  h.patchEntry(
+    h.active().key,
+    remapOpenEntryAfterRefresh(h.active(), itemsList, [], [], []),
+  )
+  assert.equal(h.active().baseRevision, 2)
+  assert.equal(h.active().form.description, "saved revision 2")
+  assert.equal(h.active().editorSessionId, sessionAfterRev2)
+
+  // Next edit on A must PATCH against revision 2, not stale revision 1.
+  h.edit("saved revision 3")
+  h.replies.push(saved(revision("saved revision 3", 3)))
+  assert.equal(await h.save(), true)
+  assert.equal(h.requests[1]?.method, "PATCH")
+  assert.equal(h.requests[1]?.body.expectedRevision, 2)
+  assert.equal(h.active().baseRevision, 3)
+})
+
+test("a successful Trash that prunes an unattached newly created tag recovers on PATCH 400 before flush succeeds", async () => {
+  const noteB: ItemRecord = {
+    ...original,
+    id: 19,
+    uid: "00000000-0000-4000-8000-000000000019",
+    description: "note B",
+    revision: 1,
+  }
+  unmarkItemDeletedByUser(noteB.id)
+  const createdTagLabels = new Map<number, CreatedTagLabelRecord>()
+  let liveTags: TagRecord[] = []
+  let nextTagId = 99
+  const h = setup(original, {
+    recoverPrunedTagIds: (tagIds) =>
+      recoverPrunedTagIds(tagIds, {
+        userId: 1,
+        workspaceId: original.workspaceId,
+        createdTagLabels,
+        isSameScope: () => true,
+        fetchLiveTags: async () => liveTags,
+        setTags: (next) => {
+          liveTags = next
+        },
+        createTag: async (label) => {
+          const recreated: TagRecord = {
+            id: nextTagId++,
+            workspaceId: original.workspaceId,
+            label,
+            itemCount: 0,
+            lastUsedAt: null,
+          }
+          liveTags = [...liveTags, recreated]
+          return recreated
+        },
+      }),
+  })
+  h.openExisting(noteB)
+  const entryA = h.entry("note:17")!
+  const deps = {
+    getOpenItems: h.getOpenItems,
+    detachedSaves: h.detachedSaves,
+    pendingTaxonomyByUid: h.pendingTaxonomyByUid,
+    directWrites: h.backgroundWrites,
+    isSameScope: () => true,
+    patchEntry: h.patchEntry,
+    persistOpenItems: () => {},
+    saveEntry: h.engine.saveEntry,
+  }
+
+  // Start creating tag "urgent" on saved note A (server creates id 42, response held), then close A.
+  h.patchEntry(entryA.key, { pendingTagLabels: ["urgent"] })
+  let releaseTagCreate!: (tag: TagRecord) => void
+  const tagTask = runTrackedTaxonomy(deps, entryA.key, entryA.uid, async () => {
+    const created = await new Promise<TagRecord>((resolve) => {
+      releaseTagCreate = resolve
+    })
+    createdTagLabels.set(created.id, {
+      userId: 1,
+      workspaceId: original.workspaceId,
+      label: created.label,
+    })
+    applyTaxonomyToOpenOrDetached(
+      deps,
+      entryA.key,
+      entryA.uid,
+      (entry) => ({
+        pendingTagLabels: entry.pendingTagLabels.filter((label) => label !== "urgent"),
+        form: { ...entry.form, selectedTagIds: [...entry.form.selectedTagIds, created.id] },
+      }),
+      (record) => ({
+        ...record,
+        pendingTagLabels: (record.pendingTagLabels ?? []).filter((label) => label !== "urgent"),
+        form: { ...record.form, selectedTagIds: [...record.form.selectedTagIds, created.id] },
+      }),
+    )
+    return true
+  })
+
+  // Close A while the tag response is still held.
+  h.focus(entryA.key)
+  h.close()
+  assert.ok(h.detachedSaves.has(entryA.key))
+
+  // Trash unrelated note B succeeds and prunes unused tag 42 on the server.
+  const deletedB = await runTrackedDelete(
+    noteB.id,
+    {
+      backgroundWrites: h.backgroundWrites,
+      detachedSaves: h.detachedSaves,
+      isSameScope: () => true,
+      saveEntry: h.engine.saveEntry,
+      onError: () => {},
+    },
+    async (markRequested) => {
+      markRequested()
+      liveTags = []
+      return true
+    },
+  )
+  assert.equal(deletedB, true)
+  unmarkItemDeletedByUser(noteB.id)
+
+  // First PATCH with pruned tag ID 42 gets HTTP 400; retry with recreated tag ID 99 succeeds.
+  h.replies.push(
+    Response.json(
+      { error: "One or more tag ids were not found for this workspace." },
+      { status: 400 },
+    ),
+  )
+  h.replies.push(
+    saved({
+      ...original,
+      revision: 2,
+      tags: [{ id: 99, label: "urgent" }],
+    }),
+  )
+
+  const flushPromise = h.engine.flushAllPendingSaves()
+  releaseTagCreate({
+    id: 42,
+    workspaceId: original.workspaceId,
+    label: "urgent",
+    itemCount: 0,
+    lastUsedAt: null,
+  })
+
+  assert.equal(await tagTask, true)
+  assert.equal(await flushPromise, true)
+  assert.equal(h.detachedSaves.size, 0)
+  assert.equal(h.requests.length, 2)
+  assert.deepEqual(h.requests[0]?.body.item.tagIds, [42])
+  assert.deepEqual(h.requests[1]?.body.item.tagIds, [99])
+})
+
+test("a cleanup refresh before a tag create resolves preserves pendingTagLabels whether the card stays open or closes", async () => {
+  // Case 1: card stays open through the refresh and tag completion.
+  const openH = setup(original)
+  const openEntry = openH.active()
+  const openDeps = {
+    getOpenItems: openH.getOpenItems,
+    detachedSaves: openH.detachedSaves,
+    pendingTaxonomyByUid: openH.pendingTaxonomyByUid,
+    directWrites: openH.backgroundWrites,
+    isSameScope: () => true,
+    patchEntry: openH.patchEntry,
+    persistOpenItems: () => {},
+    saveEntry: openH.engine.saveEntry,
+  }
+  openH.patchEntry(openEntry.key, { pendingTagLabels: ["urgent"] })
+  let releaseOpenTag!: () => void
+  const openTagTask = runTrackedTaxonomy(openDeps, openEntry.key, openEntry.uid, async () => {
+    await new Promise<void>((resolve) => {
+      releaseOpenTag = resolve
+    })
+    applyTaxonomyToOpenOrDetached(
+      openDeps,
+      openEntry.key,
+      openEntry.uid,
+      (entry) => {
+        const hadPending = entry.pendingTagLabels.includes("urgent")
+        const pendingTagLabels = entry.pendingTagLabels.filter((label) => label !== "urgent")
+        if (!hadPending) return { pendingTagLabels }
+        return {
+          pendingTagLabels,
+          form: { ...entry.form, selectedTagIds: [...entry.form.selectedTagIds, 77] },
+        }
+      },
+      (record) => record,
+    )
+    return true
+  })
+
+  // Cleanup refresh from trashing another note lands while A is clean and open.
+  openH.patchEntry(
+    openEntry.key,
+    remapOpenEntryAfterRefresh(openH.active(), [original], [], [], []),
+  )
+  assert.deepEqual(openH.active().pendingTagLabels, ["urgent"])
+  releaseOpenTag()
+  assert.equal(await openTagTask, true)
+  assert.deepEqual(openH.active().form.selectedTagIds, [77])
+  assert.deepEqual(openH.active().pendingTagLabels, [])
+
+  // Case 2: card is closed after the refresh lands, before the tag response arrives.
+  const closedH = setup(original)
+  const closedEntry = closedH.active()
+  const closedDeps = {
+    getOpenItems: closedH.getOpenItems,
+    detachedSaves: closedH.detachedSaves,
+    pendingTaxonomyByUid: closedH.pendingTaxonomyByUid,
+    directWrites: closedH.backgroundWrites,
+    isSameScope: () => true,
+    patchEntry: closedH.patchEntry,
+    persistOpenItems: () => {},
+    saveEntry: closedH.engine.saveEntry,
+  }
+  closedH.patchEntry(closedEntry.key, { pendingTagLabels: ["urgent"] })
+  let releaseClosedTag!: () => void
+  const closedTagTask = runTrackedTaxonomy(closedDeps, closedEntry.key, closedEntry.uid, async () => {
+    await new Promise<void>((resolve) => {
+      releaseClosedTag = resolve
+    })
+    applyTaxonomyToOpenOrDetached(
+      closedDeps,
+      closedEntry.key,
+      closedEntry.uid,
+      (entry) => entry,
+      (record) => {
+        const hadPending = (record.pendingTagLabels ?? []).includes("urgent")
+        const pendingTagLabels = (record.pendingTagLabels ?? []).filter((label) => label !== "urgent")
+        if (!hadPending) return { ...record, pendingTagLabels }
+        return {
+          ...record,
+          pendingTagLabels,
+          form: { ...record.form, selectedTagIds: [...record.form.selectedTagIds, 88] },
+        }
+      },
+    )
+    return true
+  })
+
+  closedH.patchEntry(
+    closedEntry.key,
+    remapOpenEntryAfterRefresh(closedH.active(), [original], [], [], []),
+  )
+  closedH.close()
+  assert.deepEqual(closedH.detachedSaves.get(closedEntry.key)?.pendingTagLabels, ["urgent"])
+
+  closedH.replies.push(
+    saved({
+      ...original,
+      revision: 2,
+      tags: [{ id: 88, label: "urgent" }],
+    }),
+  )
+  releaseClosedTag()
+  assert.equal(await closedTagTask, true)
+  assert.equal(await closedH.engine.flushAllPendingSaves(), true)
+  assert.equal(closedH.detachedSaves.size, 0)
+  assert.deepEqual(closedH.requests[0]?.body.item.tagIds, [88])
 })

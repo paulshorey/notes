@@ -59,9 +59,11 @@ import {
 } from "@/lib/itemFiling"
 import {
   applyTaxonomyToOpenOrDetached,
+  recoverPrunedTagIds,
   runTrackedDelete,
   runTrackedTaxonomy,
 } from "@/lib/detachedTaxonomy"
+import { mergeStartupItems } from "@/lib/startupItems"
 import { isResultsDrawerLayout } from "@/lib/resultsColumn"
 import { isEntryDirty } from "@/workspace/shared"
 import type { WorkspaceStateOutput } from "./useWorkspaceState"
@@ -99,6 +101,7 @@ export function useTaxonomyActions(
     clearMessages,
     closeEntriesForItemInStore,
     closeIfDrawer,
+    createdTagLabelsRef,
     creatingTagLabelsRef,
     deletingTag,
     detachedSavesRef,
@@ -118,6 +121,7 @@ export function useTaxonomyActions(
     pendingTaxonomyByUidRef,
     persistOpenItemsRef,
     queuedAutosaveKeysRef,
+    recoverPrunedTagIdsRef,
     refreshResults,
     rehydrateOpenItems,
     remapEntriesAfterCategoryChange,
@@ -381,6 +385,11 @@ export function useTaxonomyActions(
       })
       const data = await readJson<CreateTagResponse>(response)
       if (!isSameTaxonomyScope(user.id, workspaceId)) return null
+      createdTagLabelsRef.current.set(data.tag.id, {
+        userId: user.id,
+        workspaceId,
+        label: data.tag.label,
+      })
       setTags((prev) => {
         const without = prev.filter((c) => c.id !== data.tag.id)
         return [...without, data.tag].sort((a, b) =>
@@ -395,6 +404,27 @@ export function useTaxonomyActions(
     })
     pendingCreates.set(requestKey, request)
     return request
+  }
+
+  recoverPrunedTagIdsRef.current = (tagIds) => {
+    const currentUser = userRef.current
+    const workspaceId = activeWorkspaceIdRef.current
+    if (!currentUser || workspaceId === null) return Promise.resolve(null)
+    return recoverPrunedTagIds(tagIds, {
+      userId: currentUser.id,
+      workspaceId,
+      createdTagLabels: createdTagLabelsRef.current,
+      isSameScope: () => isSameTaxonomyScope(currentUser.id, workspaceId),
+      fetchLiveTags: async () => {
+        const response = await fetch(`/api/tags?workspaceId=${workspaceId}`, {
+          cache: "no-store",
+          signal: AbortSignal.timeout(BACKGROUND_WRITE_TIMEOUT_MS),
+        })
+        return (await readJson<{ tags: TagRecord[] }>(response)).tags
+      },
+      setTags,
+      createTag: createWorkspaceTag,
+    })
   }
 
   // `targetKey` is captured by the caller before this awaits. Without it, a tag
@@ -911,6 +941,7 @@ export function useTaxonomyActions(
   const refreshAfterWorkspaceCleanup = useCallback(
     async (userId: number, workspaceId: number, destinationId?: number, signal?: AbortSignal) => {
       const requestId = ++latestCleanupRefreshRef.current
+      const beforeItems = useWorkspaceStore.getState().items
       const isCurrent = () =>
         requestId === latestCleanupRefreshRef.current &&
         userRef.current?.id === userId &&
@@ -930,9 +961,13 @@ export function useTaxonomyActions(
       if (signal?.aborted || !isCurrent() || data.user.id !== userId) return
 
       const store = useItemsAppStore.getState()
+      const nextItems =
+        data.activeWorkspaceId === workspaceId
+          ? mergeStartupItems(beforeItems, useWorkspaceStore.getState().items, data.items)
+          : data.items
       if (!data.tags.some(({ id }) => id === store.selectedTagId)) store.setSelectedTagId(null)
       setWorkspaces(data.workspaces)
-      setItems(data.items)
+      setItems(nextItems)
       setCategories(data.categories)
       setTags(data.tags)
       setStatuses(data.statuses)
@@ -950,7 +985,7 @@ export function useTaxonomyActions(
         store.replaceOpenItems(createEmptyOpenItemsState())
         rehydrateOpenItems(userId, {
           workspaceId: data.activeWorkspaceId,
-          itemList: data.items,
+          itemList: nextItems,
           categoryList: data.categories,
           statusList: data.statuses,
           tagList: data.tags,
@@ -967,9 +1002,9 @@ export function useTaxonomyActions(
           },
         }))
       }
-      remapEntriesAfterCategoryChange(data.items, data.categories, data.statuses, data.tags)
+      remapEntriesAfterCategoryChange(nextItems, data.categories, data.statuses, data.tags)
       persistOpenItemsRef.current()
-      writeItemsCache({ userId, ...data })
+      writeItemsCache({ userId, ...data, items: nextItems })
     },
     [
       activeWorkspaceIdRef,
@@ -1162,6 +1197,7 @@ export function useTaxonomyActions(
         }),
       })
       const data = await readJson<DeleteTagResponse>(response)
+      createdTagLabelsRef.current.delete(tag.id)
       setTags((prev) => prev.filter((c) => c.id !== tag.id))
       if (selectedTagId === tag.id) {
         setSelectedTagId(null)

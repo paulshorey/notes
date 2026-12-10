@@ -1,8 +1,10 @@
-import type { ItemRecord } from "@lib/db-items"
-import { itemFilingLabel } from "@/lib/itemFiling"
+import type { CategoryRecord, ItemRecord, StatusRecord, TagRecord } from "@lib/db-items"
+import { existingFiling, filingLabel, isSameFiling, itemFilingLabel } from "@/lib/itemFiling"
 import { acknowledgedForm, serializeItemDraft } from "@/lib/itemDraft"
 import { repairOpenEntryTaxonomy, type OpenEntryTaxonomy } from "@/lib/openItemsStorage"
-import { closeEntry, type OpenItemsState } from "@/stores/openItems"
+import { normalizeLabel } from "@/lib/strings"
+import { closeEntry, type OpenItemEntry, type OpenItemsState } from "@/stores/openItems"
+import { itemToFormState } from "@/types/items"
 import { isEntryDirty } from "@/workspace/shared"
 
 export function mergeStartupItems(before: ItemRecord[], live: ItemRecord[], fresh: ItemRecord[]) {
@@ -69,4 +71,79 @@ export function refreshOpenEntries(
     }
   }
   return state
+}
+
+/**
+ * Reconcile a single open entry against refreshed workspace lists. Never rolls
+ * an entry backward to an older server revision, and preserves in-flight
+ * `pendingTagLabels` that have not yet landed on the server item.
+ */
+export function remapOpenEntryAfterRefresh(
+  entry: OpenItemEntry,
+  itemList: ItemRecord[],
+  categoryList: CategoryRecord[],
+  statusList: StatusRecord[],
+  tagList: TagRecord[],
+): Partial<OpenItemEntry> {
+  const serverItem =
+    entry.itemId === null ? undefined : itemList.find((item) => item.id === entry.itemId)
+  if (serverItem && entry.baseRevision != null && serverItem.revision < entry.baseRevision) {
+    return {}
+  }
+  if (serverItem && !isEntryDirty(entry)) {
+    const form = itemToFormState(serverItem)
+    const serverTagLabels = new Set(serverItem.tags.map((tag) => normalizeLabel(tag.label)))
+    const pendingTagLabels = entry.pendingTagLabels.filter(
+      (label) => !serverTagLabels.has(normalizeLabel(label)),
+    )
+    return {
+      form,
+      baseRevision: serverItem.revision,
+      baseTimeModified: serverItem.timeModified,
+      savedSignature: serializeItemDraft(serverItem.id, form),
+      categoryInputValue: itemFilingLabel(serverItem),
+      pendingTagLabels,
+      ...(form.description !== entry.form.description
+        ? { editorSessionId: entry.editorSessionId + 1 }
+        : {}),
+    }
+  }
+
+  const current = {
+    categoryId: entry.form.selectedCategoryId,
+    subcategoryId: entry.form.selectedSubcategoryId,
+  }
+  const filing = existingFiling(categoryList, current)
+  const validStatusId =
+    entry.form.selectedStatusId === null ||
+    statusList.some((status) => status.id === entry.form.selectedStatusId)
+      ? entry.form.selectedStatusId
+      : null
+  const validTagIds = entry.form.selectedTagIds.filter(
+    (id) =>
+      tagList.some((tag) => tag.id === id) ||
+      (serverItem?.tags.some((tag) => tag.id === id) ?? false),
+  )
+  if (
+    isSameFiling(filing, current) &&
+    validStatusId === entry.form.selectedStatusId &&
+    validTagIds.length === entry.form.selectedTagIds.length
+  ) {
+    return {}
+  }
+
+  const form = {
+    ...entry.form,
+    selectedCategoryId: filing.categoryId,
+    selectedSubcategoryId: filing.subcategoryId,
+    selectedStatusId: validStatusId,
+    selectedTagIds: validTagIds,
+  }
+  return {
+    form,
+    savedSignature: isEntryDirty(entry)
+      ? entry.savedSignature
+      : serializeItemDraft(entry.itemId, form),
+    categoryInputValue: filingLabel(categoryList, filing),
+  }
 }

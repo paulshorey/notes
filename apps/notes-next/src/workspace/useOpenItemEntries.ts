@@ -22,14 +22,15 @@ import {
   createEmptyOpenItemsState,
 } from "@/stores/openItems"
 import { useItemsAppStore } from "@/stores/itemsAppStore"
-import { existingFiling, filingLabel, isSameFiling, itemFilingLabel } from "@/lib/itemFiling"
+import { existingFiling, filingLabel, itemFilingLabel } from "@/lib/itemFiling"
+import { remapOpenEntryAfterRefresh } from "@/lib/startupItems"
 import {
   readItemTarget,
   readItemsUrlSelection,
   writeItemsUrlSelection,
 } from "@/lib/itemsUrlSelection"
 import { getMaxOpenItemsPreference, withMaxOpenItemsPreference } from "@/lib/userPreferences"
-import { EMPTY_ITEM_FORM, isEntryDirty } from "@/workspace/shared"
+import { EMPTY_ITEM_FORM } from "@/workspace/shared"
 import type { WorkspaceStateOutput } from "./useWorkspaceState"
 import type { ItemSaveEngineOutput } from "./useItemSaveEngine"
 
@@ -275,60 +276,9 @@ export function useOpenItemEntries(ctx: WorkspaceStateOutput & ItemSaveEngineOut
       statusList: StatusRecord[],
       tagList: TagRecord[],
     ) => {
-      patchEveryEntry((entry) => {
-        const serverItem =
-          entry.itemId === null ? undefined : itemList.find((item) => item.id === entry.itemId)
-        if (serverItem && !isEntryDirty(entry)) {
-          const form = itemToFormState(serverItem)
-          return {
-            form,
-            baseRevision: serverItem.revision,
-            baseTimeModified: serverItem.timeModified,
-            savedSignature: serializeItemDraft(serverItem.id, form),
-            categoryInputValue: itemFilingLabel(serverItem),
-            pendingTagLabels: [],
-            ...(form.description !== entry.form.description
-              ? { editorSessionId: entry.editorSessionId + 1 }
-              : {}),
-          }
-        }
-
-        const current = {
-          categoryId: entry.form.selectedCategoryId,
-          subcategoryId: entry.form.selectedSubcategoryId,
-        }
-        const filing = existingFiling(categoryList, current)
-        const validStatusId =
-          entry.form.selectedStatusId === null ||
-          statusList.some((status) => status.id === entry.form.selectedStatusId)
-            ? entry.form.selectedStatusId
-            : null
-        const validTagIds = entry.form.selectedTagIds.filter((id) =>
-          tagList.some((tag) => tag.id === id),
-        )
-        if (
-          isSameFiling(filing, current) &&
-          validStatusId === entry.form.selectedStatusId &&
-          validTagIds.length === entry.form.selectedTagIds.length
-        ) {
-          return {}
-        }
-
-        const form = {
-          ...entry.form,
-          selectedCategoryId: filing.categoryId,
-          selectedSubcategoryId: filing.subcategoryId,
-          selectedStatusId: validStatusId,
-          selectedTagIds: validTagIds,
-        }
-        return {
-          form,
-          savedSignature: isEntryDirty(entry)
-            ? entry.savedSignature
-            : serializeItemDraft(entry.itemId, form),
-          categoryInputValue: filingLabel(categoryList, filing),
-        }
-      })
+      patchEveryEntry((entry) =>
+        remapOpenEntryAfterRefresh(entry, itemList, categoryList, statusList, tagList),
+      )
     },
     [patchEveryEntry],
   )

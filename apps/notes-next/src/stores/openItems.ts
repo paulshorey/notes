@@ -311,11 +311,12 @@ export const openExistingItem = (
   state: OpenItemsState,
   item: ItemRecord,
   cap: number = MAX_OPEN_ITEMS_DEFAULT,
+  options: { discardEmptyOutgoing?: boolean } = {},
 ): OpenItemsResult => {
   const existing = findEntryForItem(state, item)
   if (existing) {
     // Keep the in-memory draft; the entry is the source of truth while open.
-    return { state: activate(state, existing.key, cap), removed: [] }
+    return { state: activate(state, existing.key, cap, options), removed: [] }
   }
 
   const form = itemToFormState(item)

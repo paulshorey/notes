@@ -1,6 +1,6 @@
 import type { ItemRecord } from "@lib/db-items"
 import { draftHoldsContent } from "@/capabilities/draftParts"
-import { getErrorMessage, readJson } from "@/lib/api"
+import { RequestError, getErrorMessage, readJson } from "@/lib/api"
 import { itemFilingLabel } from "@/lib/itemFiling"
 import {
   acknowledgedForm,
@@ -41,6 +41,7 @@ interface SaveDependencies {
   attempts: ReturnType<typeof createSaveAttempts>
   failedSignatures: Map<OpenItemKey, string>
   hasPendingTaxonomy?: (uid: string) => boolean
+  recoverPrunedTagIds?: (tagIds: number[]) => Promise<Map<number, number> | null>
   patchEntry: PatchEntry
   persistOpenItems: () => void
   finishViewClaim: (key: OpenItemKey) => void
@@ -101,6 +102,7 @@ export function createSaveEngine({
   attempts,
   failedSignatures,
   hasPendingTaxonomy = () => false,
+  recoverPrunedTagIds,
   patchEntry,
   persistOpenItems,
   finishViewClaim,
@@ -246,11 +248,64 @@ export function createSaveEngine({
         if (record.uid === uid) detachedSaves.set(pendingKey, { ...record, ...patch })
       }
     }
+    let currentDraftSignature = draftSignature
     const savePromise = (async () => {
       // A successful send acknowledges its captured form. Recovering an older local
       // write acknowledges only the server baseline and leaves subsequent edits live.
+      let currentFormSnapshot = formSnapshot
       let accepted = formSnapshot
       let keepLive = false
+      let retriedPrunedTags = false
+      const remapTagIds = (ids: number[], replacements: ReadonlyMap<number, number>) => {
+        const mapped: number[] = []
+        for (const id of ids) {
+          const nextId = replacements.get(id) ?? id
+          if (!mapped.includes(nextId)) mapped.push(nextId)
+        }
+        return mapped
+      }
+      const recoverMissingTags = async (error: unknown): Promise<boolean> => {
+        if (
+          retriedPrunedTags ||
+          !recoverPrunedTagIds ||
+          !(error instanceof RequestError) ||
+          error.status !== 400 ||
+          !/tag ids/i.test(error.message)
+        ) {
+          return false
+        }
+        retriedPrunedTags = true
+        const replacements = await recoverPrunedTagIds(currentFormSnapshot.selectedTagIds)
+        if (!currentScope() || !replacements || replacements.size === 0) return false
+        currentFormSnapshot = {
+          ...currentFormSnapshot,
+          selectedTagIds: remapTagIds(currentFormSnapshot.selectedTagIds, replacements),
+        }
+        accepted = currentFormSnapshot
+        currentDraftSignature = serializeItemDraft(itemId, currentFormSnapshot)
+        const live = getOpenItems().find((entry) => entry.uid === uid)
+        if (live) {
+          patchEntry(live.key, {
+            form: {
+              ...live.form,
+              selectedTagIds: remapTagIds(live.form.selectedTagIds, replacements),
+            },
+          })
+        }
+        for (const [pendingKey, record] of detachedSaves) {
+          if (record.uid === uid) {
+            detachedSaves.set(pendingKey, {
+              ...record,
+              form: {
+                ...record.form,
+                selectedTagIds: remapTagIds(record.form.selectedTagIds, replacements),
+              },
+            })
+          }
+        }
+        persistOpenItems()
+        return true
+      }
       const send = (method: "POST" | "PATCH" | "DELETE", body: object) => {
         if (!currentScope()) throw new Error("The active workspace changed during the save.")
         const saveId = method === "DELETE" ? undefined : attempts.begin(journalKey, method, body)
@@ -291,6 +346,20 @@ export function createSaveEngine({
         if (response.status === 404) return null
         return (await readWriteResult<{ item: ItemRecord }>(response)).item
       }
+      const writeExistingWithTagRecovery = async (
+        id: number,
+        revision: number,
+        getFields: () => Record<string, unknown>,
+      ) => {
+        for (;;) {
+          try {
+            return await writeExisting(id, revision, getFields())
+          } catch (error) {
+            if (await recoverMissingTags(error)) continue
+            throw error
+          }
+        }
+      }
       const recover = async (stored: ItemRecord) => {
         if (!currentScope()) throw new Error("The active workspace changed during the save.")
         const live = currentSource()
@@ -309,7 +378,7 @@ export function createSaveEngine({
           return stored
         }
         if (!owns) throw new SaveConflict(stored)
-        if (serializeItemDraft(itemId, live.form) !== draftSignature) {
+        if (serializeItemDraft(itemId, live.form) !== currentDraftSignature) {
           keepLive = true
           return stored
         }
@@ -317,7 +386,10 @@ export function createSaveEngine({
         const fields = editedItemFields(live.form, baseline)
         if (!Object.keys(fields).length) return stored
         // Only one guarded follow-up. A writer that intervenes gets a new decision.
-        const updated = await writeExisting(stored.id, stored.revision, fields)
+        const updated = await writeExistingWithTagRecovery(stored.id, stored.revision, () => {
+          const latest = currentSource()
+          return latest ? editedItemFields(latest.form, baseline) : fields
+        })
         if (!updated) throw new Error("The item was removed during the save. Try again.")
         return updated
       }
@@ -353,10 +425,8 @@ export function createSaveEngine({
             // A draft undone during an unconfirmed write can have no changed
             // fields. The guarded PATCH still advances the revision, so the
             // abandoned request cannot land later on the old revision.
-            stored = await writeExisting(
-              itemId,
-              source.baseRevision,
-              editedItemFields(formSnapshot, source.savedSignature),
+            stored = await writeExistingWithTagRecovery(itemId, source.baseRevision, () =>
+              editedItemFields(currentFormSnapshot, source.savedSignature),
             )
           } catch (error) {
             if (!(error instanceof SaveConflict)) throw error
@@ -366,11 +436,19 @@ export function createSaveEngine({
       }
       if (action !== null && action !== "delete" && !stored) {
         if (itemId !== null && wasItemDeletedByUser(itemId)) return
-        const response = await send("POST", {
-          item: newItemRequestBody(formSnapshot, workspaceId, uid),
-        })
-        const result = (await readWriteResult<{ item: ItemRecord }>(response)).item
-        stored = response.status === 200 ? await recover(result) : result
+        for (;;) {
+          try {
+            const response = await send("POST", {
+              item: newItemRequestBody(currentFormSnapshot, workspaceId, uid),
+            })
+            const result = (await readWriteResult<{ item: ItemRecord }>(response)).item
+            stored = response.status === 200 ? await recover(result) : result
+            break
+          } catch (error) {
+            if (await recoverMissingTags(error)) continue
+            throw error
+          }
+        }
       }
 
       if (!currentScope()) return
@@ -455,10 +533,10 @@ export function createSaveEngine({
         }
         const live = getOpenItems().find((entry) => entry.uid === uid)
         if (live) {
-          failedSignatures.set(live.key, draftSignature)
+          failedSignatures.set(live.key, currentDraftSignature)
           patchEntry(live.key, {
             saveStatus:
-              serializeItemDraft(live.itemId, live.form) === draftSignature ||
+              serializeItemDraft(live.itemId, live.form) === currentDraftSignature ||
               error instanceof SaveConflict
                 ? "error"
                 : settledSaveStatus(live),

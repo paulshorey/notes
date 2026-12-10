@@ -253,7 +253,12 @@ export const useItemsAppStore = create<ItemsAppStore>((set, get) => {
   // neighbor closed, the ring was restored) is taken over only by a view that then
   // shows it in its editor.
   openExistingItem: (item) => {
-    const { state, removed } = openExistingItemIn(openItemsSlice(get()), item, get().maxOpenItems)
+    const { state, removed } = openExistingItemIn(
+      openItemsSlice(get()),
+      item,
+      get().maxOpenItems,
+      { discardEmptyOutgoing: !get().activeViewAlwaysShowsEditor },
+    )
     commitRingWithClaim(state, { opened: true })
     return removed
   },
@@ -263,7 +268,9 @@ export const useItemsAppStore = create<ItemsAppStore>((set, get) => {
     return removed
   },
   activateEntry: (key) => {
-    const state = activateEntryIn(openItemsSlice(get()), key, get().maxOpenItems)
+    const state = activateEntryIn(openItemsSlice(get()), key, get().maxOpenItems, {
+      discardEmptyOutgoing: !get().activeViewAlwaysShowsEditor,
+    })
     commitRingWithClaim(state, { opened: true })
   },
   focusEntry: (key) => {

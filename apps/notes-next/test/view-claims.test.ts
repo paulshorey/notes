@@ -306,3 +306,55 @@ test("focusEntry commits the ring before beforeViewClaim so in-flight save state
   assert.equal(requests[1]?.body.expectedRevision, 1)
   reset()
 })
+
+test("sidebar and Recent quick jumps in note view preserve a pristine blank draft in place, bump openRequestCount, and refresh LRU", () => {
+  reset()
+  store().setActiveView("note", true)
+  store().openExistingItem(item(2))
+  store().openExistingItem(item(1))
+  store().openNewDraft()
+  const draftKey = store().activeKey!
+  assert.deepEqual(
+    store().openItems.map((entry) => entry.key),
+    [draftKey, "note:1", "note:2"],
+  )
+  const note2Before = store().openItems.find((entry) => entry.key === "note:2")!.lastActivatedAt
+  const beforeSidebar = store().openRequestCount
+
+  // Sidebar quick jump to already-open note:2 keeps [Blank, note:1, note:2] in place.
+  store().openExistingItem(item(2))
+  assert.equal(store().activeKey, "note:2")
+  assert.deepEqual(
+    store().openItems.map((entry) => entry.key),
+    [draftKey, "note:1", "note:2"],
+  )
+  assert.equal(store().openRequestCount, beforeSidebar + 1)
+  const note2AfterSidebar = store().openItems.find((entry) => entry.key === "note:2")!.lastActivatedAt
+  assert.ok(note2AfterSidebar > note2Before)
+
+  // Return to the pristine blank draft, then jump to note:1 via Recent (activateEntry).
+  store().focusEntry(draftKey)
+  const note1Before = store().openItems.find((entry) => entry.key === "note:1")!.lastActivatedAt
+  const beforeRecent = store().openRequestCount
+  store().activateEntry("note:1")
+  assert.equal(store().activeKey, "note:1")
+  assert.deepEqual(
+    store().openItems.map((entry) => entry.key),
+    [draftKey, "note:1", "note:2"],
+  )
+  assert.equal(store().openRequestCount, beforeRecent + 1)
+  const note1AfterRecent = store().openItems.find((entry) => entry.key === "note:1")!.lastActivatedAt
+  assert.ok(note1AfterRecent > note1Before)
+
+  // In Tasks (`alwaysShowsEditor: false`), jumping away from an untouched blank draft still discards it.
+  reset()
+  store().setActiveView("task", false)
+  store().openExistingItem(item(1))
+  store().openNewDraft()
+  store().activateEntry("note:1")
+  assert.deepEqual(
+    store().openItems.map((entry) => entry.key),
+    ["note:1"],
+  )
+  reset()
+})
