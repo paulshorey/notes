@@ -18,6 +18,7 @@ import {
   openExistingItem,
   openNewDraft,
   patchEntry,
+  patchEntryForm,
   type OpenItemsState,
 } from "../src/stores/openItems"
 
@@ -56,7 +57,7 @@ test("openExistingNote activates the note and puts it at the head", () => {
   assert.deepEqual(keys(state), [itemEntryKey(2), itemEntryKey(1)])
 })
 
-test("reopening an already-open note preserves its draft and promotes it", () => {
+test("reopening an already-open note preserves its draft in place and refreshes recency", () => {
   let state = openItems([1, 2])
   state = patchEntry(state, itemEntryKey(1), (entry) => ({
     form: { ...entry.form, description: "unsaved edits" },
@@ -65,8 +66,16 @@ test("reopening an already-open note preserves its draft and promotes it", () =>
   const { state: reopened } = openExistingItem(state, makeItem(1, "server copy"))
 
   assert.equal(reopened.activeKey, itemEntryKey(1))
-  assert.deepEqual(keys(reopened), [itemEntryKey(1), itemEntryKey(2)])
+  assert.deepEqual(keys(reopened), [itemEntryKey(2), itemEntryKey(1)])
   assert.equal(getActiveEntry(reopened)?.form.description, "unsaved edits")
+
+  // Refreshing recency in place protects note:1 from LRU eviction when note:3 opens.
+  const { state: afterThird, removed } = openExistingItem(reopened, makeItem(3), 2)
+  assert.deepEqual(keys(afterThird), [itemEntryKey(3), itemEntryKey(1)])
+  assert.deepEqual(
+    removed.map((entry) => entry.key),
+    [itemEntryKey(2)],
+  )
 })
 
 test("openExistingNote records the record's timeModified as the base revision", () => {
@@ -235,6 +244,34 @@ test("walking away from an untouched draft discards it", () => {
   assert.equal(next.backStack.length, 0)
 })
 
+test("in-place focus keeps an untouched draft in the stack so cards do not shift", () => {
+  const { state: withDraft } = openNewDraft(openItems([1]), { statusId: 4 })
+  const draftKey = withDraft.activeKey!
+
+  const focused = activate(withDraft, itemEntryKey(1), 10, { discardEmptyOutgoing: false })
+
+  assert.equal(focused.activeKey, itemEntryKey(1))
+  assert.deepEqual(keys(focused), [draftKey, itemEntryKey(1)])
+
+  // Pressing + again reuses that inactive top draft with fresh defaults rather than inheriting its status.
+  const { state: reused } = openNewDraft(focused, { categoryId: 7, categoryLabel: "work" })
+  assert.equal(reused.activeKey, draftKey)
+  assert.deepEqual(keys(reused), [draftKey, itemEntryKey(1)])
+  assert.equal(getActiveEntry(reused)?.form.selectedCategoryId, 7)
+  assert.equal(getActiveEntry(reused)?.form.selectedStatusId, null)
+})
+
+test("closing an active middle card keeps the remaining stack order intact", () => {
+  let state = openItems([1, 2, 3])
+  state = activate(state, itemEntryKey(2))
+  assert.deepEqual(keys(state), [itemEntryKey(3), itemEntryKey(2), itemEntryKey(1)])
+
+  const { state: afterClose } = closeEntry(state, itemEntryKey(2))
+
+  assert.equal(afterClose.activeKey, itemEntryKey(3))
+  assert.deepEqual(keys(afterClose), [itemEntryKey(3), itemEntryKey(1)])
+})
+
 test("walking away from a draft with content keeps it", () => {
   const { state: withDraft } = openNewDraft(openItems([1]), {})
   const typed = patchEntry(withDraft, withDraft.activeKey!, (entry) => ({
@@ -330,4 +367,69 @@ test("a view takes over only the active entry", () => {
     0,
     "an empty ring has nothing to claim",
   )
+})
+
+test("openNewDraft does not jump down the stack to reuse an empty draft below index 0", () => {
+  const { state: withDraft } = openNewDraft(openItems([1]), {})
+  const draftKey = withDraft.activeKey!
+  const focused = activate(withDraft, itemEntryKey(1), 10, { discardEmptyOutgoing: false })
+  const { state: withNewTop } = openExistingItem(focused, makeItem(2))
+  assert.deepEqual(keys(withNewTop), [itemEntryKey(2), draftKey, itemEntryKey(1)])
+
+  const { state: added } = openNewDraft(withNewTop, {})
+
+  assert.notEqual(added.activeKey, draftKey)
+  assert.equal(added.openItems[0]?.key, added.activeKey)
+  assert.deepEqual(keys(added), [added.activeKey!, itemEntryKey(2), draftKey, itemEntryKey(1)])
+})
+
+test("unsettled cleared drafts are neither reused by openNewDraft nor discarded by activate", () => {
+  const unsettledPatches = [
+    { saveStatus: "saving" as const },
+    { saveStatus: "error" as const },
+    { pendingTaxonomyCount: 1 },
+    { needsReconcile: true },
+    { deferredCreateLookup: true },
+    { conflict: makeItem(99, "remote") },
+  ]
+
+  for (const patch of unsettledPatches) {
+    const { state: withDraft } = openNewDraft(openItems([1]), {})
+    const draftKey = withDraft.activeKey!
+    const unsettled = patchEntry(withDraft, draftKey, patch)
+
+    assert.equal(isEmptyDraft(getActiveEntry(unsettled)!), false)
+
+    const activated = activate(unsettled, itemEntryKey(1))
+    assert.deepEqual(
+      keys(activated),
+      [draftKey, itemEntryKey(1)],
+      "activate must not drop an unsettled draft",
+    )
+
+    const { state: added } = openNewDraft(activated, {})
+    assert.notEqual(added.activeKey, draftKey, "openNewDraft must not reuse an unsettled draft")
+    assert.equal(added.openItems[0]?.key, added.activeKey)
+    assert.deepEqual(keys(added), [added.activeKey!, draftKey, itemEntryKey(1)])
+  }
+})
+
+test("patchEntryForm preserves deferredCreateLookup across typing and undoing replacement text", () => {
+  const { state: withDraft } = openNewDraft(openItems([1]), {})
+  const draftKey = withDraft.activeKey!
+  const deferred = patchEntry(withDraft, draftKey, { deferredCreateLookup: true })
+
+  const typed = patchEntryForm(deferred, draftKey, (form) => ({
+    ...form,
+    description: "replacement text",
+  }))
+  assert.equal(findEntry(typed, draftKey)?.deferredCreateLookup, true)
+  assert.equal(findEntry(typed, draftKey)?.form.description, "replacement text")
+
+  const undone = patchEntryForm(typed, draftKey, (form) => ({
+    ...form,
+    description: "",
+  }))
+  assert.equal(findEntry(undone, draftKey)?.deferredCreateLookup, true)
+  assert.equal(isEmptyDraft(findEntry(undone, draftKey)!), false)
 })

@@ -532,7 +532,14 @@ function revealInitialMatch(
   clearRevealTimerRef: MutableRefObject<number | null>,
 ) {
   const match = findInitialRevealRange(view.state.doc, queryText);
-  if (!match) return;
+  if (!match) {
+    if (clearRevealTimerRef.current !== null) {
+      window.clearTimeout(clearRevealTimerRef.current);
+      clearRevealTimerRef.current = null;
+    }
+    view.dispatch({ effects: setInitialReveal.of(null) });
+    return;
+  }
 
   const { from, to } = match;
   view.dispatch({

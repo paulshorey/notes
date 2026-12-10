@@ -1,6 +1,5 @@
 "use client"
 
-import { markItemDeletedByUser, unmarkItemDeletedByUser } from "@/lib/userDeletedItems"
 import {
   type BootstrapResponse,
   type CategoryRecord,
@@ -28,6 +27,7 @@ import { updateItemsCacheList, writeItemsCache } from "@/lib/itemsCache"
 import {
   type OpenItemKey,
   createEmptyOpenItemsState,
+  findEntryForItem,
   isEmptyDraft,
   itemEntryKey,
 } from "@/stores/openItems"
@@ -45,7 +45,7 @@ import {
   runListWrite,
   storedItemFields,
 } from "@/lib/listWrites"
-import { collectSessionFlushEntries, stateWithDetachedSaves } from "@/lib/openItemsExit"
+import { stateWithDetachedSaves } from "@/lib/openItemsExit"
 import { isPreferencesObject } from "@/lib/userPreferences"
 import { newPublicUid } from "@/lib/publicUid"
 import { canSaveEntry } from "@/views/registry"
@@ -57,6 +57,21 @@ import {
   itemFilingLabel,
   upsertCategory,
 } from "@/lib/itemFiling"
+import {
+  applyTaxonomyToOpenOrDetached,
+  findMissingTagIds,
+  prepareGroupActionWrites,
+  pruneDeletedTagsFromDetachedSaves,
+  runTrackedDelete,
+  runTrackedTaxonomy,
+} from "@/lib/detachedTaxonomy"
+import { markItemDeletionConfirmed, unmarkItemDeletedByUser } from "@/lib/userDeletedItems"
+import {
+  mergeStartupCategories,
+  mergeStartupItems,
+  mergeStartupStatuses,
+  mergeStartupTags,
+} from "@/lib/startupItems"
 import { isResultsDrawerLayout } from "@/lib/resultsColumn"
 import { isEntryDirty } from "@/workspace/shared"
 import type { WorkspaceStateOutput } from "./useWorkspaceState"
@@ -67,6 +82,7 @@ import type { ItemListsOutput } from "./useItemLists"
 
 /** Browsers refuse a keepalive request whose body is 64 KiB or more; this leaves room. */
 const KEEPALIVE_BODY_LIMIT = 60 * 1024
+const BACKGROUND_WRITE_TIMEOUT_MS = 30_000
 
 export function useTaxonomyActions(
   ctx: WorkspaceStateOutput &
@@ -78,6 +94,7 @@ export function useTaxonomyActions(
   const timeSaveAttempts = useMemo(createSaveAttempts, [])
   // The last list write for each item, so the next one for that item waits its turn.
   const listWritesByItemRef = useRef(new Map<number, Promise<void>>())
+  const pendingDeletesByItemRef = useRef(new Map<number, Promise<boolean>>())
   const latestCleanupRefreshRef = useRef(0)
   const categoryCreatesRef = useRef(new Map<string, Promise<CategoryRecord | null>>())
 
@@ -86,6 +103,7 @@ export function useTaxonomyActions(
     activeWorkspaceId,
     activeWorkspaceIdRef,
     applyServerItemToEntry,
+    backgroundWritesRef,
     categories,
     categoriesRef,
     clearMessages,
@@ -98,6 +116,7 @@ export function useTaxonomyActions(
     editTagLabel,
     editingTag,
     fallbackTagId,
+    forgetDeletedItem,
     groupDeferredSaveKeysRef,
     itemsRef,
     mergeSavedItem,
@@ -107,11 +126,14 @@ export function useTaxonomyActions(
     patchEntry,
     patchEntryForm,
     patchEveryEntry,
+    pendingTaxonomyByUidRef,
     persistOpenItemsRef,
     queuedAutosaveKeysRef,
+    findMissingTagIdsRef,
     refreshResults,
     rehydrateOpenItems,
     remapEntriesAfterCategoryChange,
+    resumeDeferredCreateLookups,
     saveEntry,
     scheduleTaxonomyRefresh,
     saveInFlightRef,
@@ -146,7 +168,10 @@ export function useTaxonomyActions(
     userRef,
   } = ctx
 
-  const handleTagValuesChange = (nextValues: string[]) => {
+  const handleTagValuesChange = (
+    nextValues: string[],
+    targetKey: OpenItemKey | null = activeKey,
+  ) => {
     const cleanedValues: string[] = []
     const seen = new Set<string>()
 
@@ -168,14 +193,14 @@ export function useTaxonomyActions(
       (value) => !tags.some((tag) => normalizeLabel(tag.label) === normalizeLabel(value)),
     )
 
-    if (activeKey === null) return
+    if (targetKey === null) return
 
-    patchEntry(activeKey, (entry) => ({
+    patchEntry(targetKey, (entry) => ({
       form: { ...entry.form, selectedTagIds: nextSelectedTagIds },
       pendingTagLabels: nextPendingLabels,
     }))
     nextPendingLabels.forEach((label) => {
-      void handleCreateTag(label, activeKey)
+      void handleCreateTag(label, targetKey)
     })
   }
 
@@ -193,6 +218,7 @@ export function useTaxonomyActions(
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ userId: user.id, workspaceId: activeWorkspaceId, label }),
+        signal: AbortSignal.timeout(BACKGROUND_WRITE_TIMEOUT_MS),
       })
       const data = await readJson<import("@lib/db-items").StatusResponse>(response)
       if (useWorkspaceStore.getState().activeWorkspaceId !== activeWorkspaceId) return null
@@ -208,18 +234,58 @@ export function useTaxonomyActions(
     }
   }
 
+  const isSameTaxonomyScope = (userId: number | null, workspaceId: number | null) =>
+    useWorkspaceStore.getState().user?.id === userId &&
+    useWorkspaceStore.getState().activeWorkspaceId === workspaceId
+
+  const taxonomyTargetDeps = (userId: number | null, workspaceId: number | null) => ({
+    getOpenItems: () => useItemsAppStore.getState().openItems,
+    detachedSaves: detachedSavesRef.current,
+    pendingTaxonomyByUid: pendingTaxonomyByUidRef.current,
+    directWrites: backgroundWritesRef.current,
+    isSameScope: () => isSameTaxonomyScope(userId, workspaceId),
+    patchEntry,
+    persistOpenItems: () => persistOpenItemsRef.current(),
+    saveEntry,
+  })
+
+  const runTrackedTaxonomyForTarget = (
+    targetKey: OpenItemKey,
+    targetUid: string,
+    userId: number | null,
+    workspaceId: number | null,
+    work: () => Promise<boolean>,
+  ) =>
+    runTrackedTaxonomy(taxonomyTargetDeps(userId, workspaceId), targetKey, targetUid, work)
+
   const handleCreateStatus = async (
     rawLabel: string,
     targetKey: OpenItemKey | null = activeKey,
   ) => {
     if (targetKey === null) return
-    try {
-      const statusId = await createWorkspaceStatus(rawLabel)
-      if (statusId !== null)
-        patchEntryForm(targetKey, (form) => ({ ...form, selectedStatusId: statusId }))
-    } catch (error) {
-      setErrorMessage(getErrorMessage(error))
-    }
+    const target = useItemsAppStore.getState().openItems.find((entry) => entry.key === targetKey)
+    if (!target) return
+    const targetUid = target.uid
+    const userId = user?.id ?? null
+    const workspaceId = activeWorkspaceId
+    await runTrackedTaxonomyForTarget(targetKey, targetUid, userId, workspaceId, async () => {
+      try {
+        const statusId = await createWorkspaceStatus(rawLabel)
+        if (statusId === null) return true
+        if (!isSameTaxonomyScope(userId, workspaceId)) return true
+        applyTaxonomyToOpenOrDetached(
+          taxonomyTargetDeps(userId, workspaceId),
+          targetKey,
+          targetUid,
+          (entry) => ({ form: { ...entry.form, selectedStatusId: statusId } }),
+          (record) => ({ ...record, form: { ...record.form, selectedStatusId: statusId } }),
+        )
+        return true
+      } catch (error) {
+        setErrorMessage(getErrorMessage(error))
+        return false
+      }
+    })
   }
 
   /**
@@ -232,7 +298,7 @@ export function useTaxonomyActions(
     clearMessages()
     openItemEntry(item)
 
-    const key = itemEntryKey(item.id)
+    const key = findEntryForItem(useItemsAppStore.getState(), item)?.key ?? itemEntryKey(item.id)
     patchEntry(key, {
       autofocus: !isResultsDrawerLayout(),
       revealText: searchMode ? trimmedSearchQuery : null,
@@ -256,10 +322,13 @@ export function useTaxonomyActions(
     closeIfDrawer()
   }
 
-  const handleSelectFiling = (destination: ItemFiling) => {
-    if (activeKey === null) return
+  const handleSelectFiling = (
+    destination: ItemFiling,
+    targetKey: OpenItemKey | null = activeKey,
+  ) => {
+    if (targetKey === null) return
     const filing = existingFiling(categories, destination)
-    patchEntry(activeKey, (entry) => ({
+    patchEntry(targetKey, (entry) => ({
       form: {
         ...entry.form,
         selectedCategoryId: filing.categoryId,
@@ -269,10 +338,10 @@ export function useTaxonomyActions(
     }))
   }
 
-  const handleSelectSubcategory = (rawId: string) => {
-    if (activeKey === null) return
+  const handleSelectSubcategory = (rawId: string, targetKey: OpenItemKey | null = activeKey) => {
+    if (targetKey === null) return
     const id = rawId === "" ? null : Number.parseInt(rawId, 10)
-    patchEntry(activeKey, (entry) => {
+    patchEntry(targetKey, (entry) => {
       const filing = existingFiling(categories, {
         categoryId: entry.form.selectedCategoryId,
         // Choosing the current subcategory again clears it.
@@ -285,11 +354,78 @@ export function useTaxonomyActions(
     })
   }
 
-  const handleSelectStatus = (rawId: string) => {
-    if (activeKey === null) return
+  const handleSelectStatus = (rawId: string, targetKey: OpenItemKey | null = activeKey) => {
+    if (targetKey === null) return
     const id = rawId === "" ? null : Number.parseInt(rawId, 10)
     if (id !== null && !statuses.some((status) => status.id === id)) return
-    patchEntryForm(activeKey, (form) => ({ ...form, selectedStatusId: id }))
+    patchEntryForm(targetKey, (form) => ({ ...form, selectedStatusId: id }))
+  }
+
+  const createWorkspaceTag = async (rawLabel: string): Promise<TagRecord | null> => {
+    const workspaceId = activeWorkspaceId
+    if (!user || workspaceId === null) {
+      throw new Error("Sign in before adding tags.")
+    }
+    const label = rawLabel.trim()
+    if (label === "") return null
+    const normalizedLabel = normalizeLabel(label)
+    const workspace = useWorkspaceStore.getState()
+    if (workspace.user?.id !== user.id || workspace.activeWorkspaceId !== workspaceId) return null
+    const existingTag = workspace.tags.find(
+      (tag) => normalizeLabel(tag.label) === normalizedLabel,
+    )
+    if (existingTag) return existingTag
+
+    // Share one create request across cards requesting the same new label so
+    // every requesting card still receives the created tag or error cleanup.
+    const pendingCreates = creatingTagLabelsRef.current
+    const requestKey = JSON.stringify([user.id, workspaceId, normalizedLabel])
+    const pendingCreate = pendingCreates.get(requestKey)
+    if (pendingCreate) return pendingCreate
+
+    clearMessages()
+    setCreateTagPending(true)
+    const request = (async () => {
+      const response = await fetch("/api/tags", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ userId: user.id, workspaceId, label }),
+        signal: AbortSignal.timeout(BACKGROUND_WRITE_TIMEOUT_MS),
+      })
+      const data = await readJson<CreateTagResponse>(response)
+      if (!isSameTaxonomyScope(user.id, workspaceId)) return null
+      setTags((prev) => {
+        const without = prev.filter((c) => c.id !== data.tag.id)
+        return [...without, data.tag].sort((a, b) =>
+          a.label.localeCompare(b.label, undefined, { sensitivity: "base" }),
+        )
+      })
+      setStatusMessage(`Tag “${data.tag.label}” added.`)
+      return data.tag
+    })().finally(() => {
+      pendingCreates.delete(requestKey)
+      setCreateTagPending(pendingCreates.size > 0)
+    })
+    pendingCreates.set(requestKey, request)
+    return request
+  }
+
+  findMissingTagIdsRef.current = (tagIds) => {
+    const currentUser = userRef.current
+    const workspaceId = activeWorkspaceIdRef.current
+    if (!currentUser || workspaceId === null) return Promise.resolve(null)
+    return findMissingTagIds(tagIds, {
+      isSameScope: () => isSameTaxonomyScope(currentUser.id, workspaceId),
+      getTags: () => useWorkspaceStore.getState().tags,
+      fetchLiveTags: async () => {
+        const response = await fetch(`/api/tags?workspaceId=${workspaceId}`, {
+          cache: "no-store",
+          signal: AbortSignal.timeout(BACKGROUND_WRITE_TIMEOUT_MS),
+        })
+        return (await readJson<{ tags: TagRecord[] }>(response)).tags
+      },
+      setTags,
+    })
   }
 
   // `targetKey` is captured by the caller before this awaits. Without it, a tag
@@ -306,66 +442,75 @@ export function useTaxonomyActions(
       return
     }
 
-    const dropPendingLabel = (normalized: string) =>
-      patchEntry(targetKey, (entry) => ({
-        pendingTagLabels: entry.pendingTagLabels.filter(
-          (item) => normalizeLabel(item) !== normalized,
-        ),
-      }))
+    const target = useItemsAppStore.getState().openItems.find((entry) => entry.key === targetKey)
+    if (!target) return
+    const targetUid = target.uid
+    const userId = user.id
+    const workspaceId = activeWorkspaceId
 
-    const selectTag = (tagId: number) =>
-      patchEntry(targetKey, (entry) => ({
-        form: {
-          ...entry.form,
-          selectedTagIds: entry.form.selectedTagIds.includes(tagId)
-            ? entry.form.selectedTagIds
-            : [...entry.form.selectedTagIds, tagId],
+    const finishPendingTag = (normalized: string, tagId: number | null) => {
+      if (!isSameTaxonomyScope(userId, workspaceId)) return
+      applyTaxonomyToOpenOrDetached(
+        taxonomyTargetDeps(userId, workspaceId),
+        targetKey,
+        targetUid,
+        (entry) => {
+          const hadPending = entry.pendingTagLabels.some(
+            (item) => normalizeLabel(item) === normalized,
+          )
+          const pendingTagLabels = entry.pendingTagLabels.filter(
+            (item) => normalizeLabel(item) !== normalized,
+          )
+          if (tagId === null || !hadPending) return { pendingTagLabels }
+          return {
+            pendingTagLabels,
+            form: {
+              ...entry.form,
+              selectedTagIds: entry.form.selectedTagIds.includes(tagId)
+                ? entry.form.selectedTagIds
+                : [...entry.form.selectedTagIds, tagId],
+            },
+          }
         },
-      }))
+        (record) => {
+          const currentPending = record.pendingTagLabels ?? []
+          const hadPending = currentPending.some((item) => normalizeLabel(item) === normalized)
+          const pendingTagLabels = currentPending.filter(
+            (item) => normalizeLabel(item) !== normalized,
+          )
+          if (tagId === null || !hadPending) return { ...record, pendingTagLabels }
+          return {
+            ...record,
+            pendingTagLabels,
+            form: {
+              ...record.form,
+              selectedTagIds: record.form.selectedTagIds.includes(tagId)
+                ? record.form.selectedTagIds
+                : [...record.form.selectedTagIds, tagId],
+            },
+          }
+        },
+      )
+    }
 
     const normalizedLabel = normalizeLabel(label)
     const existingTag = tags.find((tag) => normalizeLabel(tag.label) === normalizedLabel)
     if (existingTag) {
-      dropPendingLabel(normalizedLabel)
-      selectTag(existingTag.id)
+      finishPendingTag(normalizedLabel, existingTag.id)
       return
     }
-    // Deliberately global: two entries asking for the same new label should
-    // still only create one tag.
-    if (creatingTagLabelsRef.current.has(normalizedLabel)) {
-      return
-    }
-    clearMessages()
-    creatingTagLabelsRef.current.add(normalizedLabel)
-    setCreateTagPending(true)
-    try {
-      const response = await fetch("/api/tags", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ userId: user.id, workspaceId: activeWorkspaceId, label }),
-      })
-      const data = await readJson<CreateTagResponse>(response)
-      setTags((prev) => {
-        const without = prev.filter((c) => c.id !== data.tag.id)
-        return [...without, data.tag].sort((a, b) =>
-          a.label.localeCompare(b.label, undefined, { sensitivity: "base" }),
-        )
-      })
-      const shouldKeepSelected = useItemsAppStore
-        .getState()
-        .openItems.find((entry) => entry.key === targetKey)
-        ?.pendingTagLabels.some((item) => normalizeLabel(item) === normalizedLabel)
 
-      dropPendingLabel(normalizedLabel)
-      if (shouldKeepSelected) selectTag(data.tag.id)
-      setStatusMessage(`Tag “${data.tag.label}” added.`)
-    } catch (error) {
-      dropPendingLabel(normalizedLabel)
-      setErrorMessage(getErrorMessage(error))
-    } finally {
-      creatingTagLabelsRef.current.delete(normalizedLabel)
-      setCreateTagPending(false)
-    }
+    await runTrackedTaxonomyForTarget(targetKey, targetUid, userId, workspaceId, async () => {
+      try {
+        const tag = await createWorkspaceTag(label)
+        finishPendingTag(normalizedLabel, tag?.id ?? null)
+        return true
+      } catch (error) {
+        finishPendingTag(normalizedLabel, null)
+        setErrorMessage(getErrorMessage(error))
+        return false
+      }
+    })
   }
 
   const createWorkspaceCategory = async (rawLabel: string): Promise<CategoryRecord | null> => {
@@ -395,6 +540,7 @@ export function useTaxonomyActions(
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ userId: user.id, workspaceId, label }),
+        signal: AbortSignal.timeout(BACKGROUND_WRITE_TIMEOUT_MS),
       })
       const data = await readJson<CreateCategoryResponse>(response)
       if (
@@ -419,21 +565,49 @@ export function useTaxonomyActions(
     targetKey: OpenItemKey | null = activeKey,
   ) => {
     if (targetKey === null) return
-    try {
-      const category = await createWorkspaceCategory(rawLabel)
-      if (!category) return
-      patchEntry(targetKey, (entry) => ({
-        form: {
-          ...entry.form,
-          selectedCategoryId: category.id,
-          selectedSubcategoryId:
-            entry.form.selectedCategoryId === category.id ? entry.form.selectedSubcategoryId : null,
-        },
-        categoryInputValue: category.label,
-      }))
-    } catch (error) {
-      setErrorMessage(getErrorMessage(error))
-    }
+    const target = useItemsAppStore.getState().openItems.find((entry) => entry.key === targetKey)
+    if (!target) return
+    const targetUid = target.uid
+    const userId = user?.id ?? null
+    const workspaceId = activeWorkspaceId
+    await runTrackedTaxonomyForTarget(targetKey, targetUid, userId, workspaceId, async () => {
+      try {
+        const category = await createWorkspaceCategory(rawLabel)
+        if (!category) return true
+        if (!isSameTaxonomyScope(userId, workspaceId)) return true
+        applyTaxonomyToOpenOrDetached(
+          taxonomyTargetDeps(userId, workspaceId),
+          targetKey,
+          targetUid,
+          (entry) => ({
+            form: {
+              ...entry.form,
+              selectedCategoryId: category.id,
+              selectedSubcategoryId:
+                entry.form.selectedCategoryId === category.id
+                  ? entry.form.selectedSubcategoryId
+                  : null,
+            },
+            categoryInputValue: category.label,
+          }),
+          (record) => ({
+            ...record,
+            form: {
+              ...record.form,
+              selectedCategoryId: category.id,
+              selectedSubcategoryId:
+                record.form.selectedCategoryId === category.id
+                  ? record.form.selectedSubcategoryId
+                  : null,
+            },
+          }),
+        )
+        return true
+      } catch (error) {
+        setErrorMessage(getErrorMessage(error))
+        return false
+      }
+    })
   }
 
   const createWorkspaceSubcategory = async (categoryId: number | null, rawLabel: string) => {
@@ -462,6 +636,7 @@ export function useTaxonomyActions(
           categoryId: category.id,
           label,
         }),
+        signal: AbortSignal.timeout(BACKGROUND_WRITE_TIMEOUT_MS),
       })
       const data = await readJson<CreateCategoryResponse>(response)
       if (!data.subcategory) throw new Error("The subcategory was not created.")
@@ -479,27 +654,45 @@ export function useTaxonomyActions(
     targetKey: OpenItemKey | null = activeKey,
   ) => {
     if (targetKey === null) return
-    const categoryId = useItemsAppStore
-      .getState()
-      .openItems.find((entry) => entry.key === targetKey)?.form.selectedCategoryId
-    if (categoryId == null) return
-    try {
-      const subcategoryId = await createWorkspaceSubcategory(categoryId, rawLabel)
-      if (subcategoryId === null) return
-      patchEntry(targetKey, (entry) =>
-        entry.form.selectedCategoryId === categoryId
-          ? {
-              form: { ...entry.form, selectedSubcategoryId: subcategoryId },
-              categoryInputValue: filingLabel(useWorkspaceStore.getState().categories, {
-                categoryId,
-                subcategoryId,
-              }),
-            }
-          : {},
-      )
-    } catch (error) {
-      setErrorMessage(getErrorMessage(error))
-    }
+    const target = useItemsAppStore.getState().openItems.find((entry) => entry.key === targetKey)
+    const categoryId = target?.form.selectedCategoryId
+    if (!target || categoryId == null) return
+    const targetUid = target.uid
+    const userId = user?.id ?? null
+    const workspaceId = activeWorkspaceId
+    await runTrackedTaxonomyForTarget(targetKey, targetUid, userId, workspaceId, async () => {
+      try {
+        const subcategoryId = await createWorkspaceSubcategory(categoryId, rawLabel)
+        if (subcategoryId === null) return true
+        if (!isSameTaxonomyScope(userId, workspaceId)) return true
+        applyTaxonomyToOpenOrDetached(
+          taxonomyTargetDeps(userId, workspaceId),
+          targetKey,
+          targetUid,
+          (entry) =>
+            entry.form.selectedCategoryId === categoryId
+              ? {
+                  form: { ...entry.form, selectedSubcategoryId: subcategoryId },
+                  categoryInputValue: filingLabel(useWorkspaceStore.getState().categories, {
+                    categoryId,
+                    subcategoryId,
+                  }),
+                }
+              : {},
+          (record) =>
+            record.form.selectedCategoryId === categoryId
+              ? {
+                  ...record,
+                  form: { ...record.form, selectedSubcategoryId: subcategoryId },
+                }
+              : null,
+        )
+        return true
+      } catch (error) {
+        setErrorMessage(getErrorMessage(error))
+        return false
+      }
+    })
   }
 
   const resolveWorkspaceTag = async (rawLabel: string): Promise<TagRecord | null> => {
@@ -650,6 +843,9 @@ export function useTaxonomyActions(
     patchEntry(entry.key, {
       ...baseline,
       form,
+      ...(form.description !== entry.form.description
+        ? { editorSessionId: entry.editorSessionId + 1 }
+        : {}),
       ...(refiled
         ? {
             categoryInputValue: filingLabel(useWorkspaceStore.getState().categories, {
@@ -711,31 +907,30 @@ export function useTaxonomyActions(
         window.clearTimeout(taxonomyRefreshTimeoutRef.current)
         taxonomyRefreshTimeoutRef.current = null
       }
-      // The modal pauses autosave and exit PATCHes. Flush dirty stored items so
-      // the preview includes their latest edits. New drafts stay local.
-      await settlePendingItemWrites()
-      signal?.throwIfAborted()
-      if (userRef.current?.id !== userId || activeWorkspaceIdRef.current !== workspaceId)
-        throw new Error("The active workspace changed. Reopen the group action.")
-      const entries = collectSessionFlushEntries(
-        useItemsAppStore.getState().openItems,
-        isEntryDirty,
-        canSaveEntry,
-      ).filter((entry) => entry.itemId !== null)
-      const detached = [...detachedSavesRef.current].filter(([, entry]) => entry.itemId !== null)
-      const saved = await Promise.all([
-        ...entries.map((entry) => saveEntry(entry.key, "flush")),
-        ...detached.map(([key]) => saveEntry(key, "flush")),
-      ])
-      signal?.throwIfAborted()
-      if (saved.some((value) => !value))
-        throw new Error("Save the pending note changes before changing this group.")
-      persistOpenItemsRef.current()
+      // The modal pauses autosave and exit PATCHes. Settle pending toolbar
+      // taxonomy callbacks and flush dirty stored items so the preview includes
+      // their latest edits. New drafts stay local.
+      await prepareGroupActionWrites(
+        {
+          backgroundWrites: backgroundWritesRef.current,
+          settlePendingItemWrites,
+          resumeDeferredCreateLookups,
+          isSameScope: () =>
+            userRef.current?.id === userId && activeWorkspaceIdRef.current === workspaceId,
+          getOpenItems: () => useItemsAppStore.getState().openItems,
+          detachedSaves: detachedSavesRef.current,
+          saveEntry,
+          persistOpenItems: () => persistOpenItemsRef.current(),
+        },
+        signal,
+      )
     },
     [
       activeWorkspaceIdRef,
+      backgroundWritesRef,
       detachedSavesRef,
       persistOpenItemsRef,
+      resumeDeferredCreateLookups,
       saveEntry,
       settlePendingItemWrites,
       taxonomyRefreshTimeoutRef,
@@ -746,6 +941,10 @@ export function useTaxonomyActions(
   const refreshAfterWorkspaceCleanup = useCallback(
     async (userId: number, workspaceId: number, destinationId?: number, signal?: AbortSignal) => {
       const requestId = ++latestCleanupRefreshRef.current
+      const beforeItems = useWorkspaceStore.getState().items
+      const beforeCategories = useWorkspaceStore.getState().categories
+      const beforeStatuses = useWorkspaceStore.getState().statuses
+      const beforeTags = useWorkspaceStore.getState().tags
       const isCurrent = () =>
         requestId === latestCleanupRefreshRef.current &&
         userRef.current?.id === userId &&
@@ -765,13 +964,34 @@ export function useTaxonomyActions(
       if (signal?.aborted || !isCurrent() || data.user.id !== userId) return
 
       const store = useItemsAppStore.getState()
-      if (!data.tags.some(({ id }) => id === store.selectedTagId)) store.setSelectedTagId(null)
+      const sameWorkspace = data.activeWorkspaceId === workspaceId
+      const nextItems = sameWorkspace
+        ? mergeStartupItems(beforeItems, useWorkspaceStore.getState().items, data.items)
+        : data.items
+      const nextCategories = sameWorkspace
+        ? mergeStartupCategories(
+            beforeCategories,
+            useWorkspaceStore.getState().categories,
+            data.categories,
+          )
+        : data.categories
+      const nextStatuses = sameWorkspace
+        ? mergeStartupStatuses(
+            beforeStatuses,
+            useWorkspaceStore.getState().statuses,
+            data.statuses,
+          )
+        : data.statuses
+      const nextTags = sameWorkspace
+        ? mergeStartupTags(beforeTags, useWorkspaceStore.getState().tags, data.tags)
+        : data.tags
+      if (!nextTags.some(({ id }) => id === store.selectedTagId)) store.setSelectedTagId(null)
       setWorkspaces(data.workspaces)
-      setItems(data.items)
-      setCategories(data.categories)
-      setTags(data.tags)
-      setStatuses(data.statuses)
-      if (data.activeWorkspaceId !== workspaceId) {
+      setItems(nextItems)
+      setCategories(nextCategories)
+      setTags(nextTags)
+      setStatuses(nextStatuses)
+      if (!sameWorkspace) {
         const drafts = stateWithDetachedSaves(store, detachedSavesRef.current).openItems.filter(
           (entry) => entry.itemId === null && !isEmptyDraft(entry),
         )
@@ -785,10 +1005,10 @@ export function useTaxonomyActions(
         store.replaceOpenItems(createEmptyOpenItemsState())
         rehydrateOpenItems(userId, {
           workspaceId: data.activeWorkspaceId,
-          itemList: data.items,
-          categoryList: data.categories,
-          statusList: data.statuses,
-          tagList: data.tags,
+          itemList: nextItems,
+          categoryList: nextCategories,
+          statusList: nextStatuses,
+          tagList: nextTags,
           pendingMerge: false,
           force: true,
           carriedDrafts: drafts,
@@ -802,9 +1022,16 @@ export function useTaxonomyActions(
           },
         }))
       }
-      remapEntriesAfterCategoryChange(data.items, data.categories, data.statuses, data.tags)
+      remapEntriesAfterCategoryChange(nextItems, nextCategories, nextStatuses, nextTags)
       persistOpenItemsRef.current()
-      writeItemsCache({ userId, ...data })
+      writeItemsCache({
+        userId,
+        ...data,
+        items: nextItems,
+        categories: nextCategories,
+        statuses: nextStatuses,
+        tags: nextTags,
+      })
     },
     [
       activeWorkspaceIdRef,
@@ -983,7 +1210,8 @@ export function useTaxonomyActions(
   }
 
   const performDeleteTag = async (tag: TagRecord) => {
-    if (!user) return
+    const workspaceId = activeWorkspaceId
+    if (!user || workspaceId === null) return
     clearMessages()
     setDeleteTagPending(true)
     try {
@@ -992,15 +1220,22 @@ export function useTaxonomyActions(
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
           userId: user.id,
-          workspaceId: activeWorkspaceId,
+          workspaceId,
           tagId: tag.id,
         }),
+        signal: AbortSignal.timeout(BACKGROUND_WRITE_TIMEOUT_MS),
       })
       const data = await readJson<DeleteTagResponse>(response)
       setTags((prev) => prev.filter((c) => c.id !== tag.id))
       if (selectedTagId === tag.id) {
         setSelectedTagId(null)
       }
+      pruneDeletedTagsFromDetachedSaves(
+        detachedSavesRef.current,
+        pendingTaxonomyByUidRef.current,
+        new Set([tag.id]),
+        () => persistOpenItemsRef.current(),
+      )
       await refreshResults(user.id)
       setStatusMessage(
         data.deletedLinks === 0
@@ -1111,11 +1346,7 @@ export function useTaxonomyActions(
         item: { workspaceId, ...change },
       }
       const journalKey = `notes-time-save:${userId}:${workspaceId}:${values.uid}`
-      const saveId = timeSaveAttempts.begin(
-        journalKey,
-        current ? "PATCH" : "POST",
-        operation,
-      )
+      const saveId = timeSaveAttempts.begin(journalKey, current ? "PATCH" : "POST", operation)
       const body = JSON.stringify({ userId, ...operation, saveId })
       const response = await fetch("/api/items", {
         method: current ? "PATCH" : "POST",
@@ -1199,6 +1430,7 @@ export function useTaxonomyActions(
    */
   const handleItemRestored = (item: ItemRecord) => {
     if (!user) return
+    unmarkItemDeletedByUser(item.id)
     const userId = user.id
     mergeSavedItem(userId, item)
     scheduleTaxonomyRefresh(userId)
@@ -1225,42 +1457,52 @@ export function useTaxonomyActions(
     if (!user || workspaceId === null) return false
     clearMessages()
     setDeletingItemId(itemId)
-    // Marked before the request: a save of the open entry that is answered 404 must not
-    // create the note again.
-    markItemDeletedByUser(itemId)
     try {
-      await settlePendingItemWrites()
-      if (userRef.current?.id !== user.id || activeWorkspaceIdRef.current !== workspaceId)
-        return false
-      const response = await fetch("/api/items", {
-        method: "DELETE",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ userId: user.id, itemId, workspaceId }),
-      })
-      await readJson<{ ok: true }>(response)
-      if (userRef.current?.id !== user.id || activeWorkspaceIdRef.current !== workspaceId)
-        return true
-      closeEntriesForItemInStore(itemId)
-      for (const [key, entry] of detachedSavesRef.current) {
-        if (entry.itemId !== itemId) continue
-        detachedSavesRef.current.delete(key)
-        queuedAutosaveKeysRef.current.delete(key)
-        groupDeferredSaveKeysRef.current.delete(key)
-      }
-      const latestItems = itemsRef.current.filter(({ id }) => id !== itemId)
-      setItems(latestItems)
-      updateItemsCacheList(user.id, workspaceId, "items", latestItems)
-      setSearchResults((previous) => previous.filter(({ item }) => item.id !== itemId))
-      persistOpenItemsRef.current()
-      setStatusMessage("Item moved to the trash.")
-      await refreshAfterWorkspaceCleanup(user.id, workspaceId).catch((error) =>
-        setErrorMessage(`The item was deleted. ${getErrorMessage(error)}`),
+      const deleted = await runTrackedDelete(
+        itemId,
+        {
+          backgroundWrites: backgroundWritesRef.current,
+          pendingDeletes: pendingDeletesByItemRef.current,
+          detachedSaves: detachedSavesRef.current,
+          isSameScope: () =>
+            userRef.current?.id === user.id && activeWorkspaceIdRef.current === workspaceId,
+          saveEntry,
+          onError: (error) => setErrorMessage(getErrorMessage(error)),
+        },
+        async (markRequested) => {
+          await settlePendingItemWrites()
+          if (userRef.current?.id !== user.id || activeWorkspaceIdRef.current !== workspaceId)
+            return false
+          markRequested()
+          const response = await fetch("/api/items", {
+            method: "DELETE",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ userId: user.id, itemId, workspaceId }),
+            signal: AbortSignal.timeout(BACKGROUND_WRITE_TIMEOUT_MS),
+          })
+          await readJson<{ ok: true }>(response)
+          markItemDeletionConfirmed(itemId)
+          if (userRef.current?.id !== user.id || activeWorkspaceIdRef.current !== workspaceId)
+            return true
+          closeEntriesForItemInStore(itemId)
+          for (const [key, entry] of detachedSavesRef.current) {
+            if (entry.itemId !== itemId) continue
+            detachedSavesRef.current.delete(key)
+            queuedAutosaveKeysRef.current.delete(key)
+            groupDeferredSaveKeysRef.current.delete(key)
+          }
+          forgetDeletedItem(user.id, workspaceId, itemId)
+          persistOpenItemsRef.current()
+          setStatusMessage("Item moved to the trash.")
+          return true
+        },
       )
-      return true
-    } catch (error) {
-      unmarkItemDeletedByUser(itemId)
-      setErrorMessage(getErrorMessage(error))
-      return false
+      if (deleted && userRef.current?.id === user.id && activeWorkspaceIdRef.current === workspaceId) {
+        await refreshAfterWorkspaceCleanup(user.id, workspaceId).catch((error) =>
+          setErrorMessage(`The item was deleted. ${getErrorMessage(error)}`),
+        )
+      }
+      return deleted
     } finally {
       setDeletingItemId(null)
     }

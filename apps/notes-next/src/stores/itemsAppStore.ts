@@ -118,6 +118,11 @@ type Actions = {
     categoryLabel?: string
   }) => OpenItemEntry[]
   activateEntry: (key: OpenItemKey) => void
+  /**
+   * Focus an already-open entry in place (e.g. clicking into a stacked editor)
+   * without reordering, discarding empty drafts, or counting as an open request.
+   */
+  focusEntry: (key: OpenItemKey) => void
   closeEntry: (key: OpenItemKey) => OpenItemEntry[]
   closeEntriesForItem: (itemId: ItemRef) => OpenItemEntry[]
   patchEntry: (
@@ -149,38 +154,6 @@ const defaultState: State = {
   pendingViewClaim: null,
 }
 
-/**
- * The ring with its active entry handed to the view on screen. `opened` says the user
- * opened or activated the entry; otherwise only a view that always shows the editor
- * takes it. Edits pending under the entry's previous view are sent first.
- */
-const claimForActiveView = (
-  state: State,
-  opened = false,
-): OpenItemsState & Partial<Pick<State, "pendingViewClaim">> => {
-  const ring = openItemsSlice(state)
-  // Nothing is decided here, so a hand-over already waiting keeps waiting.
-  if (!opened && !state.activeViewAlwaysShowsEditor) return ring
-  const active = getActiveEntry(ring)
-  const view = state.activeViewKind
-  if (!active || active.view === view) return { ...ring, pendingViewClaim: null }
-  const plan = state.beforeViewClaim?.(active) ?? {}
-  if (plan.wait) {
-    const { key } = active
-    void plan.wait.then((saved) => {
-      if (saved) useItemsAppStore.getState().finishViewClaim(key)
-    })
-    return { ...ring, pendingViewClaim: { key, view } }
-  }
-  return { ...claimActiveEntry(ring, view), pendingViewClaim: null }
-}
-
-/** The ring after the user opened or activated an entry in the view on screen. */
-const openedForActiveView = (state: State) => ({
-  ...claimForActiveView(state, true),
-  openRequestCount: state.openRequestCount + 1,
-})
-
 const openItemsSlice = (state: State): OpenItemsState => ({
   openItems: state.openItems,
   activeKey: state.activeKey,
@@ -188,7 +161,43 @@ const openItemsSlice = (state: State): OpenItemsState => ({
   nextDraftSequence: state.nextDraftSequence,
 })
 
-export const useItemsAppStore = create<ItemsAppStore>((set, get) => ({
+export const useItemsAppStore = create<ItemsAppStore>((set, get) => {
+  /**
+   * Commit a new ring first, then hand its active entry to the view on screen.
+   * Committing before calling `beforeViewClaim` ensures synchronous patches made
+   * by the save engine (`saveStatus: "saving"`, `needsReconcile: true`) are never
+   * overwritten by a stale pre-hook snapshot of the ring.
+   */
+  const commitRingWithClaim = (ring: OpenItemsState, { opened = false } = {}) => {
+    set({
+      ...ring,
+      ...(opened ? { openRequestCount: get().openRequestCount + 1 } : {}),
+    })
+    const current = get()
+    // Nothing is decided here, so a hand-over already waiting keeps waiting.
+    if (!opened && !current.activeViewAlwaysShowsEditor) return
+    const active = getActiveEntry(openItemsSlice(current))
+    const view = current.activeViewKind
+    if (!active || active.view === view) {
+      set({ pendingViewClaim: null })
+      return
+    }
+    const plan = current.beforeViewClaim?.(active) ?? {}
+    if (plan.wait) {
+      const { key } = active
+      set({ pendingViewClaim: { key, view } })
+      void plan.wait.then((saved) => {
+        if (saved) useItemsAppStore.getState().finishViewClaim(key)
+      })
+      return
+    }
+    set({
+      ...claimActiveEntry(openItemsSlice(get()), view),
+      pendingViewClaim: null,
+    })
+  }
+
+  return {
   ...defaultState,
   setItemGroupDialog: (itemGroupDialog) => set({ itemGroupDialog }),
   openWorkspaceMovePicker: (target, anchorRef) =>
@@ -219,7 +228,7 @@ export const useItemsAppStore = create<ItemsAppStore>((set, get) => ({
   setBeforeViewClaim: (beforeViewClaim) => set({ beforeViewClaim }),
   setActiveView: (kind, alwaysShowsEditor) => {
     set({ activeViewKind: kind, activeViewAlwaysShowsEditor: alwaysShowsEditor })
-    if (alwaysShowsEditor) set(claimForActiveView(get()))
+    if (alwaysShowsEditor) commitRingWithClaim(openItemsSlice(get()))
   },
   setResultsListVisible: (visible) => {
     set((current) => ({
@@ -244,22 +253,42 @@ export const useItemsAppStore = create<ItemsAppStore>((set, get) => ({
   // neighbor closed, the ring was restored) is taken over only by a view that then
   // shows it in its editor.
   openExistingItem: (item) => {
-    const { state, removed } = openExistingItemIn(openItemsSlice(get()), item, get().maxOpenItems)
-    set(openedForActiveView({ ...get(), ...state }))
+    const { state, removed } = openExistingItemIn(
+      openItemsSlice(get()),
+      item,
+      get().maxOpenItems,
+      { discardEmptyOutgoing: !get().activeViewAlwaysShowsEditor },
+    )
+    commitRingWithClaim(state, { opened: true })
     return removed
   },
   openNewDraft: (options = {}) => {
     const { state, removed } = openNewDraftIn(openItemsSlice(get()), options, get().maxOpenItems)
-    set(openedForActiveView({ ...get(), ...state }))
+    commitRingWithClaim(state, { opened: true })
     return removed
   },
   activateEntry: (key) => {
-    const state = activateEntryIn(openItemsSlice(get()), key, get().maxOpenItems)
-    set(openedForActiveView({ ...get(), ...state }))
+    const state = activateEntryIn(openItemsSlice(get()), key, get().maxOpenItems, {
+      discardEmptyOutgoing: !get().activeViewAlwaysShowsEditor,
+    })
+    commitRingWithClaim(state, { opened: true })
+  },
+  focusEntry: (key) => {
+    const state = activateEntryIn(openItemsSlice(get()), key, get().maxOpenItems, {
+      discardEmptyOutgoing: false,
+    })
+    commitRingWithClaim(state)
   },
   closeEntry: (key) => {
+    const prevOpenCount = get().openItems.length
     const { state, removed } = closeEntryIn(openItemsSlice(get()), key, get().maxOpenItems)
-    set(claimForActiveView({ ...get(), ...state }))
+    const replacedLastWithDraft =
+      get().activeViewAlwaysShowsEditor &&
+      removed.length > 0 &&
+      prevOpenCount === 1 &&
+      state.openItems.length === 1 &&
+      state.activeKey !== key
+    commitRingWithClaim(state, { opened: replacedLastWithDraft })
     return removed
   },
   closeEntriesForItem: (itemId) => {
@@ -268,7 +297,7 @@ export const useItemsAppStore = create<ItemsAppStore>((set, get) => ({
       itemId,
       get().maxOpenItems,
     )
-    set(claimForActiveView({ ...get(), ...state }))
+    commitRingWithClaim(state)
     return removed
   },
   patchEntry: (key, patch) => {
@@ -283,9 +312,10 @@ export const useItemsAppStore = create<ItemsAppStore>((set, get) => ({
     }))
   },
   replaceOpenItems: (next) => {
-    set(claimForActiveView({ ...get(), ...next }))
+    commitRingWithClaim(next)
   },
-}))
+  }
+})
 
 // Every selector below returns an existing reference or a primitive. A
 // selector that builds a new object or array each call hands

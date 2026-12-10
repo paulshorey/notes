@@ -9,6 +9,11 @@
   overflow: hidden;
 }
 
+.formColumnAutoHeight {
+  flex: 0 0 auto;
+  overflow: visible;
+}
+
 .saveIndicator {
   position: absolute;
   z-index: 1;
@@ -43,6 +48,12 @@
   min-height: 0;
   flex-direction: column;
   overflow: hidden;
+}
+
+.formAutoHeight {
+  flex: 0 0 auto;
+  height: auto;
+  overflow: visible;
 }
 /* @media (min-width: 721px) {
   .form {

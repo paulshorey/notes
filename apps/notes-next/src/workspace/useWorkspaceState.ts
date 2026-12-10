@@ -107,6 +107,8 @@ export function useWorkspaceState() {
 
   const activateEntryInStore = useItemsAppStore((state) => state.activateEntry)
 
+  const focusEntryInStore = useItemsAppStore((state) => state.focusEntry)
+
   const closeEntryInStore = useItemsAppStore((state) => state.closeEntry)
 
   const closeEntriesForItemInStore = useItemsAppStore((state) => state.closeEntriesForItem)
@@ -197,6 +199,10 @@ export function useWorkspaceState() {
   // for them, so a session change cannot outrun one.
   const directWritesRef = useRef(new Set<Promise<boolean>>())
 
+  // In-flight toolbar taxonomy creates and trash deletes: awaited by session
+  // flushes, without causing unrelated cards to cancel each other's writes.
+  const backgroundWritesRef = useRef(new Set<Promise<boolean>>())
+
   const queuedAutosaveKeysRef = useRef(new Set<OpenItemKey>())
 
   const groupDeferredSaveKeysRef = useRef(new Set<OpenItemKey>())
@@ -233,7 +239,13 @@ export function useWorkspaceState() {
   // the tab is visible again.
   const exitKeepaliveKeysRef = useRef(new Set<OpenItemKey>())
 
-  const creatingTagLabelsRef = useRef(new Set<string>())
+  const creatingTagLabelsRef = useRef(new Map<string, Promise<TagRecord | null>>())
+
+  const findMissingTagIdsRef = useRef<(tagIds: number[]) => Promise<Set<number> | null>>(
+    () => Promise.resolve(null),
+  )
+
+  const pendingTaxonomyByUidRef = useRef(new Map<string, number>())
 
   const preferenceSavesInFlightRef = useRef(new Set<Promise<void>>())
 
@@ -332,6 +344,7 @@ export function useWorkspaceState() {
     openExistingItemInStore,
     openNewDraftInStore,
     activateEntryInStore,
+    focusEntryInStore,
     closeEntryInStore,
     closeEntriesForItemInStore,
     patchEntry,
@@ -398,6 +411,7 @@ export function useWorkspaceState() {
     activeWorkspaceIdRef,
     saveInFlightRef,
     directWritesRef,
+    backgroundWritesRef,
     queuedAutosaveKeysRef,
     groupDeferredSaveKeysRef,
     detachedSavesRef,
@@ -411,6 +425,8 @@ export function useWorkspaceState() {
     saveEntryRef,
     exitKeepaliveKeysRef,
     creatingTagLabelsRef,
+    findMissingTagIdsRef,
+    pendingTaxonomyByUidRef,
     preferenceSavesInFlightRef,
     lastSavedPreferencesRef,
     preferenceSaveRequestIdRef,

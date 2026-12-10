@@ -60,7 +60,7 @@ src/                        — non-route code (import with "@/..." alias)
     useTaxonomyActions.ts   — category, subcategory, status, tag, and group actions
   views/
     registry.ts             — `ITEM_VIEWS`: each view's kind, selection rule, and route
-    notes/NotesView.tsx     — the `note` view: the editor for the active entry
+    notes/NotesView.tsx     — the `note` view: vertically stacked auto-height editors for every open entry
     tasks/TasksView.tsx     — the `task` view: status groups with task cards
     tasks/taskLists.ts      — pure grouping and ordering rules for tasks
     time/TimeView.tsx       — the `time` view: the timeline at four ranges, and the block form
@@ -83,7 +83,7 @@ src/                        — non-route code (import with "@/..." alias)
       ResultsColumn.tsx     — notes sidebar (categories, tags, note actions)
       ItemResultsList.tsx
       TextCaptureForm.tsx
-      ItemEditor.tsx        — TextCaptureForm bound to the active entry; shared by every view
+      ItemEditor.tsx        — TextCaptureForm bound to an open-ring entry (or the active entry by default); shared by every view
       modals/
         ItemGroupActionModal.tsx
         EditTagModal.tsx
@@ -129,9 +129,13 @@ between views, so the session, the open-item ring, and pending saves carry acros
   all workspace items in every view. A task has a calendar icon, a time block has
   a clock, and an item that qualifies for both has both icons. Opening an item
   without a time block from the timeline's sidebar opens the note editor.
-  Every view edits through `ItemEditor`, bound to the active entry. The `note` view
-  always shows it. The `task` view opens it in a dialog over the task list when the user
-  opens an item. Each view names the parts it prioritizes in `editorProminent`.
+  Every view edits through `ItemEditor`. The `note` view stacks every entry in the
+  open-item ring vertically, each auto-sized to its content with its own toolbar, save
+  status indicator, and close button, inside one scrollable column. Newly opened or added
+  entries appear at the top; clicking or selecting an already-open entry keeps cards in
+  place (scrolling to it on sidebar/Recent selection) while updating `activeKey` and
+  eviction recency. The `task` view opens a fixed-height `ItemEditor` in a dialog over the
+  task list when the user opens an item. Each view names the parts it prioritizes in `editorProminent`.
   The `note` view prioritizes filing, status, and tags, and the `task` view prioritizes status and dates.
 - **Tasks.** `views/tasks/taskLists.ts` groups tasks by workspace status in position
   order. Each group sorts its cards by due date, then modification time. A group's
@@ -283,7 +287,7 @@ A confirmed bootstrap `401` ends the expired Auth.js session on both cached and 
 
 Several notes are open at once, in a bounded most-recently-used **ring**. Opening a note adds an entry rather than replacing one, so switching never waits for a save.
 
-- `src/stores/openItems.ts` — pure, React-free reducers over the ring. The open sequence is **insert → activate → evict**, and the order is load-bearing: eviction protects the active entry, so evicting first protects the _outgoing_ note and at a cap of 1 leaves nothing droppable. There is a unit test pinned at `cap === 1`; larger caps hide a wrong order.
+- `src/stores/openItems.ts` — pure, React-free reducers over the ring. New entries insert at index 0 while activating an already-open entry keeps stack positions stable and updates `lastActivatedAt` so eviction still drops the least-recently-used non-active entry. The open sequence is **insert → activate → evict**, and the order is load-bearing: eviction protects the active entry, so evicting first protects the _outgoing_ note and at a cap of 1 leaves nothing droppable. There is a unit test pinned at `cap === 1`; larger caps hide a wrong order.
 - `src/lib/openItemsStorage.ts` — persists a separate ring per `(userId, workspaceId)` and upgrades the `notes-open-notes-v1` and scoped `notes-open-notes-v2` shapes. It is deliberately **not** part of `itemsCache`, which expires after 14 days and contains only replaceable server data. A transient session-restore failure must not wipe either cache; it would remove the offline view and could destroy unsaved text. `reconcileOpenItems` is pure and takes a lookup rather than the note array.
 - `src/hooks/useOpenItemsAutosave.ts` — one debounce per dirty entry, re-armed only when that entry's own signature changes so typing in one note cannot starve a background save.
 
@@ -293,7 +297,7 @@ Notes persist through `saveEntry(key, mode)` in `src/lib/saveEngine.ts`, keyed b
 
 - `autosave` — trailing debounce (`ITEM_AUTOSAVE_DEBOUNCE_MS`, 3s). Saves for different entries run concurrently; a second save of the _same_ entry queues behind the first.
 - `flush` — awaited save, used where the session, the workspace, or a group is about to change (`handleLogin`, `handleSignup`, `handleLogout`, workspace switch, backup, group actions) via `flushAllPendingSaves()` and `prepareItemGroupAction`. Ordinary note switching does not flush. Both collect entries with `collectSessionFlushEntries`, which waits only for entries that have a save to send. An untouched slot, or a draft its view would not start an item from (in Notes, one holding only tags, a date, or a status), sends nothing and never blocks the change. An entry with a save to send still blocks when that save fails, so nothing the user wrote is lost.
-- `detached` — an entry that left the ring by eviction, explicit close, or a lowered cap, but was still dirty. Its snapshot moves to `detachedSaves` so the request still lands; closing a note is never discarding it. The detached record keeps the version and signature the user edited. A detached save waits for an in-flight write, even when undo has made the current form match the last acknowledgment. Only the detached save itself forgets its record (`forgetDetachedSave`), and only while the record still holds the text it captured, so a save of the open entry that started earlier cannot erase words typed just before the note was closed. Reopening an item whose unsaved text left the ring finds that record by item id (`openItemWithDetachedSave` in `src/lib/saveEngine.ts`), since an item created in this session left under its draft key; the reopened entry takes the text and the record is dropped.
+- `detached` — an entry that left the ring by eviction, explicit close, or a lowered cap while dirty, reconciling, conflicted, or waiting on an in-flight toolbar taxonomy create. Its close-time snapshot moves to `detachedSaves` so the request still lands; closing a note is never discarding it. The detached record keeps the version and signature the user edited. A detached save waits for an in-flight write, even when undo has made the current form match the last acknowledgment. `forgetDetachedSave` releases a record once its captured text is stored and no pending taxonomy work remains; `detachedTaxonomy.ts` releases taxonomy-only placeholders once their callback finishes without producing a saveable write, and `stateWithDetachedSaves` omits taxonomy-only placeholders from persisted reload snapshots so clean closed notes do not reappear after reload. Reopening an item whose unsaved text or pending taxonomy left the ring finds that record by item id (`openItemWithDetachedSave` in `src/lib/saveEngine.ts`), restores its draft, conflict status, and pending taxonomy count, and drops the detached record.
 
 `pagehide`/`visibilitychange` write the persistence snapshot **first**, while entries are still dirty and including anything in `detachedSaves`. That snapshot is the durable recovery if keepalive bodies are dropped (browsers share a bounded in-flight quota). Keepalive then sends every pending entry: a POST for a never-saved draft, a PATCH for a stored note, and a DELETE for a stored note that was emptied. PATCH and DELETE carry the version the draft edited. A stored draft without a base version waits for foreground reconciliation. `visibilitychange` then `pagehide` share a sent-keys set so the same request is not fired twice.
 

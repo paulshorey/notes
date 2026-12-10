@@ -58,3 +58,21 @@
 .editor :global(.cm-placeholder) {
   color: var(--g-color-text-hint, #666);
 }
+
+.autoHeight {
+  flex: 0 0 auto;
+  overflow: visible;
+}
+
+.autoHeight :global(.atomic-cm-editor) {
+  flex: 0 0 auto;
+  height: auto;
+}
+
+.autoHeight :global(.cm-editor) {
+  height: auto;
+}
+
+.autoHeight :global(.cm-scroller) {
+  overflow: visible;
+}

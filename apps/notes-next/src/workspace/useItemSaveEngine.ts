@@ -1,6 +1,6 @@
 "use client"
 
-import { useCallback, useEffect, useMemo, useRef } from "react"
+import { useCallback, useEffect, useMemo, useRef, useState } from "react"
 import { useOpenItemsAutosave } from "@/hooks/useOpenItemsAutosave"
 import { createSaveAttempts } from "@/lib/saveAttempts"
 import { createSaveEngine } from "@/lib/saveEngine"
@@ -9,7 +9,7 @@ import { writeOpenItemsSnapshot } from "@/lib/openItemsStorage"
 import type { OpenItemKey } from "@/stores/openItems"
 import { useItemsAppStore } from "@/stores/itemsAppStore"
 import { canSaveEntry } from "@/views/registry"
-import { OPEN_ITEMS_PERSIST_DEBOUNCE_MS, isEntryDirty } from "@/workspace/shared"
+import { OPEN_ITEMS_PERSIST_DEBOUNCE_MS, type DetachedSave, isEntryDirty } from "@/workspace/shared"
 import type { WorkspaceStateOutput } from "./useWorkspaceState"
 import type { WorkspaceDataOutput } from "./useWorkspaceData"
 
@@ -17,7 +17,9 @@ export function useItemSaveEngine(ctx: WorkspaceStateOutput & WorkspaceDataOutpu
   const {
     activeKey,
     activeView,
+    activeWorkspaceId,
     activeWorkspaceIdRef,
+    backgroundWritesRef,
     detachedSavesRef,
     didRehydrateOpenItemsRef,
     directWritesRef,
@@ -30,9 +32,11 @@ export function useItemSaveEngine(ctx: WorkspaceStateOutput & WorkspaceDataOutpu
     openItems,
     openItemsPersistTimeoutRef,
     patchEntry,
+    pendingTaxonomyByUidRef,
     persistOpenItemsRef,
     preferredMaxOpenItems,
     queuedAutosaveKeysRef,
+    findMissingTagIdsRef,
     saveEntryRef,
     saveInFlightRef,
     scheduleTaxonomyRefresh,
@@ -48,6 +52,30 @@ export function useItemSaveEngine(ctx: WorkspaceStateOutput & WorkspaceDataOutpu
   // The draft a failed save could not store, by entry. Its status stays "error" until
   // the draft changes or a save succeeds.
   const failedSignaturesRef = useRef(new Map<OpenItemKey, string>())
+  const [detachedConflict, setDetachedConflict] = useState<DetachedSave | null>(null)
+
+  const syncDetachedConflict = useCallback(() => {
+    let next: DetachedSave | null = null
+    for (const record of detachedSavesRef.current.values()) {
+      if (record.conflict) {
+        next = record
+        break
+      }
+    }
+    setDetachedConflict((current) => {
+      if (current === next) return current
+      if (
+        current &&
+        next &&
+        current.uid === next.uid &&
+        current.conflict?.revision === next.conflict?.revision &&
+        current.form === next.form
+      ) {
+        return current
+      }
+      return next
+    })
+  }, [detachedSavesRef])
 
   const {
     saveEntry,
@@ -74,7 +102,10 @@ export function useItemSaveEngine(ctx: WorkspaceStateOutput & WorkspaceDataOutpu
         exitKeepaliveKeys: exitKeepaliveKeysRef.current,
         attempts,
         failedSignatures: failedSignaturesRef.current,
+        hasPendingTaxonomy: (uid) => (pendingTaxonomyByUidRef.current.get(uid) ?? 0) > 0,
+        findMissingTagIds: (tagIds) => findMissingTagIdsRef.current(tagIds),
         directWrites: directWritesRef.current,
+        backgroundWrites: backgroundWritesRef.current,
         patchEntry,
         persistOpenItems: () => persistOpenItemsRef.current(),
         finishViewClaim: (key) => useItemsAppStore.getState().finishViewClaim(key),
@@ -87,6 +118,7 @@ export function useItemSaveEngine(ctx: WorkspaceStateOutput & WorkspaceDataOutpu
     [
       attempts,
       activeWorkspaceIdRef,
+      backgroundWritesRef,
       detachedSavesRef,
       directWritesRef,
       exitKeepaliveKeysRef,
@@ -94,8 +126,10 @@ export function useItemSaveEngine(ctx: WorkspaceStateOutput & WorkspaceDataOutpu
       groupDeferredSaveKeysRef,
       mergeSavedItem,
       patchEntry,
+      pendingTaxonomyByUidRef,
       persistOpenItemsRef,
       queuedAutosaveKeysRef,
+      findMissingTagIdsRef,
       saveInFlightRef,
       scheduleTaxonomyRefresh,
       setErrorMessage,
@@ -179,6 +213,7 @@ export function useItemSaveEngine(ctx: WorkspaceStateOutput & WorkspaceDataOutpu
   // synchronous localStorage write on the main thread is exactly the jank this
   // whole change exists to remove.
   const persistOpenItems = useCallback(() => {
+    syncDetachedConflict()
     const currentUser = userRef.current
     const workspaceId = activeWorkspaceIdRef.current
     if (!currentUser || workspaceId === null) return
@@ -194,7 +229,11 @@ export function useItemSaveEngine(ctx: WorkspaceStateOutput & WorkspaceDataOutpu
         "Running low on browser storage — some unsaved notes may not survive a reload.",
       )
     }
-  }, [activeWorkspaceIdRef, detachedSavesRef, setErrorMessage, userRef])
+  }, [activeWorkspaceIdRef, detachedSavesRef, setErrorMessage, syncDetachedConflict, userRef])
+
+  useEffect(() => {
+    syncDetachedConflict()
+  }, [activeWorkspaceId, openItems, syncDetachedConflict, user])
 
   persistOpenItemsRef.current = persistOpenItems
 
@@ -226,12 +265,14 @@ export function useItemSaveEngine(ctx: WorkspaceStateOutput & WorkspaceDataOutpu
   ])
 
   return {
+    detachedConflict,
     keepEntryOverStoredItem,
     acceptStoredItem,
     detachRemovedEntries,
     detachRemovedEntriesRef,
     saveEntry,
     flushAllPendingSaves,
+    resumeDeferredCreateLookups,
     persistOpenItems,
   }
 }

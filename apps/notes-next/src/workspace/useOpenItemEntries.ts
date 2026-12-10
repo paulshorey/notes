@@ -22,14 +22,15 @@ import {
   createEmptyOpenItemsState,
 } from "@/stores/openItems"
 import { useItemsAppStore } from "@/stores/itemsAppStore"
-import { existingFiling, filingLabel, isSameFiling, itemFilingLabel } from "@/lib/itemFiling"
+import { existingFiling, filingLabel, itemFilingLabel } from "@/lib/itemFiling"
+import { remapOpenEntryAfterRefresh } from "@/lib/startupItems"
 import {
   readItemTarget,
   readItemsUrlSelection,
   writeItemsUrlSelection,
 } from "@/lib/itemsUrlSelection"
 import { getMaxOpenItemsPreference, withMaxOpenItemsPreference } from "@/lib/userPreferences"
-import { EMPTY_ITEM_FORM, isEntryDirty } from "@/workspace/shared"
+import { EMPTY_ITEM_FORM } from "@/workspace/shared"
 import type { WorkspaceStateOutput } from "./useWorkspaceState"
 import type { ItemSaveEngineOutput } from "./useItemSaveEngine"
 
@@ -52,6 +53,7 @@ export function useOpenItemEntries(ctx: WorkspaceStateOutput & ItemSaveEngineOut
     openNewDraftInStore,
     patchEntry,
     patchEntryForm,
+    pendingTaxonomyByUidRef,
     queuedAutosaveKeysRef,
     saveEntryRef,
     saveInFlightRef,
@@ -75,12 +77,14 @@ export function useOpenItemEntries(ctx: WorkspaceStateOutput & ItemSaveEngineOut
         patchEntry,
         detachRemovedEntries,
         saveEntry: (key, mode) => saveEntryRef.current(key, mode),
+        getPendingTaxonomyCount: (uid) => pendingTaxonomyByUidRef.current.get(uid) ?? 0,
       }),
     [
       detachRemovedEntries,
       detachedSavesRef,
       openExistingItemInStore,
       patchEntry,
+      pendingTaxonomyByUidRef,
       queuedAutosaveKeysRef,
       saveEntryRef,
       saveInFlightRef,
@@ -249,18 +253,21 @@ export function useOpenItemEntries(ctx: WorkspaceStateOutput & ItemSaveEngineOut
     openDraftEntry({ categoryId: null, statusId: null, tagIds: [] })
   }, [clearMessages, openDraftEntry])
 
-  const handleAddItemInCategory = useCallback(() => {
-    clearMessages()
-    const form = useItemsAppStore
-      .getState()
-      .openItems.find((entry) => entry.key === activeKey)?.form
-    // The new note starts where the current one is filed.
-    const filing = existingFiling(categoriesRef.current, {
-      categoryId: form?.selectedCategoryId ?? null,
-      subcategoryId: form?.selectedSubcategoryId ?? null,
-    })
-    openDraftEntry({ ...filing, categoryLabel: filingLabel(categoriesRef.current, filing) })
-  }, [activeKey, categoriesRef, clearMessages, openDraftEntry])
+  const handleAddItemInCategory = useCallback(
+    (targetKey: OpenItemKey | null = activeKey) => {
+      clearMessages()
+      const form = useItemsAppStore
+        .getState()
+        .openItems.find((entry) => entry.key === targetKey)?.form
+      // The new note starts where the chosen note is filed.
+      const filing = existingFiling(categoriesRef.current, {
+        categoryId: form?.selectedCategoryId ?? null,
+        subcategoryId: form?.selectedSubcategoryId ?? null,
+      })
+      openDraftEntry({ ...filing, categoryLabel: filingLabel(categoriesRef.current, filing) })
+    },
+    [activeKey, categoriesRef, clearMessages, openDraftEntry],
+  )
 
   const remapEntriesAfterCategoryChange = useCallback(
     (
@@ -269,57 +276,9 @@ export function useOpenItemEntries(ctx: WorkspaceStateOutput & ItemSaveEngineOut
       statusList: StatusRecord[],
       tagList: TagRecord[],
     ) => {
-      patchEveryEntry((entry) => {
-        const serverItem =
-          entry.itemId === null ? undefined : itemList.find((item) => item.id === entry.itemId)
-        if (serverItem && !isEntryDirty(entry)) {
-          const form = itemToFormState(serverItem)
-          return {
-            form,
-            baseRevision: serverItem.revision,
-            baseTimeModified: serverItem.timeModified,
-            savedSignature: serializeItemDraft(serverItem.id, form),
-            categoryInputValue: itemFilingLabel(serverItem),
-            pendingTagLabels: [],
-          }
-        }
-
-        const current = {
-          categoryId: entry.form.selectedCategoryId,
-          subcategoryId: entry.form.selectedSubcategoryId,
-        }
-        const filing = existingFiling(categoryList, current)
-        const validStatusId =
-          entry.form.selectedStatusId === null ||
-          statusList.some((status) => status.id === entry.form.selectedStatusId)
-            ? entry.form.selectedStatusId
-            : null
-        const validTagIds = entry.form.selectedTagIds.filter((id) =>
-          tagList.some((tag) => tag.id === id),
-        )
-        if (
-          isSameFiling(filing, current) &&
-          validStatusId === entry.form.selectedStatusId &&
-          validTagIds.length === entry.form.selectedTagIds.length
-        ) {
-          return {}
-        }
-
-        const form = {
-          ...entry.form,
-          selectedCategoryId: filing.categoryId,
-          selectedSubcategoryId: filing.subcategoryId,
-          selectedStatusId: validStatusId,
-          selectedTagIds: validTagIds,
-        }
-        return {
-          form,
-          savedSignature: isEntryDirty(entry)
-            ? entry.savedSignature
-            : serializeItemDraft(entry.itemId, form),
-          categoryInputValue: filingLabel(categoryList, filing),
-        }
-      })
+      patchEveryEntry((entry) =>
+        remapOpenEntryAfterRefresh(entry, itemList, categoryList, statusList, tagList),
+      )
     },
     [patchEveryEntry],
   )
@@ -344,6 +303,9 @@ export function useOpenItemEntries(ctx: WorkspaceStateOutput & ItemSaveEngineOut
         savedSignature: serializeItemDraft(item.id, form),
         categoryInputValue: itemFilingLabel(item),
         pendingTagLabels: [],
+        ...(form.description !== entry.form.description
+          ? { editorSessionId: entry.editorSessionId + 1 }
+          : {}),
       })
     },
     [patchEntry],
@@ -364,10 +326,8 @@ export function useOpenItemEntries(ctx: WorkspaceStateOutput & ItemSaveEngineOut
     [openItems],
   )
 
-  const setActiveForm = useCallback<Dispatch<SetStateAction<TextCaptureFormState>>>(
-    (value) => {
-      const key = useItemsAppStore.getState().activeKey
-      if (key === null) return
+  const setFormForEntry = useCallback(
+    (key: OpenItemKey, value: SetStateAction<TextCaptureFormState>) => {
       patchEntryForm(key, (current) =>
         typeof value === "function"
           ? (value as (f: TextCaptureFormState) => TextCaptureFormState)(current)
@@ -375,6 +335,15 @@ export function useOpenItemEntries(ctx: WorkspaceStateOutput & ItemSaveEngineOut
       )
     },
     [patchEntryForm],
+  )
+
+  const setActiveForm = useCallback<Dispatch<SetStateAction<TextCaptureFormState>>>(
+    (value) => {
+      const key = useItemsAppStore.getState().activeKey
+      if (key === null) return
+      setFormForEntry(key, value)
+    },
+    [setFormForEntry],
   )
 
   const filingLabelFor = useCallback(
@@ -507,6 +476,7 @@ export function useOpenItemEntries(ctx: WorkspaceStateOutput & ItemSaveEngineOut
     applyServerItemToEntry,
     activeForm,
     openItemIds,
+    setFormForEntry,
     setActiveForm,
     filingLabelFor,
     handleCloseOpenItem,

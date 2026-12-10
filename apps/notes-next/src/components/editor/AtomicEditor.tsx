@@ -3,10 +3,25 @@
 import { AtomicCodeMirrorEditor, type AtomicCodeMirrorEditorHandle } from "@atomic-editor/editor"
 import "@atomic-editor/editor/styles.css"
 import { Prec } from "@codemirror/state"
-import { keymap, placeholder } from "@codemirror/view"
+import { EditorView, keymap, placeholder } from "@codemirror/view"
 import React from "react"
 import { linkPasteHandler } from "@/components/editor/extensions/linkPaste"
 import styles from "./AtomicEditor.module.css"
+
+const AUTO_HEIGHT_THEME = Prec.high(
+  EditorView.theme({
+    "&": {
+      height: "auto",
+    },
+    ".cm-scroller": {
+      overflow: "visible",
+    },
+    ".cm-content": {
+      paddingBottom: "0.75rem",
+      minHeight: "3.5em",
+    },
+  }),
+)
 
 export type AtomicEditorHandle = AtomicCodeMirrorEditorHandle
 
@@ -16,6 +31,8 @@ export type AtomicEditorProps = {
   onLinkClick?: (url: string) => void
   placeholder?: string
   autofocus?: boolean
+  focusNonce?: number
+  autoHeight?: boolean
   className?: string
   documentId?: string | number | null
   initialSearchText?: string | null
@@ -31,6 +48,8 @@ export const AtomicEditor = React.forwardRef<AtomicEditorHandle, AtomicEditorPro
       onLinkClick,
       placeholder: placeholderText,
       autofocus = false,
+      focusNonce = 0,
+      autoHeight = false,
       className,
       documentId,
       initialSearchText = null,
@@ -66,6 +85,10 @@ export const AtomicEditor = React.forwardRef<AtomicEditorHandle, AtomicEditorPro
         ),
       ]
 
+      if (autoHeight) {
+        next.push(AUTO_HEIGHT_THEME)
+      }
+
       if (placeholderText) {
         next.push(placeholder(placeholderText))
       }
@@ -73,7 +96,7 @@ export const AtomicEditor = React.forwardRef<AtomicEditorHandle, AtomicEditorPro
       next.push(linkPasteHandler(() => pasteUrlAsMarkdownRef.current))
 
       return next
-    }, [placeholderText])
+    }, [autoHeight, placeholderText])
 
     const resolvedDocumentId =
       documentId === undefined || documentId === null ? value : String(documentId)
@@ -109,7 +132,7 @@ export const AtomicEditor = React.forwardRef<AtomicEditorHandle, AtomicEditorPro
           window.clearTimeout(timeoutId)
         }
       }
-    }, [autofocus, resolvedDocumentId])
+    }, [autofocus, focusNonce, resolvedDocumentId])
 
     const handleLinkClick = React.useCallback(
       (url: string) => {
@@ -128,7 +151,7 @@ export const AtomicEditor = React.forwardRef<AtomicEditorHandle, AtomicEditorPro
     }, [])
 
     return (
-      <div className={`${styles.editor} ${className ?? ""}`}>
+      <div className={`${styles.editor} ${autoHeight ? styles.autoHeight : ""} ${className ?? ""}`}>
         <AtomicCodeMirrorEditor
           documentId={resolvedDocumentId}
           markdownSource={value}

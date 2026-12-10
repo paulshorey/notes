@@ -1,6 +1,6 @@
 import type { ItemRecord } from "@lib/db-items"
 import { draftHoldsContent } from "@/capabilities/draftParts"
-import { getErrorMessage, readJson } from "@/lib/api"
+import { RequestError, getErrorMessage, readJson } from "@/lib/api"
 import { itemFilingLabel } from "@/lib/itemFiling"
 import {
   acknowledgedForm,
@@ -16,7 +16,7 @@ import {
   collectSessionFlushEntries,
   selectKeepaliveExitItems,
 } from "@/lib/openItemsExit"
-import { wasItemDeletedByUser } from "@/lib/userDeletedItems"
+import { wasItemDeletedByUser, wasItemDeletionConfirmed } from "@/lib/userDeletedItems"
 import { itemEntryKey, type OpenItemEntry, type OpenItemKey } from "@/stores/openItems"
 import { createSaveAttempts } from "@/lib/saveAttempts"
 import { canSaveEntry, entrySaveAction } from "@/views/registry"
@@ -34,11 +34,14 @@ interface SaveDependencies {
   detachedSaves: Map<OpenItemKey, DetachedSave>
   saveInFlight: Map<OpenItemKey, Promise<void>>
   directWrites: Set<Promise<boolean>>
+  backgroundWrites?: Set<Promise<boolean>>
   queuedAutosaveKeys: Set<OpenItemKey>
   groupDeferredSaveKeys: Set<OpenItemKey>
   exitKeepaliveKeys: Set<OpenItemKey>
   attempts: ReturnType<typeof createSaveAttempts>
   failedSignatures: Map<OpenItemKey, string>
+  hasPendingTaxonomy?: (uid: string) => boolean
+  findMissingTagIds?: (tagIds: number[]) => Promise<Set<number> | null>
   patchEntry: PatchEntry
   persistOpenItems: () => void
   finishViewClaim: (key: OpenItemKey) => void
@@ -92,11 +95,14 @@ export function createSaveEngine({
   detachedSaves,
   saveInFlight,
   directWrites,
+  backgroundWrites = new Set(),
   queuedAutosaveKeys,
   groupDeferredSaveKeys,
   exitKeepaliveKeys,
   attempts,
   failedSignatures,
+  hasPendingTaxonomy = () => false,
+  findMissingTagIds,
   patchEntry,
   persistOpenItems,
   finishViewClaim,
@@ -106,19 +112,39 @@ export function createSaveEngine({
   setErrorMessage,
   setStatusMessage,
 }: SaveDependencies) {
+  const pendingMissingTagNotices = new Map<string, number>()
   const getEntry = (key: OpenItemKey) => getOpenItems().find((entry) => entry.key === key)
+  const hasPendingDetachedTaxonomy = (record: Pick<DetachedSave, "uid" | "pendingTagLabels">) =>
+    Boolean(record.pendingTagLabels?.length) || hasPendingTaxonomy(record.uid)
+  const isDeletedByUser = (record: Pick<DetachedSave, "itemId">) =>
+    record.itemId !== null && wasItemDeletedByUser(record.itemId)
+  const isDeferredEmptyCreate = (
+    record: Pick<DetachedSave, "view" | "form" | "itemId" | "deferredCreateLookup">,
+  ) => Boolean(record.deferredCreateLookup) && entrySaveAction(record) === null
+  const isDetachedReadyToWrite = (key: OpenItemKey, record: DetachedSave) =>
+    !isDeferredEmptyCreate(record) &&
+    !isDeletedByUser(record) &&
+    (Boolean(record.needsReconcile) ||
+      Boolean(record.conflict) ||
+      (isEntryDirty({ ...record, key } as OpenItemEntry) && canSaveEntry(record)))
+  const canReleaseDetached = (record: DetachedSave) =>
+    !isDeferredEmptyCreate(record) &&
+    !hasPendingDetachedTaxonomy(record) &&
+    (record.savedSignature === serializeItemDraft(record.itemId, record.form) ||
+      !canSaveEntry(record))
 
   function detachRemovedEntries(removed: OpenItemEntry[]) {
     let captured = false
     for (const entry of removed) {
       // An earlier request may still replace what currently looks clean, or create
       // the item after the user has cleared the draft.
-      if (
-        !entry.deferredCreateLookup &&
-        !saveInFlight.has(entry.key) &&
-        !(isEntryDirty(entry) && canSaveEntry(entry))
-      )
-        continue
+      const hasPendingTax = hasPendingDetachedTaxonomy(entry)
+      const deferredEmpty = isDeferredEmptyCreate(entry)
+      const needsWrite =
+        entry.needsReconcile ||
+        saveInFlight.has(entry.key) ||
+        (isEntryDirty(entry) && canSaveEntry(entry))
+      if (!entry.deferredCreateLookup && !entry.conflict && !hasPendingTax && !needsWrite) continue
       captured = true
 
       detachedSaves.set(entry.key, {
@@ -132,8 +158,11 @@ export function createSaveEngine({
         baseTimeModified: entry.baseTimeModified,
         view: entry.view,
         uid: entry.uid,
+        pendingTagLabels: [...entry.pendingTagLabels],
       })
-      if (!entry.deferredCreateLookup) void saveEntry(entry.key, "detached")
+      if (!deferredEmpty && !entry.conflict && needsWrite) {
+        void saveEntry(entry.key, "detached")
+      }
     }
     if (captured) {
       persistOpenItems()
@@ -181,6 +210,7 @@ export function createSaveEngine({
     const detached = detachedSaves.get(key)
     const source = detached ?? getEntry(key)
     if (!source) return true
+    if (detached && isDeletedByUser(source)) return true
     if (source.conflict) return false
     const formSnapshot = snapshotTextCaptureForm(source.form)
     const itemId = source.itemId
@@ -191,7 +221,7 @@ export function createSaveEngine({
       (!source.needsReconcile && draftSignature === source.savedSignature) ||
       (action === null && !source.needsReconcile)
     ) {
-      if (detached) forgetDetachedSave(key, detached)
+      if (detached && !hasPendingDetachedTaxonomy(detached)) forgetDetachedSave(key, detached)
       return draftSignature === source.savedSignature || mode !== "autosave"
     }
 
@@ -201,8 +231,8 @@ export function createSaveEngine({
       source.baseRevision != null &&
       !Object.keys(editedItemFields(formSnapshot, source.savedSignature)).length
     ) {
-      if (detached) forgetDetachedSave(key, detached)
-      else patchEntry(key, { savedSignature: draftSignature, saveStatus: "saved" })
+      if (detached && !hasPendingDetachedTaxonomy(detached)) forgetDetachedSave(key, detached)
+      else if (!detached) patchEntry(key, { savedSignature: draftSignature, saveStatus: "saved" })
       persistOpenItems()
       return true
     }
@@ -212,7 +242,9 @@ export function createSaveEngine({
     const journalKey = `notes-save:${currentUser.id}:${workspaceId}:${uid}`
     const currentScope = () => getUser()?.id === currentUser.id && getWorkspaceId() === workspaceId
     const currentSource = () =>
-      getOpenItems().find((entry) => entry.uid === uid) ?? detachedSaves.get(key)
+      getOpenItems().find((entry) => entry.uid === uid) ??
+      detachedSaves.get(key) ??
+      [...detachedSaves.values()].find((record) => record.uid === uid)
     function updateSources(patch: Partial<DetachedSave>, openPatch?: Partial<OpenItemEntry>) {
       if (!currentScope()) return
       const live = getOpenItems().find((entry) => entry.uid === uid)
@@ -221,11 +253,62 @@ export function createSaveEngine({
         if (record.uid === uid) detachedSaves.set(pendingKey, { ...record, ...patch })
       }
     }
+    let currentDraftSignature = draftSignature
     const savePromise = (async () => {
       // A successful send acknowledges its captured form. Recovering an older local
       // write acknowledges only the server baseline and leaves subsequent edits live.
+      let currentFormSnapshot = formSnapshot
       let accepted = formSnapshot
       let keepLive = false
+      let missingTagRetryCount = 0
+      const dropTagIds = (ids: number[], missing: ReadonlySet<number>) =>
+        ids.filter((id) => !missing.has(id))
+      const dropMissingTags = async (error: unknown): Promise<boolean> => {
+        if (
+          missingTagRetryCount >= 2 ||
+          !findMissingTagIds ||
+          !(error instanceof RequestError) ||
+          error.status !== 400 ||
+          !/tag ids/i.test(error.message)
+        ) {
+          return false
+        }
+        missingTagRetryCount += 1
+        const missing = await findMissingTagIds(currentFormSnapshot.selectedTagIds)
+        if (!currentScope() || !missing || missing.size === 0) return false
+        pendingMissingTagNotices.set(
+          journalKey,
+          (pendingMissingTagNotices.get(journalKey) ?? 0) + missing.size,
+        )
+        currentFormSnapshot = {
+          ...currentFormSnapshot,
+          selectedTagIds: dropTagIds(currentFormSnapshot.selectedTagIds, missing),
+        }
+        accepted = currentFormSnapshot
+        currentDraftSignature = serializeItemDraft(itemId, currentFormSnapshot)
+        const live = getOpenItems().find((entry) => entry.uid === uid)
+        if (live) {
+          patchEntry(live.key, {
+            form: {
+              ...live.form,
+              selectedTagIds: dropTagIds(live.form.selectedTagIds, missing),
+            },
+          })
+        }
+        for (const [pendingKey, record] of detachedSaves) {
+          if (record.uid === uid) {
+            detachedSaves.set(pendingKey, {
+              ...record,
+              form: {
+                ...record.form,
+                selectedTagIds: dropTagIds(record.form.selectedTagIds, missing),
+              },
+            })
+          }
+        }
+        persistOpenItems()
+        return true
+      }
       const send = (method: "POST" | "PATCH" | "DELETE", body: object) => {
         if (!currentScope()) throw new Error("The active workspace changed during the save.")
         const saveId = method === "DELETE" ? undefined : attempts.begin(journalKey, method, body)
@@ -266,6 +349,20 @@ export function createSaveEngine({
         if (response.status === 404) return null
         return (await readWriteResult<{ item: ItemRecord }>(response)).item
       }
+      const writeExistingWithTagRecovery = async (
+        id: number,
+        revision: number,
+        getFields: () => Record<string, unknown>,
+      ) => {
+        for (;;) {
+          try {
+            return await writeExisting(id, revision, getFields())
+          } catch (error) {
+            if (await dropMissingTags(error)) continue
+            throw error
+          }
+        }
+      }
       const recover = async (stored: ItemRecord) => {
         if (!currentScope()) throw new Error("The active workspace changed during the save.")
         const live = currentSource()
@@ -284,15 +381,17 @@ export function createSaveEngine({
           return stored
         }
         if (!owns) throw new SaveConflict(stored)
-        if (serializeItemDraft(itemId, live.form) !== draftSignature) {
+        if (serializeItemDraft(itemId, live.form) !== currentDraftSignature) {
           keepLive = true
           return stored
         }
-        const baseline = serializeItemDraft(stored.id, acknowledgedForm(stored, live.form))
-        const fields = editedItemFields(live.form, baseline)
+        const baseline = serializeItemDraft(stored.id, acknowledgedForm(stored, currentFormSnapshot))
+        const fields = editedItemFields(currentFormSnapshot, baseline)
         if (!Object.keys(fields).length) return stored
         // Only one guarded follow-up. A writer that intervenes gets a new decision.
-        const updated = await writeExisting(stored.id, stored.revision, fields)
+        const updated = await writeExistingWithTagRecovery(stored.id, stored.revision, () =>
+          editedItemFields(currentFormSnapshot, baseline),
+        )
         if (!updated) throw new Error("The item was removed during the save. Try again.")
         return updated
       }
@@ -328,10 +427,8 @@ export function createSaveEngine({
             // A draft undone during an unconfirmed write can have no changed
             // fields. The guarded PATCH still advances the revision, so the
             // abandoned request cannot land later on the old revision.
-            stored = await writeExisting(
-              itemId,
-              source.baseRevision,
-              editedItemFields(formSnapshot, source.savedSignature),
+            stored = await writeExistingWithTagRecovery(itemId, source.baseRevision, () =>
+              editedItemFields(currentFormSnapshot, source.savedSignature),
             )
           } catch (error) {
             if (!(error instanceof SaveConflict)) throw error
@@ -341,15 +438,28 @@ export function createSaveEngine({
       }
       if (action !== null && action !== "delete" && !stored) {
         if (itemId !== null && wasItemDeletedByUser(itemId)) return
-        const response = await send("POST", {
-          item: newItemRequestBody(formSnapshot, workspaceId, uid),
-        })
-        const result = (await readWriteResult<{ item: ItemRecord }>(response)).item
-        stored = response.status === 200 ? await recover(result) : result
+        for (;;) {
+          try {
+            const response = await send("POST", {
+              item: newItemRequestBody(currentFormSnapshot, workspaceId, uid),
+            })
+            const result = (await readWriteResult<{ item: ItemRecord }>(response)).item
+            stored = response.status === 200 ? await recover(result) : result
+            break
+          } catch (error) {
+            if (await dropMissingTags(error)) continue
+            throw error
+          }
+        }
       }
 
       if (!currentScope()) return
       if (stored) {
+        if (wasItemDeletionConfirmed(stored.id)) {
+          pendingMissingTagNotices.delete(journalKey)
+          attempts.clear(journalKey)
+          return
+        }
         const live = currentSource()
         if (live?.itemId === stored.id && (live.baseRevision ?? 0) > stored.revision) return
         const baseline = acknowledgedForm(stored, accepted)
@@ -372,9 +482,27 @@ export function createSaveEngine({
             deferredCreateLookup: false,
             ...(form && { form }),
           },
-          form && filingFromSavedItem(stored, form),
+          form && {
+            ...filingFromSavedItem(stored, form),
+            ...(live &&
+            "editorSessionId" in live &&
+            typeof live.editorSessionId === "number" &&
+            form.description !== live.form.description
+              ? { editorSessionId: live.editorSessionId + 1 }
+              : {}),
+          },
         )
+        const droppedMissingTagCount = pendingMissingTagNotices.get(journalKey) ?? 0
+        if (droppedMissingTagCount > 0) {
+          pendingMissingTagNotices.delete(journalKey)
+          setStatusMessage(
+            droppedMissingTagCount === 1
+              ? "Note saved; a removed tag could not be attached."
+              : "Note saved; removed tags could not be attached.",
+          )
+        }
       } else if (deletedId !== null) {
+        pendingMissingTagNotices.delete(journalKey)
         forgetDeletedItem(currentUser.id, workspaceId, deletedId)
         updateSources({
           itemId: null,
@@ -402,10 +530,11 @@ export function createSaveEngine({
       failedSignatures.delete(key)
       // A view may be waiting to take this entry until its edits are stored.
       finishViewClaim(key)
-      if (getUser()?.id === currentUser.id && !detached) {
-        const live = getEntry(key)
+      if (getUser()?.id === currentUser.id) {
+        const live = getOpenItems().find((entry) => entry.uid === uid)
         if (live) {
-          patchEntry(key, {
+          failedSignatures.delete(live.key)
+          patchEntry(live.key, {
             saveStatus: settledSaveStatus(live),
           })
         }
@@ -413,15 +542,23 @@ export function createSaveEngine({
     } catch (error) {
       if (getUser()?.id === currentUser.id && getWorkspaceId() === workspaceId) {
         if (error instanceof SaveConflict) {
+          if (wasItemDeletionConfirmed(error.item.id)) return false
           mergeSavedItem(currentUser.id, error.item)
           updateSources({ conflict: error.item })
           persistOpenItems()
         } else {
           setErrorMessage(getErrorMessage(error))
         }
-        if (!detached) {
-          failedSignatures.set(key, draftSignature)
-          patchEntry(key, { saveStatus: "error" })
+        const live = getOpenItems().find((entry) => entry.uid === uid)
+        if (live) {
+          failedSignatures.set(live.key, currentDraftSignature)
+          patchEntry(live.key, {
+            saveStatus:
+              serializeItemDraft(live.itemId, live.form) === currentDraftSignature ||
+              error instanceof SaveConflict
+                ? "error"
+                : settledSaveStatus(live),
+          })
         }
       }
     } finally {
@@ -433,14 +570,14 @@ export function createSaveEngine({
       // pre-sign-out flush still find the words that left the ring.
       if (persisted && detached) {
         const remaining = detachedSaves.get(key)
-        if (
+        if (remaining && canReleaseDetached(remaining)) forgetDetachedSave(key, remaining)
+        else if (
           remaining &&
-          !remaining.deferredCreateLookup &&
-          (remaining.savedSignature === serializeItemDraft(remaining.itemId, remaining.form) ||
-            !canSaveEntry(remaining))
+          !remaining.conflict &&
+          isDetachedReadyToWrite(key, remaining) &&
+          remaining.savedSignature !== serializeItemDraft(remaining.itemId, remaining.form)
         )
-          forgetDetachedSave(key, remaining)
-        else if (remaining && !remaining.deferredCreateLookup) void saveEntry(key, "detached")
+          void saveEntry(key, "detached")
       }
     }
 
@@ -466,14 +603,17 @@ export function createSaveEngine({
     while (getUser()?.id === userId && getWorkspaceId() === workspaceId) {
       const entries = collectSessionFlushEntries(getOpenItems(), isEntryDirty, canSaveEntry)
       const keys = new Set(saveInFlight.keys())
-      for (const [key, draft] of detachedSaves) if (!draft.deferredCreateLookup) keys.add(key)
+      for (const [key, draft] of detachedSaves) {
+        if (isDetachedReadyToWrite(key, draft)) keys.add(key)
+      }
       for (const entry of entries) {
         if (entry.itemId === null || !wasItemDeletedByUser(entry.itemId)) keys.add(entry.key)
       }
-      if (!keys.size && !directWrites.size) return true
+      if (!keys.size && !directWrites.size && !backgroundWrites.size) return true
       const results = await Promise.allSettled([
         ...Array.from(keys, (key) => saveEntry(key, "flush")),
         ...directWrites,
+        ...backgroundWrites,
       ])
       if (results.some((result) => result.status === "rejected" || !result.value)) return false
       // The user could still type or undo while the flush waited for its replies.
@@ -515,12 +655,16 @@ export function createSaveEngine({
       patchEntry(entry.key, {
         ...patch,
         ...filingFromSavedItem(stored, form),
+        ...(form.description !== entry.form.description
+          ? { editorSessionId: entry.editorSessionId + 1 }
+          : {}),
         saveStatus: settledSaveStatus({ ...entry, ...patch }),
       })
     }
     if (pending) detachedSaves.set(pending[0], { ...pending[1], ...patch })
     const user = getUser()
     if (user) mergeSavedItem(user.id, stored)
+    if (!keepEdits) pendingMissingTagNotices.delete(journalKey)
     attempts.clear(journalKey)
     persistOpenItems()
     return saveEntry(entry?.key ?? pending![0], "flush")
@@ -640,6 +784,7 @@ type ReopenDependencies = Pick<
   openExistingItem: (item: ItemRecord) => OpenItemEntry[]
   detachRemovedEntries: (entries: OpenItemEntry[]) => void
   saveEntry: (key: OpenItemKey, mode: ItemSaveMode) => Promise<boolean>
+  getPendingTaxonomyCount?: (uid: string) => number
 }
 
 export function openItemWithDetachedSave(
@@ -652,6 +797,7 @@ export function openItemWithDetachedSave(
     openExistingItem,
     detachRemovedEntries,
     saveEntry,
+    getPendingTaxonomyCount = () => 0,
   }: ReopenDependencies,
 ) {
   const key = itemEntryKey(item.id)
@@ -665,11 +811,17 @@ export function openItemWithDetachedSave(
 
   detachRemovedEntries(openExistingItem(item))
 
-  if (!detached) return
+  if (!detached) {
+    const pendingCount = getPendingTaxonomyCount(item.uid)
+    if (pendingCount > 0) patchEntry(key, { pendingTaxonomyCount: pendingCount })
+    return
+  }
 
   // Ownership returns to the ring: the reopened entry holds the text, so the record
   // is dropped and nothing sends the older copy again.
   detachedSaves.delete(detachedKey)
+  const pendingCount = getPendingTaxonomyCount(detached.uid)
+  const inFlight = saveInFlight.get(detachedKey)
   patchEntry(key, {
     form: detached.form,
     savedSignature: detached.savedSignature,
@@ -678,9 +830,11 @@ export function openItemWithDetachedSave(
     needsReconcile: detached.needsReconcile,
     deferredCreateLookup: detached.deferredCreateLookup,
     baseTimeModified: detached.baseTimeModified,
+    ...(pendingCount > 0 ? { pendingTaxonomyCount: pendingCount } : {}),
+    ...(detached.conflict ? { saveStatus: "error" } : inFlight ? { saveStatus: "saving" } : {}),
+    ...(detached.pendingTagLabels ? { pendingTagLabels: detached.pendingTagLabels } : {}),
   })
   if (detachedKey === key) return
-  const inFlight = saveInFlight.get(detachedKey)
   if (!inFlight) return
 
   // The record's save is still landing under its old key. This entry's saves wait
