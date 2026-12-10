@@ -18,6 +18,25 @@
   min-width: 180px;
 }
 
+@media (600px < width <= 1024px) {
+  .userMenu {
+    --account-menu-viewport-height: calc(
+      100dvh - env(safe-area-inset-top, 0px) - env(safe-area-inset-bottom, 0px)
+    );
+
+    /* Use the space below Browse, or let the popup flip on very short screens. */
+    max-height: max(
+      calc(var(--account-menu-viewport-height) - 168px),
+      calc((var(--account-menu-viewport-height) - 48px) / 2)
+    );
+    overflow-y: auto;
+  }
+
+  .userMenu > * {
+    flex-shrink: 0;
+  }
+}
+
 @media (max-width: 600px) {
   .actionButton {
     --g-button-height: 44px;
