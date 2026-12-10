@@ -27,6 +27,8 @@ const item = (id: number, uid: string): ItemRecord => ({
   entryDate: null,
   timeDue: null,
   timeRemind: null,
+  revision: 1,
+  lastSaveId: null,
   timeCreated: "2026-01-01T00:00:00.000Z",
   timeModified: "2026-01-01T00:00:00.000Z",
 })

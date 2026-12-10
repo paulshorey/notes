@@ -37,10 +37,17 @@ export const deleteItemForUser = async (
   userId: number,
   expectedWorkspaceId: number | null = null,
   expectedTimeModified?: string,
+  expectedRevision?: number,
 ) => {
   for (let attempt = 1; ; attempt++) {
     try {
-      return await deleteItemOnce(itemId, userId, expectedWorkspaceId, expectedTimeModified)
+      return await deleteItemOnce(
+        itemId,
+        userId,
+        expectedWorkspaceId,
+        expectedTimeModified,
+        expectedRevision,
+      )
     } catch (error) {
       if (!isSerializationFailure(error)) throw error
       if (attempt === DELETE_ATTEMPTS)
@@ -54,13 +61,18 @@ const deleteItemOnce = async (
   userId: number,
   expectedWorkspaceId: number | null,
   expectedTimeModified?: string,
+  expectedRevision?: number,
 ) => {
   const client = await getDb().connect()
   try {
     await client.query("BEGIN ISOLATION LEVEL REPEATABLE READ")
     await lockUserWorkspaces(client, userId)
-    const { rows } = await client.query<{ workspace_id: number; time_modified: Date }>(
-      `SELECT n.workspace_id, n.time_modified FROM public.workspace_item_v1 n
+    const { rows } = await client.query<{
+      workspace_id: number
+      time_modified: Date
+      revision: number
+    }>(
+      `SELECT n.workspace_id, n.time_modified, n.revision FROM public.workspace_item_v1 n
        JOIN public.user_workspace_v1 w ON w.id=n.workspace_id
        WHERE n.id=$1 AND w.user_id=$2 AND ($3::int IS NULL OR w.id=$3) FOR UPDATE OF n`,
       [itemId, userId, expectedWorkspaceId],
@@ -68,8 +80,8 @@ const deleteItemOnce = async (
     const stored = rows[0]
     if (
       stored &&
-      expectedTimeModified &&
-      stored.time_modified.toISOString() !== expectedTimeModified
+      ((expectedTimeModified && stored.time_modified.toISOString() !== expectedTimeModified) ||
+        (expectedRevision !== undefined && stored.revision !== expectedRevision))
     ) {
       const current = await selectItemById(client, itemId, userId)
       if (!current) throw new Error("Could not load the locked item.")

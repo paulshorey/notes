@@ -4,6 +4,7 @@ import { after, describe, test } from "node:test"
 import type { ItemInput } from "../contracts/items-app"
 import { getDb } from "../lib/db/postgres"
 import {
+  createItemForItemsApp,
   deleteItemForItemsApp,
   getItemsAppErrorStatus,
   ITEM_CHANGED_ERROR,
@@ -74,6 +75,63 @@ describe("an update that names a stale version is refused (DB)", { skip: !testDb
     return { userId, item, input }
   }
   const due = "2027-01-02T03:04:05.000Z"
+
+  test("the current revision identifies the winning save, including duplicate creates and legacy edits", async () => {
+    const { userId, input } = await seed()
+    const request = { userId, saveId: randomUUID(), item: input({ uid: randomUUID() }) }
+    const { item } = await createItemForItemsApp(request)
+    assert.equal(item.lastSaveId, request.saveId)
+    const nextId = randomUUID()
+    const updated = (await updateItemForItemsApp({
+      userId,
+      itemId: item.id,
+      expectedRevision: item.revision,
+      saveId: nextId,
+      item: { tagIds: [] },
+    }))!.item
+    assert.equal(updated.revision, item.revision + 1)
+    assert.equal(updated.lastSaveId, nextId)
+    assert.deepEqual(
+      (await createItemForItemsApp({ ...request, saveId: randomUUID() })).item,
+      updated,
+    )
+    const db = getDb()
+    await db.query("UPDATE public.workspace_item_v1 SET embedding_updated_at=now() WHERE id=$1", [
+      item.id,
+    ])
+    assert.equal((await createItemForItemsApp(request)).item.lastSaveId, nextId)
+    // Two writes within one transaction have exactly the same CURRENT_TIMESTAMP.
+    const client = await db.connect()
+    try {
+      await client.query("BEGIN")
+      const change = () =>
+        client.query(
+          "UPDATE public.workspace_item_v1 SET description=description WHERE id=$1 RETURNING revision,time_modified",
+          [item.id],
+        )
+      const first = (await change()).rows[0]
+      const second = (await change()).rows[0]
+      assert.deepEqual(first.time_modified, second.time_modified)
+      await client.query("COMMIT")
+      assert.equal(second.revision, first.revision + 1)
+    } finally {
+      client.release()
+    }
+    const current = (await createItemForItemsApp(request)).item
+    assert.equal(current.lastSaveId, null)
+    const stale = {
+      userId,
+      itemId: item.id,
+      expectedRevision: current.revision - 1,
+      expectedTimeModified: current.timeModified,
+    }
+    await assert.rejects(
+      updateItemForItemsApp({ ...stale, item: { description: "stale" } }),
+      ItemChangedError,
+    )
+    await assert.rejects(deleteItemForItemsApp(stale), ItemChangedError)
+    assert.deepEqual((await createItemForItemsApp(request)).item, current)
+  })
 
   test("an update from the current version is applied and returns the next one", async () => {
     const { userId, item, input } = await seed()

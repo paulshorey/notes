@@ -69,13 +69,13 @@ nothing and answers `200` with the stored item instead of `201`.
 
 The two rules are applied to the item the patch would leave, not to the patch. A patch
 that names only `statusId` is valid on an item that has text and refused on one that
-has none. `expectedTimeModified` names the version the caller last saw; a stale one
+has none. `expectedRevision` names the revision the caller last saw; a stale one
 writes nothing and answers `409` with the stored item.
 
 **Delete** (`DELETE /api/items`) sends the whole item to the trash for 30 days. It also
 removes each category, subcategory, and tag that no item uses any more. Statuses are
 kept, because they are the columns of a workflow, and so is the workspace. An optional
-`expectedTimeModified` guards the deletion. A stale version returns the stored item
+`expectedRevision` or `expectedTimeModified` guards the deletion. A stale version returns the stored item
 with `409 item_changed` and leaves it in place.
 
 ## Removing one capability
@@ -118,7 +118,7 @@ program.
 | `unauthenticated`     | 401    | No valid session or token.                                      |
 | `not_found`           | 404    | The user has no such item, category, tag, status, or workspace. |
 | `conflict`            | 409    | The request collides with stored data, such as a taken name.    |
-| `item_changed`        | 409    | `expectedTimeModified` is stale. The body carries `item`.       |
+| `item_changed`        | 409    | A write precondition is stale. The body carries `item`.         |
 | `journal_day_taken`   | 409    | The workspace already has an entry for that day.                |
 | `search_unavailable`  | 503    | The embedding provider did not answer.                          |
 | `unavailable`         | 503    | The database did not answer.                                    |

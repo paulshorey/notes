@@ -149,10 +149,13 @@ belongs to that category.
 
 ## Concurrent edits
 
-Updates and individual deletes may include `expectedTimeModified`, the item's
-`timeModified` as last seen by the caller. The service compares it at millisecond
-precision while holding the item row lock. A stale write returns `409 item_changed`
-with the stored item and preserves its contents. Embedding updates preserve this timestamp.
+Every item carries an integer `revision`. A create or update may name a UUID
+`saveId`; the stored `lastSaveId` identifies the operation that produced the
+current revision. A repeated create returns the existing pair. Other editable
+writes advance the revision and clear the save ID. Embedding maintenance preserves both.
+Updates and individual deletes can supply `expectedRevision` or `expectedTimeModified`.
+The service checks each supplied precondition under the row lock and answers a stale
+write with `409 item_changed` and the current item.
 
 Editor autosaves, detached saves, and exit requests carry the version the user edited.
 A detached draft retains that version when reopened. If a stored draft has only a saved

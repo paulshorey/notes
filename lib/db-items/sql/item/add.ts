@@ -29,6 +29,7 @@ export const createOrFindItemForUser = async (
   userId: number,
   item: ItemInput,
   embeddings: ItemEmbeddingWriteInput = NO_EMBEDDING,
+  saveId?: string,
 ) => {
   const client = await getDb().connect()
   try {
@@ -52,9 +53,9 @@ export const createOrFindItemForUser = async (
       `INSERT INTO public.workspace_item_v1
        (workspace_id,category_id,subcategory_id,status_id,description,time_due,time_remind,
         description_embedding,embedding_model,embedding_updated_at,uid,
-        time_start,time_end,entry_date)
+        time_start,time_end,entry_date,last_save_id)
        VALUES ($1,$2,$3,$4,$5,$6,$7,$8::vector,$9,$10,COALESCE($11::uuid,gen_random_uuid()),
-        $12,$13,$14)
+        $12,$13,$14,$15)
        ON CONFLICT (uid) DO NOTHING RETURNING id`,
       [
         item.workspaceId,
@@ -71,6 +72,7 @@ export const createOrFindItemForUser = async (
         item.timeStart ?? null,
         item.timeEnd ?? null,
         item.entryDate ?? null,
+        saveId ?? null,
       ],
     )
     const inserted = rows[0]?.id

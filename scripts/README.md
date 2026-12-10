@@ -45,7 +45,7 @@ Defaults are defined in `scripts/db/common.sh`:
 - `schema_migrations_cursor`
 
 Schema backups include, when used by the selected tables, the pgvector extension
-declaration and the current `apply_row_timestamps_v1()` definition. A fresh destination needs the pgvector
+declaration and the trigger function definitions used by the selected tables. A fresh destination needs the pgvector
 server extension files installed and a role allowed to create the extension.
 Existing migrated destinations are also supported. The item id sequence is named
 `user_note_v1_id_seq`; the dump preserves sequence ownership and values.

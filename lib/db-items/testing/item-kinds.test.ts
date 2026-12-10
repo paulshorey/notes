@@ -27,6 +27,8 @@ const record = (values: Partial<ItemRecord> = {}): ItemRecord => ({
   entryDate: null,
   timeDue: null,
   timeRemind: null,
+  revision: 1,
+  lastSaveId: null,
   timeCreated: "2027-01-02T03:04:05.000Z",
   timeModified: "2027-01-02T03:04:05.000Z",
   ...values,

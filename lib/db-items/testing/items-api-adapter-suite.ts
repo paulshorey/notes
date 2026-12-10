@@ -52,6 +52,8 @@ const sampleItem = {
   entryDate: null,
   timeDue: "2026-03-18T16:00:00.000Z",
   timeRemind: "2026-03-18T15:30:00.000Z",
+  revision: 1,
+  lastSaveId: null,
   timeCreated: "2026-03-17T10:00:00.000Z",
   timeModified: "2026-03-17T10:05:00.000Z",
 }
