@@ -83,6 +83,7 @@ export function useTaxonomyActions(
   const timeSaveAttempts = useMemo(createSaveAttempts, [])
   // The last list write for each item, so the next one for that item waits its turn.
   const listWritesByItemRef = useRef(new Map<number, Promise<void>>())
+  const pendingDeletesByItemRef = useRef(new Map<number, Promise<boolean>>())
   const latestCleanupRefreshRef = useRef(0)
   const categoryCreatesRef = useRef(new Map<string, Promise<CategoryRecord | null>>())
 
@@ -1385,6 +1386,7 @@ export function useTaxonomyActions(
         itemId,
         {
           backgroundWrites: backgroundWritesRef.current,
+          pendingDeletes: pendingDeletesByItemRef.current,
           detachedSaves: detachedSavesRef.current,
           isSameScope: () =>
             userRef.current?.id === user.id && activeWorkspaceIdRef.current === workspaceId,

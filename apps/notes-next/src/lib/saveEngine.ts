@@ -456,9 +456,13 @@ export function createSaveEngine({
         const live = getOpenItems().find((entry) => entry.uid === uid)
         if (live) {
           failedSignatures.set(live.key, draftSignature)
-          if (serializeItemDraft(live.itemId, live.form) === draftSignature || error instanceof SaveConflict) {
-            patchEntry(live.key, { saveStatus: "error" })
-          }
+          patchEntry(live.key, {
+            saveStatus:
+              serializeItemDraft(live.itemId, live.form) === draftSignature ||
+              error instanceof SaveConflict
+                ? "error"
+                : settledSaveStatus(live),
+          })
         }
       }
     } finally {

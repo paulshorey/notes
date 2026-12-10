@@ -1527,6 +1527,82 @@ test("a failed tag creation on an unrelated blank draft does not reject directWr
   unmarkItemDeletedByUser(original.id)
 })
 
+test("overlapping deletes on stacked cards deduplicate same-item DELETE and prevent late 404 PATCH from recreating the item", async () => {
+  const itemB: ItemRecord = {
+    ...original,
+    id: 18,
+    uid: "00000000-0000-4000-8000-000000000018",
+    description: "note B",
+  }
+  unmarkItemDeletedByUser(original.id)
+  unmarkItemDeletedByUser(itemB.id)
+  const h = setup()
+  h.openExisting(itemB)
+  const pendingDeletes = new Map<number, Promise<boolean>>()
+
+  let finishDeleteA!: () => void
+  let finishDeleteB!: () => void
+  let deleteACalls = 0
+
+  const startDelete = (id: number, onWait: (resolve: () => void) => void) =>
+    runTrackedDelete(
+      id,
+      {
+        backgroundWrites: h.backgroundWrites,
+        pendingDeletes,
+        detachedSaves: h.detachedSaves,
+        isSameScope: () => true,
+        saveEntry: h.engine.saveEntry,
+        onError: () => {},
+      },
+      async (markRequested) => {
+        if (id === original.id) deleteACalls += 1
+        markRequested()
+        await new Promise<void>(onWait)
+        return true
+      },
+    )
+
+  const deleteA1 = startDelete(original.id, (resolve) => {
+    finishDeleteA = resolve
+  })
+  const deleteB = startDelete(itemB.id, (resolve) => {
+    finishDeleteB = resolve
+  })
+  // Duplicate delete attempt on A while B is also deleting reuses A's in-flight promise.
+  const deleteA2 = startDelete(original.id, () => {})
+  assert.equal(deleteA2, deleteA1)
+  assert.equal(deleteACalls, 1, "duplicate delete for the same item must not issue a second DELETE")
+
+  // A late PATCH for A receives 404 after A's DELETE succeeds: delete mark stays intact and no POST is sent.
+  h.editEntry("note:17", "late edit on A")
+  let releasePatchA!: (reply: Response) => void
+  h.replies.push(
+    new Promise((resolve) => {
+      releasePatchA = resolve
+    }),
+  )
+  const latePatchA = h.engine.saveEntry("note:17", "autosave")
+
+  finishDeleteA()
+  finishDeleteB()
+  assert.equal(await deleteA1, true)
+  assert.equal(await deleteA2, true)
+  assert.equal(await deleteB, true)
+  assert.equal(wasItemDeletedByUser(original.id), true)
+
+  releasePatchA(new Response(null, { status: 404 }))
+  assert.equal(await latePatchA, true)
+  assert.equal(
+    h.requests.some((request) => request.method === "POST"),
+    false,
+    "late 404 PATCH must not POST-recreate deleted item A",
+  )
+
+  unmarkItemDeletedByUser(original.id)
+  unmarkItemDeletedByUser(itemB.id)
+})
+
 test("selecting a note created in the current session from sidebar search targets its draft key for revealText", async () => {
   const h = setup(null)
   const draftKey = h.active().key
@@ -1603,8 +1679,13 @@ test("an older failed detached PATCH does not label newer text typed on the reop
 
   settleA(failed())
   await new Promise((resolve) => setTimeout(resolve, 0))
+  assert.equal(
+    h.active().saveStatus,
+    "unsaved",
+    "newer text B settles immediately to unsaved without manual sync when A fails",
+  )
   h.syncStatus()
-  assert.equal(h.active().saveStatus, "unsaved", "newer text B must not be marked as error from A's failure")
+  assert.equal(h.active().saveStatus, "unsaved")
 
   h.replies.push(saved(revision("B", 2)))
   assert.equal(await h.save(), true)

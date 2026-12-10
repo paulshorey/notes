@@ -218,6 +218,7 @@ export function runTrackedDelete(
   itemId: number,
   deps: {
     backgroundWrites: Set<Promise<boolean>>
+    pendingDeletes?: Map<number, Promise<boolean>>
     detachedSaves: Map<OpenItemKey, DetachedSave>
     isSameScope: () => boolean
     saveEntry: (key: OpenItemKey, mode: ItemSaveMode) => Promise<boolean>
@@ -225,6 +226,8 @@ export function runTrackedDelete(
   },
   execute: (markRequested: () => void) => Promise<boolean>,
 ): Promise<boolean> {
+  const existing = deps.pendingDeletes?.get(itemId)
+  if (existing) return existing
   markItemDeletedByUser(itemId)
   let deleteRequested = false
   const run = (async () => {
@@ -246,7 +249,13 @@ export function runTrackedDelete(
       return false
     }
   })()
+  deps.pendingDeletes?.set(itemId, run)
   deps.backgroundWrites.add(run)
-  void run.finally(() => deps.backgroundWrites.delete(run))
+  void run.finally(() => {
+    if (deps.pendingDeletes?.get(itemId) === run) {
+      deps.pendingDeletes.delete(itemId)
+    }
+    deps.backgroundWrites.delete(run)
+  })
   return run
 }
