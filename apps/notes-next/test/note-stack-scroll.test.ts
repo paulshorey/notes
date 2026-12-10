@@ -1,6 +1,7 @@
 import assert from "node:assert/strict"
 import test from "node:test"
 import {
+  positionStackForWorkspaceRestore,
   resolveInitialScrollTarget,
   scrollCardIntoView,
   type ScrollableCardElement,
@@ -72,4 +73,31 @@ test("two successive searches on the same card fall back to card scroll once the
   hasRevealMatch = false
   assert.equal(scrollCardIntoView(card, { behavior: "smooth", respectRevealMatch: true }), true)
   assert.deepEqual(calls, [{ behavior: "smooth", block: "start" }])
+})
+
+test("positionStackForWorkspaceRestore resets scrollTop when switching to a workspace whose first card is active", () => {
+  const stack = { scrollTop: 840 }
+
+  const result = positionStackForWorkspaceRestore({
+    stack,
+    targetCard: null,
+    respectRevealMatch: false,
+  })
+
+  assert.equal(result, "top")
+  assert.equal(stack.scrollTop, 0)
+})
+
+test("positionStackForWorkspaceRestore scrolls to a restored active card below the top", () => {
+  const stack = { scrollTop: 840 }
+  const { card, calls } = makeCard(false)
+
+  const result = positionStackForWorkspaceRestore({
+    stack,
+    targetCard: card,
+    respectRevealMatch: false,
+  })
+
+  assert.equal(result, "card")
+  assert.deepEqual(calls, [{ behavior: "auto", block: "start" }])
 })

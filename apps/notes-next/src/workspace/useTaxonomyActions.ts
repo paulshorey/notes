@@ -1,6 +1,6 @@
 "use client"
 
-import { markItemDeletedByUser, unmarkItemDeletedByUser } from "@/lib/userDeletedItems"
+import { markItemDeletedByUser } from "@/lib/userDeletedItems"
 import {
   type BootstrapResponse,
   type CategoryRecord,
@@ -26,7 +26,6 @@ import { normalizeLabel } from "@/lib/strings"
 import { type TextCaptureFormState } from "@/types/items"
 import { updateItemsCacheList, writeItemsCache } from "@/lib/itemsCache"
 import {
-  type OpenItemEntry,
   type OpenItemKey,
   createEmptyOpenItemsState,
   isEmptyDraft,
@@ -60,6 +59,7 @@ import {
 } from "@/lib/itemFiling"
 import {
   applyTaxonomyToOpenOrDetached,
+  recoverFailedTrashDelete,
   runTrackedTaxonomy,
 } from "@/lib/detachedTaxonomy"
 import { isResultsDrawerLayout } from "@/lib/resultsColumn"
@@ -1382,18 +1382,7 @@ export function useTaxonomyActions(
     // Marked before the request: a save of the open entry that is answered 404 must not
     // create the note again.
     markItemDeletedByUser(itemId)
-    try {
-      await settlePendingItemWrites()
-      if (userRef.current?.id !== user.id || activeWorkspaceIdRef.current !== workspaceId)
-        return false
-      const response = await fetch("/api/items", {
-        method: "DELETE",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ userId: user.id, itemId, workspaceId }),
-      })
-      await readJson<{ ok: true }>(response)
-      if (userRef.current?.id !== user.id || activeWorkspaceIdRef.current !== workspaceId)
-        return true
+    const finishDeletedLocally = () => {
       closeEntriesForItemInStore(itemId)
       for (const [key, entry] of detachedSavesRef.current) {
         if (entry.itemId !== itemId) continue
@@ -1406,20 +1395,48 @@ export function useTaxonomyActions(
       updateItemsCacheList(user.id, workspaceId, "items", latestItems)
       setSearchResults((previous) => previous.filter(({ item }) => item.id !== itemId))
       persistOpenItemsRef.current()
+    }
+    try {
+      await settlePendingItemWrites()
+      if (userRef.current?.id !== user.id || activeWorkspaceIdRef.current !== workspaceId)
+        return false
+      const response = await fetch("/api/items", {
+        method: "DELETE",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ userId: user.id, itemId, workspaceId }),
+      })
+      await readJson<{ ok: true }>(response)
+      if (userRef.current?.id !== user.id || activeWorkspaceIdRef.current !== workspaceId)
+        return true
+      finishDeletedLocally()
       setStatusMessage("Item moved to the trash.")
       await refreshAfterWorkspaceCleanup(user.id, workspaceId).catch((error) =>
         setErrorMessage(`The item was deleted. ${getErrorMessage(error)}`),
       )
       return true
     } catch (error) {
-      unmarkItemDeletedByUser(itemId)
-      if (userRef.current?.id === user.id && activeWorkspaceIdRef.current === workspaceId) {
-        for (const [key, entry] of detachedSavesRef.current) {
-          if (entry.itemId !== itemId) continue
-          if (isEntryDirty({ ...entry, key } as OpenItemEntry) && canSaveEntry(entry)) {
-            void saveEntry(key, "detached")
-          }
-        }
+      const outcome = await recoverFailedTrashDelete(itemId, {
+        checkItemStillExists: async () => {
+          const check = await fetch(`/api/items?userId=${user.id}&workspaceId=${workspaceId}`, {
+            cache: "no-store",
+          })
+          const data = await readJson<{ items: ItemRecord[] }>(check)
+          return data.items.some((item) => item.id === itemId)
+        },
+        isSameScope: () =>
+          userRef.current?.id === user.id && activeWorkspaceIdRef.current === workspaceId,
+        detachedSaves: detachedSavesRef.current,
+        saveEntry,
+        onConfirmedDeleted: () => {
+          finishDeletedLocally()
+          setStatusMessage("Item moved to the trash.")
+        },
+      })
+      if (outcome === "deleted") {
+        await refreshAfterWorkspaceCleanup(user.id, workspaceId).catch((cleanupError) =>
+          setErrorMessage(`The item was deleted. ${getErrorMessage(cleanupError)}`),
+        )
+        return true
       }
       setErrorMessage(getErrorMessage(error))
       return false

@@ -4,12 +4,17 @@ import type { ItemRecord } from "@lib/db-items"
 import {
   applyTaxonomyToOpenOrDetached,
   incrementPendingTaxonomy,
+  recoverFailedTrashDelete,
   releasePendingTaxonomy,
   runTrackedTaxonomy,
 } from "../src/lib/detachedTaxonomy"
 import { stateWithDetachedSaves } from "../src/lib/openItemsExit"
 import { reconcileOpenItems, toSnapshot } from "../src/lib/openItemsStorage"
-import { markItemDeletedByUser, unmarkItemDeletedByUser } from "../src/lib/userDeletedItems"
+import {
+  markItemDeletedByUser,
+  unmarkItemDeletedByUser,
+  wasItemDeletedByUser,
+} from "../src/lib/userDeletedItems"
 import { createSaveAttempts } from "../src/lib/saveAttempts"
 import { createSaveEngine, openItemWithDetachedSave } from "../src/lib/saveEngine"
 import {
@@ -1335,4 +1340,129 @@ test("a clean saved note closed with only a pending taxonomy request is omitted 
   resolveCategory(9)
   assert.equal(await tracked, true)
   assert.equal(await h.engine.flushAllPendingSaves(), true)
+})
+
+test("recoverFailedTrashDelete never recreates a committed deletion with a lost response, and resumes only when confirmed alive", async () => {
+  for (const mode of ["deleted", "unknown", "exists"] as const) {
+    unmarkItemDeletedByUser(original.id)
+    const h = setup()
+    const item = h.active()
+    const deps = {
+      getOpenItems: h.getOpenItems,
+      detachedSaves: h.detachedSaves,
+      pendingTaxonomyByUid: h.pendingTaxonomyByUid,
+      directWrites: h.directWrites,
+      isSameScope: () => true,
+      patchEntry: h.patchEntry,
+      persistOpenItems: () => {},
+      saveEntry: h.engine.saveEntry,
+    }
+
+    h.patchEntry(item.key, { pendingTagLabels: ["urgent"] })
+    let resolveTag!: (tagId: number) => void
+    const pendingTag = new Promise<number>((resolve) => {
+      resolveTag = resolve
+    })
+    const tracked = runTrackedTaxonomy(deps, item.key, item.uid, async () => {
+      const tagId = await pendingTag
+      applyTaxonomyToOpenOrDetached(
+        deps,
+        item.key,
+        item.uid,
+        (entry) => ({
+          pendingTagLabels: [],
+          form: { ...entry.form, selectedTagIds: [tagId] },
+        }),
+        (record) => ({
+          ...record,
+          pendingTagLabels: [],
+          form: { ...record.form, selectedTagIds: [tagId] },
+        }),
+      )
+      return true
+    })
+
+    const closedKey = h.close()
+    markItemDeletedByUser(original.id)
+    resolveTag(42)
+    assert.equal(await tracked, true)
+
+    let confirmedDeleted = false
+    if (mode === "exists") {
+      h.replies.push(saved({ ...revision("original", 2), tags: [{ id: 42, label: "urgent" }] }))
+    }
+    const outcome = await recoverFailedTrashDelete(original.id, {
+      checkItemStillExists: async () => {
+        if (mode === "unknown") throw new Error("offline")
+        return mode === "exists"
+      },
+      isSameScope: () => true,
+      detachedSaves: h.detachedSaves,
+      saveEntry: h.engine.saveEntry,
+      onConfirmedDeleted: () => {
+        confirmedDeleted = true
+        h.detachedSaves.delete(closedKey)
+      },
+    })
+
+    assert.equal(outcome, mode)
+    if (mode === "deleted") {
+      assert.equal(confirmedDeleted, true)
+      assert.equal(wasItemDeletedByUser(original.id), true)
+      assert.equal(h.detachedSaves.has(closedKey), false)
+      assert.equal(h.requests.length, 0)
+    } else if (mode === "unknown") {
+      assert.equal(wasItemDeletedByUser(original.id), true)
+      // Even if a retry PATCH receives 404 because the server committed the delete,
+      // the preserved delete marker prevents POST-recreating the trashed item.
+      h.replies.push(new Response(null, { status: 404 }))
+      assert.equal(await h.engine.saveEntry(closedKey, "flush"), true)
+      assert.equal(
+        h.requests.some((request) => request.method === "POST"),
+        false,
+        "must never POST-recreate a trashed item",
+      )
+    } else {
+      assert.equal(wasItemDeletedByUser(original.id), false)
+      assert.equal(await h.engine.flushAllPendingSaves(), true)
+      assert.equal(h.requests.length, 1)
+      assert.equal(h.requests[0]?.method, "PATCH")
+      assert.equal(h.requests[0]?.body.expectedRevision, original.revision)
+      assert.deepEqual(h.requests[0]?.body.item.tagIds, [42])
+      assert.equal(h.detachedSaves.has(closedKey), false)
+    }
+    unmarkItemDeletedByUser(original.id)
+  }
+})
+
+test("reopening during an in-flight detached save shows saving, surfaces ordinary failure, and clears on retry", async () => {
+  const h = setup()
+  let settleDetached!: (reply: Response) => void
+  h.replies.push(
+    new Promise((resolve) => {
+      settleDetached = resolve
+    }),
+  )
+  h.edit("edited before close")
+  const closedKey = h.close()
+
+  // Reopen while the detached PATCH is still in flight.
+  h.reopen(original)
+  assert.equal(h.active().saveStatus, "saving")
+  h.syncStatus()
+  assert.equal(h.active().saveStatus, "saving")
+
+  // Detached PATCH fails with a 500: reopened card's indicator turns to error and stays error.
+  settleDetached(failed())
+  await new Promise((resolve) => setTimeout(resolve, 0))
+  assert.equal(h.active().saveStatus, "error")
+  h.syncStatus()
+  assert.equal(h.active().saveStatus, "error")
+  assert.equal(h.detachedSaves.has(closedKey), false)
+
+  // Retry succeeds on the reopened card and transitions indicator to saved.
+  h.replies.push(saved(revision("edited before close", 2)))
+  assert.equal(await h.save(), true)
+  assert.equal(h.active().saveStatus, "saved")
+  assert.equal(h.active().baseRevision, 2)
 })

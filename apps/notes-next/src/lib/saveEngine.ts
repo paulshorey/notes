@@ -417,10 +417,11 @@ export function createSaveEngine({
       failedSignatures.delete(key)
       // A view may be waiting to take this entry until its edits are stored.
       finishViewClaim(key)
-      if (getUser()?.id === currentUser.id && !detached) {
-        const live = getEntry(key)
+      if (getUser()?.id === currentUser.id) {
+        const live = getOpenItems().find((entry) => entry.uid === uid)
         if (live) {
-          patchEntry(key, {
+          failedSignatures.delete(live.key)
+          patchEntry(live.key, {
             saveStatus: settledSaveStatus(live),
           })
         }
@@ -434,9 +435,10 @@ export function createSaveEngine({
         } else {
           setErrorMessage(getErrorMessage(error))
         }
-        if (!detached) {
-          failedSignatures.set(key, draftSignature)
-          patchEntry(key, { saveStatus: "error" })
+        const live = getOpenItems().find((entry) => entry.uid === uid)
+        if (live) {
+          failedSignatures.set(live.key, serializeItemDraft(live.itemId, live.form))
+          patchEntry(live.key, { saveStatus: "error" })
         }
       }
     } finally {
@@ -711,6 +713,7 @@ export function openItemWithDetachedSave(
   // is dropped and nothing sends the older copy again.
   detachedSaves.delete(detachedKey)
   const pendingCount = getPendingTaxonomyCount(detached.uid)
+  const inFlight = saveInFlight.get(detachedKey)
   patchEntry(key, {
     form: detached.form,
     savedSignature: detached.savedSignature,
@@ -720,11 +723,10 @@ export function openItemWithDetachedSave(
     deferredCreateLookup: detached.deferredCreateLookup,
     baseTimeModified: detached.baseTimeModified,
     ...(pendingCount > 0 ? { pendingTaxonomyCount: pendingCount } : {}),
-    ...(detached.conflict ? { saveStatus: "error" } : {}),
+    ...(detached.conflict ? { saveStatus: "error" } : inFlight ? { saveStatus: "saving" } : {}),
     ...(detached.pendingTagLabels ? { pendingTagLabels: detached.pendingTagLabels } : {}),
   })
   if (detachedKey === key) return
-  const inFlight = saveInFlight.get(detachedKey)
   if (!inFlight) return
 
   // The record's save is still landing under its old key. This entry's saves wait

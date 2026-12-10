@@ -1,4 +1,4 @@
-import { wasItemDeletedByUser } from "@/lib/userDeletedItems"
+import { markItemDeletedByUser, unmarkItemDeletedByUser, wasItemDeletedByUser } from "@/lib/userDeletedItems"
 import type { OpenItemEntry, OpenItemKey } from "@/stores/openItems"
 import { canSaveEntry } from "@/views/registry"
 import { isEntryDirty, type DetachedSave, type ItemSaveMode } from "@/workspace/shared"
@@ -194,4 +194,48 @@ export function runTrackedTaxonomy(
   deps.directWrites.add(run)
   void run.finally(() => deps.directWrites.delete(run))
   return run
+}
+
+/**
+ * Reconcile a trash DELETE whose request threw (for example a lost response
+ * after the server already committed the deletion). Keeps `markItemDeletedByUser`
+ * active until the server confirms whether `itemId` still exists:
+ * - `"deleted"`: the server no longer holds `itemId`; finalize deletion cleanup
+ *   without unmarking or resuming detached saves (so nothing can POST-recreate it).
+ * - `"exists"`: the server still holds `itemId`; clear the delete marker and
+ *   resume any dirty detached save for `itemId`.
+ * - `"unknown"`: verification failed (still offline); keep the delete marker in
+ *   place and do not resume detached saves.
+ */
+export async function recoverFailedTrashDelete(
+  itemId: number,
+  deps: {
+    checkItemStillExists: () => Promise<boolean>
+    isSameScope: () => boolean
+    detachedSaves: Map<OpenItemKey, DetachedSave>
+    saveEntry: (key: OpenItemKey, mode: ItemSaveMode) => Promise<boolean>
+    onConfirmedDeleted: () => void
+  },
+): Promise<"deleted" | "exists" | "unknown"> {
+  markItemDeletedByUser(itemId)
+  let stillExists: boolean
+  try {
+    stillExists = await deps.checkItemStillExists()
+  } catch {
+    return "unknown"
+  }
+  if (!stillExists) {
+    if (deps.isSameScope()) deps.onConfirmedDeleted()
+    return "deleted"
+  }
+  unmarkItemDeletedByUser(itemId)
+  if (deps.isSameScope()) {
+    for (const [key, entry] of deps.detachedSaves) {
+      if (entry.itemId !== itemId) continue
+      if (isEntryDirty({ ...entry, key } as OpenItemEntry) && canSaveEntry(entry)) {
+        void deps.saveEntry(key, "detached")
+      }
+    }
+  }
+  return "exists"
 }

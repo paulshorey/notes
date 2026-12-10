@@ -5,7 +5,11 @@ import { ItemEditor } from "@/components/items/ItemEditor"
 import { useItemsAppStore } from "@/stores/itemsAppStore"
 import { isEmptyDraft, type OpenItemKey } from "@/stores/openItems"
 import { useItemsWorkspace } from "@/workspace/ItemsWorkspaceProvider"
-import { resolveInitialScrollTarget, scrollCardIntoView } from "./noteStackScroll"
+import {
+  positionStackForWorkspaceRestore,
+  resolveInitialScrollTarget,
+  scrollCardIntoView,
+} from "./noteStackScroll"
 import styles from "./NotesView.module.css"
 
 const isCloseButtonEvent = (target: EventTarget | null) =>
@@ -19,6 +23,7 @@ export function NotesView() {
   const { activeKey, activeWorkspaceId, focusEntryInStore, handleCloseOpenItem, openItems } =
     useItemsWorkspace()
   const openRequestCount = useItemsAppStore((state) => state.openRequestCount)
+  const stackRef = useRef<HTMLDivElement | null>(null)
   const cardRefs = useRef(new Map<OpenItemKey, HTMLDivElement>())
   const seenOpenRequestRef = useRef(openRequestCount)
   const scrolledWorkspaceIdRef = useRef<number | null | undefined>(undefined)
@@ -30,17 +35,16 @@ export function NotesView() {
   useEffect(() => {
     if (scrolledWorkspaceIdRef.current === activeWorkspaceId || openItems.length === 0) return
     const targetKey = resolveInitialScrollTarget(openItems, activeKey)
-    if (targetKey === null) {
-      scrolledWorkspaceIdRef.current = activeWorkspaceId
-      return
-    }
-    const targetEntry = openItems.find((entry) => entry.key === targetKey) ?? null
+    const targetEntry =
+      targetKey === null ? null : (openItems.find((entry) => entry.key === targetKey) ?? null)
     const respectRevealMatch = Boolean(targetEntry?.revealText)
     const frameId = window.requestAnimationFrame(() => {
       scrolledWorkspaceIdRef.current = activeWorkspaceId
-      const card = cardRefs.current.get(targetKey)
-      if (!card) return
-      scrollCardIntoView(card, { behavior: "auto", respectRevealMatch })
+      positionStackForWorkspaceRestore({
+        stack: stackRef.current,
+        targetCard: targetKey === null ? null : (cardRefs.current.get(targetKey) ?? null),
+        respectRevealMatch,
+      })
     })
     return () => window.cancelAnimationFrame(frameId)
   }, [activeKey, activeWorkspaceId, openItems])
@@ -88,7 +92,7 @@ export function NotesView() {
   const multipleOpen = openItems.length > 1
 
   return (
-    <div className={styles.stack} data-testid="notes-editor-stack">
+    <div ref={stackRef} className={styles.stack} data-testid="notes-editor-stack">
       {openItems.map((entry) => {
         const isActive = entry.key === activeKey
         const wantsExplicitFocus = explicitFocus.key === entry.key && entry.autofocus
