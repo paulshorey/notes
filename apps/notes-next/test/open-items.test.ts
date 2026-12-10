@@ -385,6 +385,7 @@ test("unsettled cleared drafts are neither reused by openNewDraft nor discarded 
   const unsettledPatches = [
     { saveStatus: "saving" as const },
     { saveStatus: "error" as const },
+    { pendingTaxonomyCount: 1 },
     { needsReconcile: true },
     { deferredCreateLookup: true },
     { conflict: makeItem(99, "remote") },

@@ -56,6 +56,8 @@ export interface OpenItemEntry {
   editorSessionId: number
   categoryInputValue: string
   pendingTagLabels: string[]
+  /** In-flight toolbar category/subcategory/status/tag creates targeting this entry. */
+  pendingTaxonomyCount?: number
   /** Search term to scroll to and highlight; cleared once it has fired. */
   revealText: string | null
   autofocus: boolean
@@ -124,6 +126,7 @@ export const isEntryDirty = (
 const hasUnsettledWrite = (entry: OpenItemEntry): boolean =>
   entry.saveStatus === "saving" ||
   entry.saveStatus === "error" ||
+  Boolean(entry.pendingTaxonomyCount) ||
   Boolean(entry.needsReconcile) ||
   Boolean(entry.deferredCreateLookup) ||
   Boolean(entry.conflict)

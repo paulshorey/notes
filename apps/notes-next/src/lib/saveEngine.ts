@@ -712,6 +712,7 @@ export function openItemWithDetachedSave(
     needsReconcile: detached.needsReconcile,
     deferredCreateLookup: detached.deferredCreateLookup,
     baseTimeModified: detached.baseTimeModified,
+    ...(detached.conflict ? { saveStatus: "error" } : {}),
     ...(detached.pendingTagLabels ? { pendingTagLabels: detached.pendingTagLabels } : {}),
   })
   if (detachedKey === key) return

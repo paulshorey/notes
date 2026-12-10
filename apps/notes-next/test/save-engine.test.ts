@@ -5,7 +5,10 @@ import {
   applyTaxonomyToOpenOrDetached,
   incrementPendingTaxonomy,
   releasePendingTaxonomy,
+  runTrackedTaxonomy,
 } from "../src/lib/detachedTaxonomy"
+import { stateWithDetachedSaves } from "../src/lib/openItemsExit"
+import { reconcileOpenItems, toSnapshot } from "../src/lib/openItemsStorage"
 import { createSaveAttempts } from "../src/lib/saveAttempts"
 import { createSaveEngine, openItemWithDetachedSave } from "../src/lib/saveEngine"
 import {
@@ -144,7 +147,11 @@ function setup(item: ItemRecord | null = original) {
     detachedSaves,
     directWrites,
     pendingTaxonomyByUid,
+    getRing: () => ring,
     getOpenItems: () => ring.openItems,
+    activateEntry(key: string) {
+      ring = activate(ring, key)
+    },
     patchEntry: (
       key: string,
       patch: Partial<OpenItemEntry> | ((entry: OpenItemEntry) => Partial<OpenItemEntry>),
@@ -1017,4 +1024,141 @@ test("clearing the lone draft while its POST is pending keeps it closable, isola
   assert.equal(h.active().key, fresh.key)
   assert.equal(h.active().itemId, null)
   assert.equal(h.active().form.description, "")
+})
+
+test("a closed tag-only blank draft is released after tag failure or success and does not reappear on restore", async () => {
+  const h = setup(null)
+  const deps = {
+    getOpenItems: h.getOpenItems,
+    detachedSaves: h.detachedSaves,
+    pendingTaxonomyByUid: h.pendingTaxonomyByUid,
+    directWrites: h.directWrites,
+    isSameScope: () => true,
+    patchEntry: h.patchEntry,
+    persistOpenItems: () => {},
+    saveEntry: h.engine.saveEntry,
+  }
+
+  for (const tagId of [null, 42]) {
+    const draft = h.active()
+    h.patchEntry(draft.key, { pendingTagLabels: ["urgent"] })
+    let resolveTag!: (id: number | null) => void
+    const pendingTag = new Promise<number | null>((resolve) => {
+      resolveTag = resolve
+    })
+    const tracked = runTrackedTaxonomy(deps, draft.key, draft.uid, async () => {
+      const createdId = await pendingTag
+      applyTaxonomyToOpenOrDetached(
+        deps,
+        draft.key,
+        draft.uid,
+        (entry) => ({
+          pendingTagLabels: [],
+          ...(createdId !== null
+            ? { form: { ...entry.form, selectedTagIds: [createdId] } }
+            : {}),
+        }),
+        (record) => ({
+          ...record,
+          pendingTagLabels: [],
+          ...(createdId !== null
+            ? { form: { ...record.form, selectedTagIds: [createdId] } }
+            : {}),
+        }),
+      )
+      return createdId !== null
+    })
+
+    const closedKey = h.close()
+    assert.ok(h.detachedSaves.has(closedKey), "detached while tag request is pending")
+
+    resolveTag(tagId)
+    assert.equal(await tracked, tagId !== null)
+    assert.equal(
+      h.detachedSaves.has(closedKey),
+      false,
+      "blank tag-only draft is released once no saveable write remains",
+    )
+
+    // Persisting and reconciling a reload snapshot does not revive the closed blank draft.
+    const snapshot = toSnapshot(1, 1, stateWithDetachedSaves(h.getRing(), h.detachedSaves))
+    const { state: restored } = reconcileOpenItems(snapshot, () => undefined)
+    assert.equal(
+      restored.openItems.some((entry) => entry.uid === draft.uid),
+      false,
+    )
+  }
+})
+
+test("a pending category request on a lone blank draft blocks reuse, silent discard, and stays isolated", async () => {
+  const h = setup(null)
+  const deps = {
+    getOpenItems: h.getOpenItems,
+    detachedSaves: h.detachedSaves,
+    pendingTaxonomyByUid: h.pendingTaxonomyByUid,
+    directWrites: h.directWrites,
+    isSameScope: () => true,
+    patchEntry: h.patchEntry,
+    persistOpenItems: () => {},
+    saveEntry: h.engine.saveEntry,
+  }
+
+  const first = h.active()
+  let resolveCategory!: (categoryId: number) => void
+  const pendingCategory = new Promise<number>((resolve) => {
+    resolveCategory = resolve
+  })
+  const tracked = runTrackedTaxonomy(deps, first.key, first.uid, async () => {
+    const categoryId = await pendingCategory
+    applyTaxonomyToOpenOrDetached(
+      deps,
+      first.key,
+      first.uid,
+      (entry) => ({ form: { ...entry.form, selectedCategoryId: categoryId } }),
+      (record) => ({ ...record, form: { ...record.form, selectedCategoryId: categoryId } }),
+    )
+    return true
+  })
+
+  // While the category request is open, the blank draft is unsettled: X stays visible,
+  // + opens a separate draft instead of reusing it, and sidebar activation does not discard it.
+  assert.equal(isEmptyDraft(h.entry(first.key)!), false)
+  h.openExisting(original)
+  assert.ok(h.entry(first.key), "sidebar open does not discard draft with pending category request")
+  h.activateEntry(first.key)
+  h.activateEntry("note:17")
+  assert.ok(h.entry(first.key), "Recent activation does not discard draft with pending category request")
+
+  h.activateEntry(first.key)
+  h.newDraft()
+  const second = h.active()
+  assert.notEqual(second.key, first.key)
+  assert.notEqual(second.uid, first.uid)
+
+  resolveCategory(9)
+  assert.equal(await tracked, true)
+  assert.equal(h.entry(first.key)?.form.selectedCategoryId, 9)
+  assert.equal(h.entry(first.key)?.pendingTaxonomyCount, 0)
+  assert.equal(h.entry(second.key)?.form.selectedCategoryId, null)
+})
+
+test("reopening a conflicted closed note restores error status until resolved", async () => {
+  const h = setup()
+  h.edit("local edit before close")
+  const remote = revision("remote change", 2)
+  h.replies.push(conflict(remote))
+
+  const closedKey = h.close()
+  assert.equal(await h.engine.flushAllPendingSaves(), false)
+  assert.equal(h.detachedSaves.get(closedKey)?.conflict?.revision, remote.revision)
+
+  h.reopen(remote)
+  h.syncStatus()
+  assert.equal(h.active().conflict?.revision, remote.revision)
+  assert.equal(h.active().saveStatus, "error")
+
+  assert.equal(await h.engine.acceptStoredItem(remote), true)
+  assert.equal(h.active().conflict, null)
+  assert.equal(h.active().saveStatus, "saved")
+  assert.equal(h.active().form.description, "remote change")
 })

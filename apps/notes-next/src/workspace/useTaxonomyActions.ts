@@ -59,9 +59,7 @@ import {
 } from "@/lib/itemFiling"
 import {
   applyTaxonomyToOpenOrDetached,
-  decrementPendingTaxonomy,
-  incrementPendingTaxonomy,
-  releasePendingTaxonomy,
+  runTrackedTaxonomy,
 } from "@/lib/detachedTaxonomy"
 import { isResultsDrawerLayout } from "@/lib/resultsColumn"
 import { isEntryDirty } from "@/workspace/shared"
@@ -218,18 +216,20 @@ export function useTaxonomyActions(
     }
   }
 
-  const taxonomyTargetDeps = () => ({
+  const isSameTaxonomyScope = (userId: number | null, workspaceId: number | null) =>
+    useWorkspaceStore.getState().user?.id === userId &&
+    useWorkspaceStore.getState().activeWorkspaceId === workspaceId
+
+  const taxonomyTargetDeps = (userId: number | null, workspaceId: number | null) => ({
     getOpenItems: () => useItemsAppStore.getState().openItems,
     detachedSaves: detachedSavesRef.current,
     pendingTaxonomyByUid: pendingTaxonomyByUidRef.current,
+    directWrites: directWritesRef.current,
+    isSameScope: () => isSameTaxonomyScope(userId, workspaceId),
     patchEntry,
     persistOpenItems: () => persistOpenItemsRef.current(),
     saveEntry,
   })
-
-  const isSameTaxonomyScope = (userId: number | null, workspaceId: number | null) =>
-    useWorkspaceStore.getState().user?.id === userId &&
-    useWorkspaceStore.getState().activeWorkspaceId === workspaceId
 
   const runTrackedTaxonomyForTarget = (
     targetKey: OpenItemKey,
@@ -237,24 +237,8 @@ export function useTaxonomyActions(
     userId: number | null,
     workspaceId: number | null,
     work: () => Promise<boolean>,
-  ) => {
-    const deps = taxonomyTargetDeps()
-    incrementPendingTaxonomy(pendingTaxonomyByUidRef.current, targetUid)
-    const run = (async () => {
-      try {
-        return await work()
-      } finally {
-        if (isSameTaxonomyScope(userId, workspaceId)) {
-          releasePendingTaxonomy(deps, targetKey, targetUid)
-        } else {
-          decrementPendingTaxonomy(pendingTaxonomyByUidRef.current, targetUid)
-        }
-      }
-    })()
-    directWritesRef.current.add(run)
-    void run.finally(() => directWritesRef.current.delete(run))
-    return run
-  }
+  ) =>
+    runTrackedTaxonomy(taxonomyTargetDeps(userId, workspaceId), targetKey, targetUid, work)
 
   const handleCreateStatus = async (
     rawLabel: string,
@@ -272,7 +256,7 @@ export function useTaxonomyActions(
         if (statusId === null) return true
         if (!isSameTaxonomyScope(userId, workspaceId)) return true
         applyTaxonomyToOpenOrDetached(
-          taxonomyTargetDeps(),
+          taxonomyTargetDeps(userId, workspaceId),
           targetKey,
           targetUid,
           (entry) => ({ form: { ...entry.form, selectedStatusId: statusId } }),
@@ -430,7 +414,7 @@ export function useTaxonomyActions(
     const finishPendingTag = (normalized: string, tagId: number | null) => {
       if (!isSameTaxonomyScope(userId, workspaceId)) return
       applyTaxonomyToOpenOrDetached(
-        taxonomyTargetDeps(),
+        taxonomyTargetDeps(userId, workspaceId),
         targetKey,
         targetUid,
         (entry) => {
@@ -554,7 +538,7 @@ export function useTaxonomyActions(
         if (!category) return true
         if (!isSameTaxonomyScope(userId, workspaceId)) return true
         applyTaxonomyToOpenOrDetached(
-          taxonomyTargetDeps(),
+          taxonomyTargetDeps(userId, workspaceId),
           targetKey,
           targetUid,
           (entry) => ({
@@ -643,7 +627,7 @@ export function useTaxonomyActions(
         if (subcategoryId === null) return true
         if (!isSameTaxonomyScope(userId, workspaceId)) return true
         applyTaxonomyToOpenOrDetached(
-          taxonomyTargetDeps(),
+          taxonomyTargetDeps(userId, workspaceId),
           targetKey,
           targetUid,
           (entry) =>

@@ -7,6 +7,8 @@ export interface TaxonomyTargetDeps {
   getOpenItems: () => OpenItemEntry[]
   detachedSaves: Map<OpenItemKey, DetachedSave>
   pendingTaxonomyByUid: Map<string, number>
+  directWrites: Set<Promise<boolean>>
+  isSameScope: () => boolean
   patchEntry: (
     key: OpenItemKey,
     patch: Partial<OpenItemEntry> | ((entry: OpenItemEntry) => Partial<OpenItemEntry>),
@@ -35,6 +37,17 @@ export function decrementPendingTaxonomy(
   return next
 }
 
+function findOpenEntry(
+  openItems: OpenItemEntry[],
+  targetKey: OpenItemKey,
+  targetUid: string,
+): OpenItemEntry | undefined {
+  return (
+    openItems.find((entry) => entry.key === targetKey && entry.uid === targetUid) ??
+    openItems.find((entry) => entry.uid === targetUid)
+  )
+}
+
 function findDetachedEntry(
   detachedSaves: Map<OpenItemKey, DetachedSave>,
   targetKey: OpenItemKey,
@@ -49,22 +62,48 @@ function findDetachedEntry(
 }
 
 /**
+ * Single retention rule for detached records: keep a record while it has a
+ * pending taxonomy create, conflict, reconciliation/deferred create lookup,
+ * or a saveable dirty write. Release it once none of those paths can act on it
+ * (for example a closed blank draft that only gained a tag or category).
+ */
+export function shouldKeepDetachedSave(
+  key: OpenItemKey,
+  record: DetachedSave,
+  hasPendingTaxonomy: boolean,
+): boolean {
+  return (
+    hasPendingTaxonomy ||
+    Boolean(record.pendingTagLabels?.length) ||
+    Boolean(record.deferredCreateLookup) ||
+    Boolean(record.needsReconcile) ||
+    Boolean(record.conflict) ||
+    (isEntryDirty({ ...record, key } as OpenItemEntry) && canSaveEntry(record))
+  )
+}
+
+/**
  * Apply a completed asynchronous toolbar taxonomy creation (tag, category,
  * subcategory, or status) to the current open entry or to the authoritative
  * close-time record in `detachedSaves` matched by UID. Never reconstructs a
  * draft from a stale request-time snapshot.
  */
 export function applyTaxonomyToOpenOrDetached(
-  deps: TaxonomyTargetDeps,
+  deps: Pick<
+    TaxonomyTargetDeps,
+    | "getOpenItems"
+    | "detachedSaves"
+    | "pendingTaxonomyByUid"
+    | "patchEntry"
+    | "persistOpenItems"
+    | "saveEntry"
+  >,
   targetKey: OpenItemKey,
   targetUid: string,
   applyOpen: (entry: OpenItemEntry) => Partial<OpenItemEntry>,
   applyDetached: (record: DetachedSave) => DetachedSave | null,
 ) {
-  const openItems = deps.getOpenItems()
-  const openEntry =
-    openItems.find((entry) => entry.key === targetKey && entry.uid === targetUid) ??
-    openItems.find((entry) => entry.uid === targetUid)
+  const openEntry = findOpenEntry(deps.getOpenItems(), targetKey, targetUid)
   if (openEntry) {
     deps.patchEntry(openEntry.key, applyOpen)
     return
@@ -78,10 +117,8 @@ export function applyTaxonomyToOpenOrDetached(
   const next = applyDetached(existing)
   if (!next) return
 
-  const hasPending =
-    Boolean(next.pendingTagLabels?.length) || (deps.pendingTaxonomyByUid.get(targetUid) ?? 0) > 0
-  const dirty = isEntryDirty({ ...next, key: detachedKey } as OpenItemEntry)
-  if (!dirty && !hasPending) {
+  const hasPending = (deps.pendingTaxonomyByUid.get(targetUid) ?? 0) > 0
+  if (!shouldKeepDetachedSave(detachedKey, next, hasPending)) {
     deps.detachedSaves.delete(detachedKey)
     deps.persistOpenItems()
     return
@@ -89,27 +126,75 @@ export function applyTaxonomyToOpenOrDetached(
 
   deps.detachedSaves.set(detachedKey, next)
   deps.persistOpenItems()
-  if (dirty && canSaveEntry(next)) {
+  if (isEntryDirty({ ...next, key: detachedKey } as OpenItemEntry) && canSaveEntry(next)) {
     void deps.saveEntry(detachedKey, "detached")
   }
 }
 
 /**
- * Release a pending taxonomy counter for `targetUid` and drop any clean
- * close-time detached placeholder that no longer has pending writes.
+ * Release a pending taxonomy counter for `targetUid` on both the open entry
+ * (if still mounted) and `pendingTaxonomyByUid`, dropping any detached record
+ * that no longer has an actionable write.
  */
 export function releasePendingTaxonomy(
-  deps: TaxonomyTargetDeps,
+  deps: Pick<
+    TaxonomyTargetDeps,
+    "getOpenItems" | "detachedSaves" | "pendingTaxonomyByUid" | "patchEntry" | "persistOpenItems"
+  >,
   targetKey: OpenItemKey,
   targetUid: string,
 ) {
   const remaining = decrementPendingTaxonomy(deps.pendingTaxonomyByUid, targetUid)
+  const openEntry = findOpenEntry(deps.getOpenItems(), targetKey, targetUid)
+  if (openEntry) {
+    deps.patchEntry(openEntry.key, (entry) => ({
+      pendingTaxonomyCount: Math.max(0, (entry.pendingTaxonomyCount ?? 1) - 1),
+    }))
+    return
+  }
   if (remaining > 0) return
   const found = findDetachedEntry(deps.detachedSaves, targetKey, targetUid)
   if (!found) return
   const [detachedKey, record] = found
-  if (record.pendingTagLabels?.length) return
-  if (isEntryDirty({ ...record, key: detachedKey } as OpenItemEntry)) return
+  if (shouldKeepDetachedSave(detachedKey, record, false)) return
   deps.detachedSaves.delete(detachedKey)
   deps.persistOpenItems()
+}
+
+/**
+ * Run an asynchronous toolbar taxonomy creation for `targetKey` / `targetUid`:
+ * marks the entry unsettled (preventing reuse/silent discard and keeping the
+ * close affordance visible), registers the promise in `directWrites` so session
+ * flushes await it cleanly, and releases the counter + clean detached record on
+ * settlement.
+ */
+export function runTrackedTaxonomy(
+  deps: TaxonomyTargetDeps,
+  targetKey: OpenItemKey,
+  targetUid: string,
+  work: () => Promise<boolean>,
+): Promise<boolean> {
+  incrementPendingTaxonomy(deps.pendingTaxonomyByUid, targetUid)
+  const openEntry = findOpenEntry(deps.getOpenItems(), targetKey, targetUid)
+  if (openEntry) {
+    deps.patchEntry(openEntry.key, (entry) => ({
+      pendingTaxonomyCount: (entry.pendingTaxonomyCount ?? 0) + 1,
+    }))
+  }
+
+  const run = (async () => {
+    try {
+      return await work()
+    } finally {
+      if (deps.isSameScope()) {
+        releasePendingTaxonomy(deps, targetKey, targetUid)
+      } else {
+        decrementPendingTaxonomy(deps.pendingTaxonomyByUid, targetUid)
+      }
+    }
+  })()
+
+  deps.directWrites.add(run)
+  void run.finally(() => deps.directWrites.delete(run))
+  return run
 }
