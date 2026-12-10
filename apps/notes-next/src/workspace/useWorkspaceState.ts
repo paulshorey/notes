@@ -107,6 +107,8 @@ export function useWorkspaceState() {
 
   const activateEntryInStore = useItemsAppStore((state) => state.activateEntry)
 
+  const focusEntryInStore = useItemsAppStore((state) => state.focusEntry)
+
   const closeEntryInStore = useItemsAppStore((state) => state.closeEntry)
 
   const closeEntriesForItemInStore = useItemsAppStore((state) => state.closeEntriesForItem)
@@ -332,6 +334,7 @@ export function useWorkspaceState() {
     openExistingItemInStore,
     openNewDraftInStore,
     activateEntryInStore,
+    focusEntryInStore,
     closeEntryInStore,
     closeEntriesForItemInStore,
     patchEntry,

@@ -56,7 +56,7 @@ test("openExistingNote activates the note and puts it at the head", () => {
   assert.deepEqual(keys(state), [itemEntryKey(2), itemEntryKey(1)])
 })
 
-test("reopening an already-open note preserves its draft and promotes it", () => {
+test("reopening an already-open note preserves its draft in place and refreshes recency", () => {
   let state = openItems([1, 2])
   state = patchEntry(state, itemEntryKey(1), (entry) => ({
     form: { ...entry.form, description: "unsaved edits" },
@@ -65,8 +65,16 @@ test("reopening an already-open note preserves its draft and promotes it", () =>
   const { state: reopened } = openExistingItem(state, makeItem(1, "server copy"))
 
   assert.equal(reopened.activeKey, itemEntryKey(1))
-  assert.deepEqual(keys(reopened), [itemEntryKey(1), itemEntryKey(2)])
+  assert.deepEqual(keys(reopened), [itemEntryKey(2), itemEntryKey(1)])
   assert.equal(getActiveEntry(reopened)?.form.description, "unsaved edits")
+
+  // Refreshing recency in place protects note:1 from LRU eviction when note:3 opens.
+  const { state: afterThird, removed } = openExistingItem(reopened, makeItem(3), 2)
+  assert.deepEqual(keys(afterThird), [itemEntryKey(3), itemEntryKey(1)])
+  assert.deepEqual(
+    removed.map((entry) => entry.key),
+    [itemEntryKey(2)],
+  )
 })
 
 test("openExistingNote records the record's timeModified as the base revision", () => {
@@ -233,6 +241,33 @@ test("walking away from an untouched draft discards it", () => {
 
   assert.deepEqual(keys(next), [itemEntryKey(1)])
   assert.equal(next.backStack.length, 0)
+})
+
+test("in-place focus keeps an untouched draft in the stack so cards do not shift", () => {
+  const { state: withDraft } = openNewDraft(openItems([1]), {})
+  const draftKey = withDraft.activeKey!
+
+  const focused = activate(withDraft, itemEntryKey(1), 10, { discardEmptyOutgoing: false })
+
+  assert.equal(focused.activeKey, itemEntryKey(1))
+  assert.deepEqual(keys(focused), [draftKey, itemEntryKey(1)])
+
+  // Pressing + again reuses that untouched draft instead of adding a duplicate blank card.
+  const { state: reused } = openNewDraft(focused, { categoryId: 7, categoryLabel: "work" })
+  assert.equal(reused.activeKey, draftKey)
+  assert.deepEqual(keys(reused), [draftKey, itemEntryKey(1)])
+  assert.equal(getActiveEntry(reused)?.form.selectedCategoryId, 7)
+})
+
+test("closing an active middle card keeps the remaining stack order intact", () => {
+  let state = openItems([1, 2, 3])
+  state = activate(state, itemEntryKey(2))
+  assert.deepEqual(keys(state), [itemEntryKey(3), itemEntryKey(2), itemEntryKey(1)])
+
+  const { state: afterClose } = closeEntry(state, itemEntryKey(2))
+
+  assert.equal(afterClose.activeKey, itemEntryKey(3))
+  assert.deepEqual(keys(afterClose), [itemEntryKey(3), itemEntryKey(1)])
 })
 
 test("walking away from a draft with content keeps it", () => {

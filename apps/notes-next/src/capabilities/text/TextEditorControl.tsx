@@ -16,6 +16,8 @@ interface TextEditorControlProps extends DraftControlProps<TextDraft> {
   /** Identifies the document being edited; a new value swaps the editor's content. */
   documentId: string | number
   autofocus: boolean
+  focusNonce?: number
+  autoHeight?: boolean
   revealText?: string | null
   pasteUrlAsMarkdown?: boolean
   placeholder?: string
@@ -27,6 +29,8 @@ export function TextEditorControl({
   onChange,
   documentId,
   autofocus,
+  focusNonce = 0,
+  autoHeight = false,
   revealText = null,
   pasteUrlAsMarkdown = false,
   placeholder,
@@ -34,6 +38,8 @@ export function TextEditorControl({
   return (
     <AtomicEditor
       autofocus={autofocus}
+      focusNonce={focusNonce}
+      autoHeight={autoHeight}
       documentId={documentId}
       initialRevealText={revealText}
       pasteUrlAsMarkdown={pasteUrlAsMarkdown}

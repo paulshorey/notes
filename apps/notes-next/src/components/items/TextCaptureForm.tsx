@@ -17,7 +17,7 @@ import { type Dispatch, type SetStateAction, useRef, useState } from "react"
 import { useItemPickers, type ItemPickerProps } from "./useItemPickers"
 import { ItemOptionsPanel } from "./ItemOptionsPanel"
 import type { StatusRecord } from "@lib/db-items"
-import type { TextCaptureFormState } from "@/types/items"
+import type { ItemSaveStatus, TextCaptureFormState } from "@/types/items"
 import { ScheduleField, isScheduleFieldExpanded } from "@/capabilities/schedule/ScheduleField"
 import type { EditorPart } from "@/views/registry"
 import { StatusPicker } from "@/capabilities/status/StatusPicker"
@@ -33,6 +33,11 @@ interface TextCaptureFormProps extends ItemPickerProps {
   statuses: StatusRecord[]
   descriptionEditorSessionId: string | number
   editorAutofocus: boolean
+  editorFocusNonce?: number
+  autoHeight?: boolean
+  saveStatus?: ItemSaveStatus
+  canClose?: boolean
+  closeLabel?: string
   editorRevealText?: string | null
   createStatusPending: boolean
   onSelectStatusId: (rawId: string) => void
@@ -53,8 +58,9 @@ interface TextCaptureFormProps extends ItemPickerProps {
 
 const NOTE_PARTS: readonly EditorPart[] = ["filing", "tags"]
 
-function SaveStatusIndicator() {
-  const status = useItemsAppStore(selectActiveSaveStatus)
+function SaveStatusIndicator({ status: explicitStatus }: { status?: ItemSaveStatus }) {
+  const activeStatus = useItemsAppStore(selectActiveSaveStatus)
+  const status = explicitStatus ?? activeStatus
   const label = status === "idle" || status === "unsaved" ? "" : SAVE_STATUS_LABELS[status]
 
   return (
@@ -79,6 +85,11 @@ export function TextCaptureForm({
   pendingTagLabels,
   descriptionEditorSessionId,
   editorAutofocus,
+  editorFocusNonce = 0,
+  autoHeight = false,
+  saveStatus,
+  canClose = false,
+  closeLabel,
   editorRevealText = null,
   createCategoryPending,
   createStatusPending,
@@ -136,9 +147,11 @@ export function TextCaptureForm({
     form.timeDue !== null ||
     form.remindExpanded ||
     form.timeRemind !== null
-  const showCancelButton = onClose !== undefined || editingItemId !== null || newItemHasUserInput
+  const showCancelButton =
+    onClose !== undefined || canClose || editingItemId !== null || newItemHasUserInput
   const cancelLabel =
-    onClose !== undefined ? "Close" : editingItemId !== null ? "Cancel editing" : "Cancel changes"
+    closeLabel ??
+    (onClose !== undefined ? "Close" : editingItemId !== null ? "Cancel editing" : "Cancel changes")
 
   const closeMoreDropdown = () => setMorePickerOpen(false)
 
@@ -147,11 +160,14 @@ export function TextCaptureForm({
     setForm((current) => ({ ...current, ...patch(current) }))
 
   return (
-    <section className={styles.formColumn}>
-      <SaveStatusIndicator />
+    <section className={`${styles.formColumn} ${autoHeight ? styles.formColumnAutoHeight : ""}`}>
+      <SaveStatusIndicator status={saveStatus} />
       {/* Notes save in the background, so there is no submit action. Enter in a
           date field would otherwise implicitly submit and reload the page. */}
-      <form className={styles.form} onSubmit={(event) => event.preventDefault()}>
+      <form
+        className={`${styles.form} ${autoHeight ? styles.formAutoHeight : ""}`}
+        onSubmit={(event) => event.preventDefault()}
+      >
         <div className={styles.formActions}>
           {showCancelButton && (
             <Button
@@ -159,6 +175,7 @@ export function TextCaptureForm({
               size="s"
               pin="round-round"
               type="button"
+              data-close-entry="true"
               onClick={onClose ?? onCancelEdit}
               aria-label={cancelLabel}
               className={styles.formSideButton}
@@ -172,6 +189,8 @@ export function TextCaptureForm({
           draft={form}
           onChange={patchForm}
           autofocus={editorAutofocus}
+          focusNonce={editorFocusNonce}
+          autoHeight={autoHeight}
           documentId={descriptionEditorSessionId}
           revealText={editorRevealText}
           pasteUrlAsMarkdown={pasteUrlAsMarkdown}

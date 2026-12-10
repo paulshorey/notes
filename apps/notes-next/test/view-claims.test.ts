@@ -151,6 +151,24 @@ test("every open or activation is an open request, even for the active entry", (
   reset()
 })
 
+test("focusEntry activates in place without counting as an open request or discarding an empty draft", () => {
+  reset()
+  store().openExistingItem(item(1))
+  store().openNewDraft()
+  const draftKey = store().activeKey!
+  const before = store().openRequestCount
+
+  store().focusEntry("note:1")
+
+  assert.equal(store().activeKey, "note:1")
+  assert.deepEqual(
+    store().openItems.map((entry) => entry.key),
+    [draftKey, "note:1"],
+  )
+  assert.equal(store().openRequestCount, before, "focusing in place does not bump openRequestCount")
+  reset()
+})
+
 test("a draft is created by the rule of the view it was opened in", () => {
   reset()
   store().openNewDraft()

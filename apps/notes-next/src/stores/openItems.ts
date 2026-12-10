@@ -64,7 +64,7 @@ export interface OpenItemEntry {
 }
 
 export interface OpenItemsState {
-  /** MRU-ordered; index 0 is the most recently activated entry. */
+  /** Stack-ordered (newest opened first); activeKey may sit at any index. */
   openItems: OpenItemEntry[]
   activeKey: OpenItemKey | null
   /** Visit history, most recent last. Bounded to `cap * 2`. */
@@ -167,34 +167,54 @@ const boundBackStack = (backStack: OpenItemKey[], cap: number): OpenItemKey[] =>
   return backStack.length <= limit ? backStack : backStack.slice(backStack.length - limit)
 }
 
+const nextActivatedAt = (state: OpenItemsState): number => {
+  let latest = Date.now()
+  for (const entry of state.openItems) {
+    if (entry.lastActivatedAt >= latest) latest = entry.lastActivatedAt + 1
+  }
+  return latest
+}
+
 /**
- * Promote `key` to index 0, record the outgoing entry on the back stack, and
- * make it active. Does not evict: callers that add an entry must activate
- * before evicting, since eviction protects whichever entry is active.
+ * Make `key` active in place without reordering the stack, record the outgoing
+ * entry on the back stack, and update its recency timestamp for LRU eviction.
+ * Does not evict: callers that add an entry must activate before evicting,
+ * since eviction protects whichever entry is active.
  */
 export const activate = (
   state: OpenItemsState,
   key: OpenItemKey,
   cap: number = MAX_OPEN_ITEMS_DEFAULT,
+  options: { discardEmptyOutgoing?: boolean } = {},
 ): OpenItemsState => {
   const entry = findEntry(state, key)
   if (!entry) return state
-  if (state.activeKey === key) return state
+  const activatedAt = nextActivatedAt(state)
+  if (state.activeKey === key) {
+    return {
+      ...state,
+      openItems: state.openItems.map((item) =>
+        item.key === key ? { ...item, lastActivatedAt: activatedAt } : item,
+      ),
+    }
+  }
 
   // An untouched draft the user is walking away from is noise: it would sit in
   // the recent list forever and push real notes out of the ring. Nothing is
-  // lost, since by definition it has no content.
+  // lost, since by definition it has no content. In-stack focus keeps it in
+  // place so cards below it do not jump under the user's pointer.
   const outgoing = getActiveEntry(state)
-  const discardOutgoing = outgoing !== null && isEmptyDraft(outgoing)
+  const discardOutgoing =
+    (options.discardEmptyOutgoing ?? true) && outgoing !== null && isEmptyDraft(outgoing)
 
   const backStack =
     state.activeKey === null || discardOutgoing
       ? state.backStack
       : [...state.backStack, state.activeKey]
 
-  const survivors = state.openItems.filter(
-    (item) => item.key !== key && (!discardOutgoing || item.key !== outgoing.key),
-  )
+  const openItems = state.openItems
+    .filter((item) => !discardOutgoing || item.key !== outgoing.key)
+    .map((item) => (item.key === key ? { ...item, lastActivatedAt: activatedAt } : item))
 
   // Invariant: the back stack holds where you have *been*, so it never
   // contains the entry you are on now.
@@ -204,7 +224,7 @@ export const activate = (
 
   return {
     ...state,
-    openItems: [{ ...entry, lastActivatedAt: Date.now() }, ...survivors],
+    openItems,
     activeKey: key,
     backStack: boundBackStack(prunedBackStack, cap),
   }
@@ -223,11 +243,18 @@ export const evictToCap = (state: OpenItemsState, cap: number): OpenItemsResult 
   const kept = [...state.openItems]
   const removed: OpenItemEntry[] = []
 
-  for (let index = kept.length - 1; index >= 0 && kept.length > limit; index -= 1) {
-    const candidate = kept[index]
-    if (!candidate || candidate.key === state.activeKey) continue
-    kept.splice(index, 1)
-    removed.push(candidate)
+  while (kept.length > limit) {
+    let evictIndex = -1
+    for (let index = kept.length - 1; index >= 0; index -= 1) {
+      const candidate = kept[index]
+      if (!candidate || candidate.key === state.activeKey) continue
+      if (evictIndex === -1 || candidate.lastActivatedAt < kept[evictIndex]!.lastActivatedAt) {
+        evictIndex = index
+      }
+    }
+    if (evictIndex === -1) break
+    const [dropped] = kept.splice(evictIndex, 1)
+    if (dropped) removed.push(dropped)
   }
 
   if (removed.length === 0) return { state, removed: [] }
@@ -298,28 +325,43 @@ export const openNewDraft = (
   cap: number = MAX_OPEN_ITEMS_DEFAULT,
 ): OpenItemsResult => {
   const active = getActiveEntry(state)
+  const reusable =
+    active && isEmptyDraft(active)
+      ? active
+      : (state.openItems.find((entry) => isEmptyDraft(entry)) ?? null)
 
   // Reusing an untouched draft keeps repeated `+` presses from pushing real
   // notes out of the ring.
-  if (active && isEmptyDraft(active)) {
+  if (reusable) {
+    const activatedAt = nextActivatedAt(state)
     const reused: OpenItemEntry = {
-      ...active,
+      ...reusable,
       form: {
-        ...active.form,
+        ...reusable.form,
         selectedCategoryId: options.categoryId ?? null,
         selectedSubcategoryId: options.categoryId == null ? null : (options.subcategoryId ?? null),
         selectedStatusId:
-          options.statusId === undefined ? active.form.selectedStatusId : options.statusId,
-        selectedTagIds: options.tagIds ?? active.form.selectedTagIds,
+          options.statusId === undefined ? reusable.form.selectedStatusId : options.statusId,
+        selectedTagIds: options.tagIds ?? reusable.form.selectedTagIds,
       },
       categoryInputValue: options.categoryLabel ?? "",
       autofocus: true,
-      editorSessionId: active.editorSessionId + 1,
+      lastActivatedAt: activatedAt,
+      editorSessionId: reusable.editorSessionId + 1,
     }
+    const backStack =
+      state.activeKey !== null && state.activeKey !== reusable.key
+        ? boundBackStack(
+            [...state.backStack.filter((item) => item !== reusable.key), state.activeKey],
+            cap,
+          )
+        : state.backStack.filter((item) => item !== reusable.key)
     return {
       state: {
         ...state,
-        openItems: state.openItems.map((entry) => (entry.key === active.key ? reused : entry)),
+        activeKey: reusable.key,
+        backStack,
+        openItems: state.openItems.map((entry) => (entry.key === reusable.key ? reused : entry)),
       },
       removed: [],
     }
@@ -358,12 +400,12 @@ export const goBack = (state: OpenItemsState): OpenItemsState => {
     const entry = findEntry(state, key)
     if (!entry) continue
 
+    const activatedAt = nextActivatedAt(state)
     return {
       ...state,
-      openItems: [
-        { ...entry, lastActivatedAt: Date.now() },
-        ...state.openItems.filter((item) => item.key !== key),
-      ],
+      openItems: state.openItems.map((item) =>
+        item.key === key ? { ...item, lastActivatedAt: activatedAt } : item,
+      ),
       activeKey: key,
       backStack,
     }
@@ -399,14 +441,14 @@ export const closeEntry = (
     return { state: withDraft, removed: [entry] }
   }
 
+  const activatedAt = nextActivatedAt(orphaned)
   return {
     state: {
       ...orphaned,
       activeKey: nextKey,
-      openItems: [
-        ...orphaned.openItems.filter((item) => item.key === nextKey),
-        ...orphaned.openItems.filter((item) => item.key !== nextKey),
-      ],
+      openItems: orphaned.openItems.map((item) =>
+        item.key === nextKey ? { ...item, lastActivatedAt: activatedAt } : item,
+      ),
       backStack: orphaned.backStack.filter((item) => item !== nextKey),
     },
     removed: [entry],

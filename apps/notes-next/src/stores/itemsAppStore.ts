@@ -118,6 +118,11 @@ type Actions = {
     categoryLabel?: string
   }) => OpenItemEntry[]
   activateEntry: (key: OpenItemKey) => void
+  /**
+   * Focus an already-open entry in place (e.g. clicking into a stacked editor)
+   * without reordering, discarding empty drafts, or counting as an open request.
+   */
+  focusEntry: (key: OpenItemKey) => void
   closeEntry: (key: OpenItemKey) => OpenItemEntry[]
   closeEntriesForItem: (itemId: ItemRef) => OpenItemEntry[]
   patchEntry: (
@@ -256,6 +261,12 @@ export const useItemsAppStore = create<ItemsAppStore>((set, get) => ({
   activateEntry: (key) => {
     const state = activateEntryIn(openItemsSlice(get()), key, get().maxOpenItems)
     set(openedForActiveView({ ...get(), ...state }))
+  },
+  focusEntry: (key) => {
+    const state = activateEntryIn(openItemsSlice(get()), key, get().maxOpenItems, {
+      discardEmptyOutgoing: false,
+    })
+    set(claimForActiveView({ ...get(), ...state }))
   },
   closeEntry: (key) => {
     const { state, removed } = closeEntryIn(openItemsSlice(get()), key, get().maxOpenItems)

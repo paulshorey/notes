@@ -249,18 +249,21 @@ export function useOpenItemEntries(ctx: WorkspaceStateOutput & ItemSaveEngineOut
     openDraftEntry({ categoryId: null, statusId: null, tagIds: [] })
   }, [clearMessages, openDraftEntry])
 
-  const handleAddItemInCategory = useCallback(() => {
-    clearMessages()
-    const form = useItemsAppStore
-      .getState()
-      .openItems.find((entry) => entry.key === activeKey)?.form
-    // The new note starts where the current one is filed.
-    const filing = existingFiling(categoriesRef.current, {
-      categoryId: form?.selectedCategoryId ?? null,
-      subcategoryId: form?.selectedSubcategoryId ?? null,
-    })
-    openDraftEntry({ ...filing, categoryLabel: filingLabel(categoriesRef.current, filing) })
-  }, [activeKey, categoriesRef, clearMessages, openDraftEntry])
+  const handleAddItemInCategory = useCallback(
+    (targetKey: OpenItemKey | null = activeKey) => {
+      clearMessages()
+      const form = useItemsAppStore
+        .getState()
+        .openItems.find((entry) => entry.key === targetKey)?.form
+      // The new note starts where the chosen note is filed.
+      const filing = existingFiling(categoriesRef.current, {
+        categoryId: form?.selectedCategoryId ?? null,
+        subcategoryId: form?.selectedSubcategoryId ?? null,
+      })
+      openDraftEntry({ ...filing, categoryLabel: filingLabel(categoriesRef.current, filing) })
+    },
+    [activeKey, categoriesRef, clearMessages, openDraftEntry],
+  )
 
   const remapEntriesAfterCategoryChange = useCallback(
     (
@@ -364,10 +367,8 @@ export function useOpenItemEntries(ctx: WorkspaceStateOutput & ItemSaveEngineOut
     [openItems],
   )
 
-  const setActiveForm = useCallback<Dispatch<SetStateAction<TextCaptureFormState>>>(
-    (value) => {
-      const key = useItemsAppStore.getState().activeKey
-      if (key === null) return
+  const setFormForEntry = useCallback(
+    (key: OpenItemKey, value: SetStateAction<TextCaptureFormState>) => {
       patchEntryForm(key, (current) =>
         typeof value === "function"
           ? (value as (f: TextCaptureFormState) => TextCaptureFormState)(current)
@@ -375,6 +376,15 @@ export function useOpenItemEntries(ctx: WorkspaceStateOutput & ItemSaveEngineOut
       )
     },
     [patchEntryForm],
+  )
+
+  const setActiveForm = useCallback<Dispatch<SetStateAction<TextCaptureFormState>>>(
+    (value) => {
+      const key = useItemsAppStore.getState().activeKey
+      if (key === null) return
+      setFormForEntry(key, value)
+    },
+    [setFormForEntry],
   )
 
   const filingLabelFor = useCallback(
@@ -507,6 +517,7 @@ export function useOpenItemEntries(ctx: WorkspaceStateOutput & ItemSaveEngineOut
     applyServerItemToEntry,
     activeForm,
     openItemIds,
+    setFormForEntry,
     setActiveForm,
     filingLabelFor,
     handleCloseOpenItem,

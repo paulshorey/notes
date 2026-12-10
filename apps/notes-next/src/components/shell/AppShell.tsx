@@ -93,6 +93,7 @@ export function AppShell({ children }: { children: ReactNode }) {
     openDeleteTag,
     openEditTag,
     openItemIds,
+    openItems,
     phoneMode,
     password,
     pasteUrlAsMarkdown,
@@ -207,11 +208,15 @@ export function AppShell({ children }: { children: ReactNode }) {
   )
   const workspaceLabel = activeWorkspace?.label ?? "Workspace"
 
+  const notificationEntry = activeEntry?.conflict
+    ? activeEntry
+    : (openItems.find((entry) => entry.conflict) ?? activeEntry)
+
   return (
     <div className={styles.page}>
       <FeedbackNotifications
-        key={activeEntry?.uid}
-        entry={activeEntry}
+        key={notificationEntry?.uid}
+        entry={notificationEntry}
         onAcceptStoredItem={acceptStoredItem}
         onKeepConflictingEdits={keepEntryOverStoredItem}
         statusMessage={statusMessage}
@@ -374,7 +379,10 @@ export function AppShell({ children }: { children: ReactNode }) {
             </button>
           }
           contentPicker={
-            <ViewSwitcher triggerClassName={styles.outlinedSidebarControl} onChange={closeIfDrawer} />
+            <ViewSwitcher
+              triggerClassName={styles.outlinedSidebarControl}
+              onChange={closeIfDrawer}
+            />
           }
           tags={tags}
           itemsLoading={itemsLoading}

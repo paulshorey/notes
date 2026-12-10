@@ -146,7 +146,10 @@ export function useTaxonomyActions(
     userRef,
   } = ctx
 
-  const handleTagValuesChange = (nextValues: string[]) => {
+  const handleTagValuesChange = (
+    nextValues: string[],
+    targetKey: OpenItemKey | null = activeKey,
+  ) => {
     const cleanedValues: string[] = []
     const seen = new Set<string>()
 
@@ -168,14 +171,14 @@ export function useTaxonomyActions(
       (value) => !tags.some((tag) => normalizeLabel(tag.label) === normalizeLabel(value)),
     )
 
-    if (activeKey === null) return
+    if (targetKey === null) return
 
-    patchEntry(activeKey, (entry) => ({
+    patchEntry(targetKey, (entry) => ({
       form: { ...entry.form, selectedTagIds: nextSelectedTagIds },
       pendingTagLabels: nextPendingLabels,
     }))
     nextPendingLabels.forEach((label) => {
-      void handleCreateTag(label, activeKey)
+      void handleCreateTag(label, targetKey)
     })
   }
 
@@ -256,10 +259,13 @@ export function useTaxonomyActions(
     closeIfDrawer()
   }
 
-  const handleSelectFiling = (destination: ItemFiling) => {
-    if (activeKey === null) return
+  const handleSelectFiling = (
+    destination: ItemFiling,
+    targetKey: OpenItemKey | null = activeKey,
+  ) => {
+    if (targetKey === null) return
     const filing = existingFiling(categories, destination)
-    patchEntry(activeKey, (entry) => ({
+    patchEntry(targetKey, (entry) => ({
       form: {
         ...entry.form,
         selectedCategoryId: filing.categoryId,
@@ -269,10 +275,10 @@ export function useTaxonomyActions(
     }))
   }
 
-  const handleSelectSubcategory = (rawId: string) => {
-    if (activeKey === null) return
+  const handleSelectSubcategory = (rawId: string, targetKey: OpenItemKey | null = activeKey) => {
+    if (targetKey === null) return
     const id = rawId === "" ? null : Number.parseInt(rawId, 10)
-    patchEntry(activeKey, (entry) => {
+    patchEntry(targetKey, (entry) => {
       const filing = existingFiling(categories, {
         categoryId: entry.form.selectedCategoryId,
         // Choosing the current subcategory again clears it.
@@ -285,11 +291,11 @@ export function useTaxonomyActions(
     })
   }
 
-  const handleSelectStatus = (rawId: string) => {
-    if (activeKey === null) return
+  const handleSelectStatus = (rawId: string, targetKey: OpenItemKey | null = activeKey) => {
+    if (targetKey === null) return
     const id = rawId === "" ? null : Number.parseInt(rawId, 10)
     if (id !== null && !statuses.some((status) => status.id === id)) return
-    patchEntryForm(activeKey, (form) => ({ ...form, selectedStatusId: id }))
+    patchEntryForm(targetKey, (form) => ({ ...form, selectedStatusId: id }))
   }
 
   // `targetKey` is captured by the caller before this awaits. Without it, a tag
@@ -1111,11 +1117,7 @@ export function useTaxonomyActions(
         item: { workspaceId, ...change },
       }
       const journalKey = `notes-time-save:${userId}:${workspaceId}:${values.uid}`
-      const saveId = timeSaveAttempts.begin(
-        journalKey,
-        current ? "PATCH" : "POST",
-        operation,
-      )
+      const saveId = timeSaveAttempts.begin(journalKey, current ? "PATCH" : "POST", operation)
       const body = JSON.stringify({ userId, ...operation, saveId })
       const response = await fetch("/api/items", {
         method: current ? "PATCH" : "POST",
