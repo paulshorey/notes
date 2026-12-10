@@ -4,6 +4,7 @@ import type { ItemRecord } from "@lib/db-items"
 import { createSaveAttempts } from "../src/lib/saveAttempts"
 import { createSaveEngine, openItemWithDetachedSave } from "../src/lib/saveEngine"
 import {
+  activate,
   closeEntry,
   createEmptyOpenItemsState,
   getActiveEntry,
@@ -131,10 +132,24 @@ function setup(item: ItemRecord | null = original) {
     replies,
     requests,
     notices,
+    detachedSaves,
     cached: () => cached,
     show: () => exitKeys.clear(),
     newDraft() {
       ring = openNewDraft(ring, {}).state
+    },
+    openExisting(item: ItemRecord) {
+      const opened = openExistingItem(ring, item)
+      ring = opened.state
+      engine.detachRemovedEntries(opened.removed)
+    },
+    focus(key: string) {
+      ring = activate(ring, key, 10, { discardEmptyOutgoing: false })
+    },
+    editEntry(key: string, description: string) {
+      const entry = ring.openItems.find((item) => item.key === key)
+      assert.ok(entry)
+      shared.patchEntry(key, { form: { ...entry.form, description } })
     },
     entry: (key: string) => ring.openItems.find((entry) => entry.key === key),
     restoreWithoutVersion() {
@@ -606,4 +621,133 @@ test("a later hide may win after an earlier hide's pending ID was recorded", asy
   assert.equal(await h.save(), true)
   assert.equal(h.active().baseRevision, 2)
   assert.equal(h.cached()?.description, "latest")
+})
+
+test("a cleared draft with an in-flight POST is not reused by + and its delayed reply stays isolated", async () => {
+  const h = setup(null)
+  const firstKey = h.active().key
+  const firstUid = h.active().uid
+  let releaseCreate!: (reply: Response) => void
+  h.replies.push(
+    new Promise((resolve) => {
+      releaseCreate = resolve
+    }),
+  )
+  h.edit("first note")
+  const saving = h.save()
+
+  // User clears the draft while POST is in flight, focuses another card, then presses +.
+  h.edit("")
+  h.openExisting(original)
+  h.focus(h.active().key)
+  h.newDraft()
+
+  const secondKey = h.active().key
+  const secondUid = h.active().uid
+  assert.notEqual(secondKey, firstKey)
+  assert.notEqual(secondUid, firstUid)
+  h.edit("brand new note")
+
+  const createdFirst = { ...original, id: 88, uid: firstUid, description: "first note", revision: 1 }
+  releaseCreate(saved(createdFirst, 201))
+  assert.equal(await saving, true)
+
+  assert.equal(h.entry(firstKey)?.itemId, 88)
+  assert.equal(h.entry(secondKey)?.itemId, null)
+  assert.equal(h.entry(secondKey)?.form.description, "brand new note")
+})
+
+test("a cleared draft after a lost create reply is not reused before reconciliation", async () => {
+  const h = setup(null)
+  const firstKey = h.active().key
+  const firstUid = h.active().uid
+  h.edit("lost reply note")
+  h.replies.push(failed())
+  assert.equal(await h.save(), false)
+
+  // Clear the draft (now blank, still needsReconcile) and press + to start another note.
+  h.edit("")
+  h.newDraft()
+
+  const secondKey = h.active().key
+  assert.notEqual(secondKey, firstKey)
+  assert.notEqual(h.entry(secondKey)?.uid, firstUid)
+  h.edit("separate note")
+
+  // Reconciling the first draft finds it never reached the server and leaves the new draft untouched.
+  h.replies.push(Response.json({ items: [] }))
+  assert.equal(await h.engine.saveEntry(firstKey, "flush"), true)
+  assert.equal(h.entry(firstKey)?.deferredCreateLookup, true)
+  assert.equal(h.entry(secondKey)?.itemId, null)
+  assert.equal(h.entry(secondKey)?.form.description, "separate note")
+})
+
+test("accepting a background card's saved version bumps editorSessionId so subsequent edits use the accepted revision", async () => {
+  const h = setup()
+  let release!: (response: Response) => void
+  h.replies.push(
+    new Promise((resolve) => {
+      release = resolve
+    }),
+  )
+  h.edit("rejected local text")
+  const saving = h.save()
+  const backgroundKey = h.active().key
+  const sessionBefore = h.entry(backgroundKey)!.editorSessionId
+
+  h.newDraft()
+  h.edit("active draft")
+
+  const remote = revision("accepted remote text", 2)
+  release(conflict(remote))
+  assert.equal(await saving, false)
+
+  assert.equal(await h.engine.acceptStoredItem(remote), true)
+  const resolved = h.entry(backgroundKey)!
+  assert.equal(resolved.form.description, "accepted remote text")
+  assert.equal(resolved.conflict, null)
+  assert.equal(resolved.saveStatus, "saved")
+  assert.equal(resolved.editorSessionId, sessionBefore + 1)
+
+  // Editing the background card next sends against the newly accepted revision.
+  h.editEntry(backgroundKey, "accepted remote text + edit")
+  h.replies.push(saved(revision("accepted remote text + edit", 3)))
+  assert.equal(await h.engine.saveEntry(backgroundKey, "autosave"), true)
+  assert.equal(h.requests[1]?.body.expectedRevision, remote.revision)
+  assert.equal(h.entry(backgroundKey)?.baseRevision, 3)
+})
+
+test("a closed card's detached conflict can be resolved while closed and clears only after acknowledgment", async () => {
+  const h = setup()
+  h.edit("closed local edit")
+  const remote = revision("remote change", 2)
+  h.replies.push(conflict(remote))
+
+  const closedKey = h.close()
+  assert.equal(h.entry(closedKey), undefined)
+  // Wait for the detached save to settle on the conflict.
+  await h.engine.flushAllPendingSaves()
+
+  const detached = h.detachedSaves.get(closedKey)
+  assert.ok(detached)
+  assert.equal(detached.conflict?.revision, remote.revision)
+  // Flush still reports false while the detached conflict is unresolved.
+  assert.equal(await h.engine.flushAllPendingSaves(), false)
+  assert.ok(h.detachedSaves.has(closedKey))
+
+  // Resolve by saving local edits while keeping the card closed; clear only after server ack.
+  let ack!: (reply: Response) => void
+  h.replies.push(
+    new Promise((resolve) => {
+      ack = resolve
+    }),
+  )
+  const resolving = h.engine.keepEntryOverStoredItem(remote)
+  assert.ok(h.detachedSaves.has(closedKey), "detached record remains until acknowledged")
+  assert.equal(h.requests[1]?.body.expectedRevision, remote.revision)
+
+  ack(saved(revision("closed local edit", 3)))
+  assert.equal(await resolving, true)
+  assert.equal(h.detachedSaves.has(closedKey), false)
+  assert.equal(await h.engine.flushAllPendingSaves(), true)
 })

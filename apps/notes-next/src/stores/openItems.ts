@@ -121,12 +121,23 @@ export const isEntryDirty = (
   signature: (entry: OpenItemEntry) => string,
 ): boolean => signature(entry) !== entry.savedSignature
 
+const hasUnsettledWrite = (entry: OpenItemEntry): boolean =>
+  entry.saveStatus === "saving" ||
+  entry.saveStatus === "error" ||
+  Boolean(entry.needsReconcile) ||
+  Boolean(entry.deferredCreateLookup) ||
+  Boolean(entry.conflict)
+
 /**
- * An unsaved entry the user has not put anything into. Used to skip creating redundant
- * drafts and to discard abandoned ones.
+ * An unsaved entry the user has not put anything into and that has no
+ * unsettled write, reconciliation, or conflict. Used to skip creating
+ * redundant drafts and to discard abandoned ones.
  */
 export const isEmptyDraft = (entry: OpenItemEntry): boolean =>
-  entry.itemId === null && entry.pendingTagLabels.length === 0 && isBlankItemDraft(entry.form)
+  entry.itemId === null &&
+  entry.pendingTagLabels.length === 0 &&
+  !hasUnsettledWrite(entry) &&
+  isBlankItemDraft(entry.form)
 
 const createEntry = (
   key: OpenItemKey,
@@ -324,14 +335,12 @@ export const openNewDraft = (
   } = {},
   cap: number = MAX_OPEN_ITEMS_DEFAULT,
 ): OpenItemsResult => {
-  const active = getActiveEntry(state)
-  const reusable =
-    active && isEmptyDraft(active)
-      ? active
-      : (state.openItems.find((entry) => isEmptyDraft(entry)) ?? null)
+  const top = state.openItems[0]
+  const reusable = top && isEmptyDraft(top) ? top : null
 
-  // Reusing an untouched draft keeps repeated `+` presses from pushing real
-  // notes out of the ring.
+  // Reusing a safe untouched draft already at the top keeps repeated `+`
+  // presses from pushing real notes out of the ring while ensuring newly
+  // added notes never jump down the stack.
   if (reusable) {
     const activatedAt = nextActivatedAt(state)
     const reused: OpenItemEntry = {

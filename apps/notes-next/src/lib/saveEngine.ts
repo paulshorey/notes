@@ -372,7 +372,15 @@ export function createSaveEngine({
             deferredCreateLookup: false,
             ...(form && { form }),
           },
-          form && filingFromSavedItem(stored, form),
+          form && {
+            ...filingFromSavedItem(stored, form),
+            ...(live &&
+            "editorSessionId" in live &&
+            typeof live.editorSessionId === "number" &&
+            form.description !== live.form.description
+              ? { editorSessionId: live.editorSessionId + 1 }
+              : {}),
+          },
         )
       } else if (deletedId !== null) {
         forgetDeletedItem(currentUser.id, workspaceId, deletedId)
@@ -515,6 +523,9 @@ export function createSaveEngine({
       patchEntry(entry.key, {
         ...patch,
         ...filingFromSavedItem(stored, form),
+        ...(form.description !== entry.form.description
+          ? { editorSessionId: entry.editorSessionId + 1 }
+          : {}),
         saveStatus: settledSaveStatus({ ...entry, ...patch }),
       })
     }

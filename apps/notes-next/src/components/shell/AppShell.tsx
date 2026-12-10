@@ -57,6 +57,7 @@ export function AppShell({ children }: { children: ReactNode }) {
     embeddingMaintenancePending,
     errorMessage,
     acceptStoredItem,
+    detachedConflict,
     keepEntryOverStoredItem,
     fallbackTagId,
     filingLabelFor,
@@ -210,7 +211,7 @@ export function AppShell({ children }: { children: ReactNode }) {
 
   const notificationEntry = activeEntry?.conflict
     ? activeEntry
-    : (openItems.find((entry) => entry.conflict) ?? activeEntry)
+    : (openItems.find((entry) => entry.conflict) ?? detachedConflict ?? activeEntry)
 
   return (
     <div className={styles.page}>

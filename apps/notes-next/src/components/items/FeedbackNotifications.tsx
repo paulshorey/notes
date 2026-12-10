@@ -9,7 +9,7 @@ import { useState } from "react"
 import styles from "./FeedbackNotifications.module.css"
 
 interface FeedbackNotificationsProps {
-  entry: OpenItemEntry | null
+  entry: Pick<OpenItemEntry, "uid" | "form" | "conflict"> | null
   onAcceptStoredItem: (item: ItemRecord) => void
   onKeepConflictingEdits: (item: ItemRecord) => void
   statusMessage: string | null

@@ -5,6 +5,7 @@ import { ItemEditor } from "@/components/items/ItemEditor"
 import { useItemsAppStore } from "@/stores/itemsAppStore"
 import type { OpenItemKey } from "@/stores/openItems"
 import { useItemsWorkspace } from "@/workspace/ItemsWorkspaceProvider"
+import { resolveInitialScrollTarget, scrollCardIntoView } from "./noteStackScroll"
 import styles from "./NotesView.module.css"
 
 const isCloseButtonEvent = (target: EventTarget | null) =>
@@ -19,10 +20,29 @@ export function NotesView() {
   const openRequestCount = useItemsAppStore((state) => state.openRequestCount)
   const cardRefs = useRef(new Map<OpenItemKey, HTMLDivElement>())
   const seenOpenRequestRef = useRef(openRequestCount)
+  const didInitialScrollRef = useRef(false)
   const [explicitFocus, setExplicitFocus] = useState<{
     key: OpenItemKey | null
     nonce: number
   }>(() => ({ key: activeKey, nonce: openRequestCount }))
+
+  useEffect(() => {
+    if (didInitialScrollRef.current || openItems.length === 0) return
+    const targetKey = resolveInitialScrollTarget(openItems, activeKey)
+    if (targetKey === null) {
+      didInitialScrollRef.current = true
+      return
+    }
+    const targetEntry = openItems.find((entry) => entry.key === targetKey) ?? null
+    const respectRevealMatch = Boolean(targetEntry?.revealText)
+    const frameId = window.requestAnimationFrame(() => {
+      didInitialScrollRef.current = true
+      const card = cardRefs.current.get(targetKey)
+      if (!card) return
+      scrollCardIntoView(card, { behavior: "auto", respectRevealMatch })
+    })
+    return () => window.cancelAnimationFrame(frameId)
+  }, [activeKey, openItems])
 
   useEffect(() => {
     if (openRequestCount === seenOpenRequestRef.current) return
@@ -30,15 +50,17 @@ export function NotesView() {
     const { activeKey: targetKey, openItems: currentItems } = useItemsAppStore.getState()
     const targetEntry = currentItems.find((entry) => entry.key === targetKey) ?? null
     setExplicitFocus({ key: targetKey, nonce: openRequestCount })
-    if (targetKey === null || targetEntry?.revealText) return
+    if (targetKey === null) return
+    const respectRevealMatch = Boolean(targetEntry?.revealText)
 
     const frameId = window.requestAnimationFrame(() => {
+      didInitialScrollRef.current = true
       const card = cardRefs.current.get(targetKey)
       if (!card) return
       const reducedMotion = window.matchMedia("(prefers-reduced-motion: reduce)").matches
-      card.scrollIntoView({
+      scrollCardIntoView(card, {
         behavior: reducedMotion ? "auto" : "smooth",
-        block: "start",
+        respectRevealMatch,
       })
     })
     return () => window.cancelAnimationFrame(frameId)
@@ -79,7 +101,7 @@ export function NotesView() {
             className={`${styles.card} ${multipleOpen ? styles.cardStacked : ""}`}
             data-entry-key={entry.key}
             data-active={isActive ? "true" : undefined}
-            onPointerDownCapture={(event) => handleCardInteract(entry.key, event.target)}
+            onClickCapture={(event) => handleCardInteract(entry.key, event.target)}
             onFocusCapture={(event) => handleCardInteract(entry.key, event.target)}
           >
             <ItemEditor

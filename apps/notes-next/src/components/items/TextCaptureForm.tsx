@@ -23,7 +23,6 @@ import type { EditorPart } from "@/views/registry"
 import { StatusPicker } from "@/capabilities/status/StatusPicker"
 import { TextEditorControl } from "@/capabilities/text/TextEditorControl"
 import { SAVE_STATUS_LABELS } from "@/constants/items"
-import { selectActiveSaveStatus, useItemsAppStore } from "@/stores/itemsAppStore"
 import styles from "./TextCaptureForm.module.css"
 
 interface TextCaptureFormProps extends ItemPickerProps {
@@ -58,9 +57,7 @@ interface TextCaptureFormProps extends ItemPickerProps {
 
 const NOTE_PARTS: readonly EditorPart[] = ["filing", "tags"]
 
-function SaveStatusIndicator({ status: explicitStatus }: { status?: ItemSaveStatus }) {
-  const activeStatus = useItemsAppStore(selectActiveSaveStatus)
-  const status = explicitStatus ?? activeStatus
+function SaveStatusIndicator({ status }: { status: ItemSaveStatus }) {
   const label = status === "idle" || status === "unsaved" ? "" : SAVE_STATUS_LABELS[status]
 
   return (
@@ -87,7 +84,7 @@ export function TextCaptureForm({
   editorAutofocus,
   editorFocusNonce = 0,
   autoHeight = false,
-  saveStatus,
+  saveStatus = "idle",
   canClose = false,
   closeLabel,
   editorRevealText = null,
