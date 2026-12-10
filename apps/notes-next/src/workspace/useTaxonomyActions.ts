@@ -45,7 +45,7 @@ import {
   runListWrite,
   storedItemFields,
 } from "@/lib/listWrites"
-import { collectSessionFlushEntries, stateWithDetachedSaves } from "@/lib/openItemsExit"
+import { stateWithDetachedSaves } from "@/lib/openItemsExit"
 import { isPreferencesObject } from "@/lib/userPreferences"
 import { newPublicUid } from "@/lib/publicUid"
 import { canSaveEntry } from "@/views/registry"
@@ -59,12 +59,11 @@ import {
 } from "@/lib/itemFiling"
 import {
   applyTaxonomyToOpenOrDetached,
-  forgetDeletedTagLabel,
+  prepareGroupActionWrites,
   pruneDeletedTagsFromDetachedSaves,
   recoverPrunedTagIds,
   runTrackedDelete,
   runTrackedTaxonomy,
-  settleBackgroundWrites,
 } from "@/lib/detachedTaxonomy"
 import { mergeStartupItems, mergeStartupTags } from "@/lib/startupItems"
 import { isResultsDrawerLayout } from "@/lib/resultsColumn"
@@ -90,8 +89,6 @@ export function useTaxonomyActions(
   // The last list write for each item, so the next one for that item waits its turn.
   const listWritesByItemRef = useRef(new Map<number, Promise<void>>())
   const pendingDeletesByItemRef = useRef(new Map<number, Promise<boolean>>())
-  const deletedTagIdsRef = useRef(new Set<number>())
-  const deletingTagLabelsRef = useRef(new Map<string, Set<string>>())
   const latestCleanupRefreshRef = useRef(0)
   const categoryCreatesRef = useRef(new Map<string, Promise<CategoryRecord | null>>())
 
@@ -106,7 +103,6 @@ export function useTaxonomyActions(
     clearMessages,
     closeEntriesForItemInStore,
     closeIfDrawer,
-    createdTagLabelsRef,
     creatingTagLabelsRef,
     deletingTag,
     detachedSavesRef,
@@ -156,6 +152,7 @@ export function useTaxonomyActions(
     setUserPreferences,
     setWorkspaces,
     statuses,
+    tagRecoveryRef,
     tags,
     tagsRef,
     taxonomyRefreshTimeoutRef,
@@ -390,11 +387,7 @@ export function useTaxonomyActions(
       })
       const data = await readJson<CreateTagResponse>(response)
       if (!isSameTaxonomyScope(user.id, workspaceId)) return null
-      createdTagLabelsRef.current.set(data.tag.id, {
-        userId: user.id,
-        workspaceId,
-        label: data.tag.label,
-      })
+      tagRecoveryRef.current.recordCreated(user.id, workspaceId, data.tag)
       setTags((prev) => {
         const without = prev.filter((c) => c.id !== data.tag.id)
         return [...without, data.tag].sort((a, b) =>
@@ -415,14 +408,12 @@ export function useTaxonomyActions(
     const currentUser = userRef.current
     const workspaceId = activeWorkspaceIdRef.current
     if (!currentUser || workspaceId === null) return Promise.resolve(null)
-    const scopeKey = `${currentUser.id}:${workspaceId}`
     return recoverPrunedTagIds(tagIds, {
       userId: currentUser.id,
       workspaceId,
-      createdTagLabels: createdTagLabelsRef.current,
-      deletedTagIds: deletedTagIdsRef.current,
-      deletingTagLabels: deletingTagLabelsRef.current.get(scopeKey),
+      tracker: tagRecoveryRef.current,
       isSameScope: () => isSameTaxonomyScope(currentUser.id, workspaceId),
+      getTags: () => useWorkspaceStore.getState().tags,
       fetchLiveTags: async () => {
         const response = await fetch(`/api/tags?workspaceId=${workspaceId}`, {
           cache: "no-store",
@@ -917,28 +908,19 @@ export function useTaxonomyActions(
       // The modal pauses autosave and exit PATCHes. Settle pending toolbar
       // taxonomy callbacks and flush dirty stored items so the preview includes
       // their latest edits. New drafts stay local.
-      const backgroundOk = await settleBackgroundWrites(backgroundWritesRef.current, signal)
-      signal?.throwIfAborted()
-      if (!backgroundOk)
-        throw new Error("Save the pending note changes before changing this group.")
-      await settlePendingItemWrites()
-      signal?.throwIfAborted()
-      if (userRef.current?.id !== userId || activeWorkspaceIdRef.current !== workspaceId)
-        throw new Error("The active workspace changed. Reopen the group action.")
-      const entries = collectSessionFlushEntries(
-        useItemsAppStore.getState().openItems,
-        isEntryDirty,
-        canSaveEntry,
-      ).filter((entry) => entry.itemId !== null)
-      const detached = [...detachedSavesRef.current].filter(([, entry]) => entry.itemId !== null)
-      const saved = await Promise.all([
-        ...entries.map((entry) => saveEntry(entry.key, "flush")),
-        ...detached.map(([key]) => saveEntry(key, "flush")),
-      ])
-      signal?.throwIfAborted()
-      if (saved.some((value) => !value))
-        throw new Error("Save the pending note changes before changing this group.")
-      persistOpenItemsRef.current()
+      await prepareGroupActionWrites(
+        {
+          backgroundWrites: backgroundWritesRef.current,
+          settlePendingItemWrites,
+          isSameScope: () =>
+            userRef.current?.id === userId && activeWorkspaceIdRef.current === workspaceId,
+          getOpenItems: () => useItemsAppStore.getState().openItems,
+          detachedSaves: detachedSavesRef.current,
+          saveEntry,
+          persistOpenItems: () => persistOpenItemsRef.current(),
+        },
+        signal,
+      )
     },
     [
       activeWorkspaceIdRef,
@@ -1186,6 +1168,7 @@ export function useTaxonomyActions(
         }),
       })
       const data = await readJson<UpdateTagResponse>(response)
+      tagRecoveryRef.current.recordRenamed(data.tag)
       setTags((prev) =>
         prev
           .map((c) => (c.id === data.tag.id ? data.tag : c))
@@ -1206,59 +1189,50 @@ export function useTaxonomyActions(
     if (!user || workspaceId === null) return
     clearMessages()
     setDeleteTagPending(true)
-    const scopeKey = `${user.id}:${workspaceId}`
-    const normalizedLabel = normalizeLabel(tag.label)
-    let activeDeleting = deletingTagLabelsRef.current.get(scopeKey)
-    if (!activeDeleting) {
-      activeDeleting = new Set<string>()
-      deletingTagLabelsRef.current.set(scopeKey, activeDeleting)
-    }
-    activeDeleting.add(normalizedLabel)
-    deletedTagIdsRef.current.add(tag.id)
-    const forgottenIds = forgetDeletedTagLabel(
-      createdTagLabelsRef.current,
-      user.id,
-      workspaceId,
-      tag.label,
-    )
-    for (const id of forgottenIds) deletedTagIdsRef.current.add(id)
     try {
-      const response = await fetch("/api/tags", {
-        method: "DELETE",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          userId: user.id,
-          workspaceId,
-          tagId: tag.id,
-        }),
-      })
-      const data = await readJson<DeleteTagResponse>(response)
+      let deletedLinks = 0
+      const { deleted, aliasIds } = await tagRecoveryRef.current.runDelete(
+        user.id,
+        workspaceId,
+        tag,
+        async () => {
+          const response = await fetch("/api/tags", {
+            method: "DELETE",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({
+              userId: user.id,
+              workspaceId,
+              tagId: tag.id,
+            }),
+          })
+          const data = await readJson<DeleteTagResponse>(response)
+          deletedLinks = data.deletedLinks
+          return true
+        },
+      )
+      if (!deleted) return
       setTags((prev) => prev.filter((c) => c.id !== tag.id))
       if (selectedTagId === tag.id) {
         setSelectedTagId(null)
       }
-      const idsToPrune = new Set<number>([tag.id, ...forgottenIds])
       pruneDeletedTagsFromDetachedSaves(
         detachedSavesRef.current,
         pendingTaxonomyByUidRef.current,
-        idsToPrune,
+        aliasIds,
         () => persistOpenItemsRef.current(),
       )
       await refreshResults(user.id)
       setStatusMessage(
-        data.deletedLinks === 0
+        deletedLinks === 0
           ? `Tag “${tag.label}” deleted.`
-          : `Tag “${tag.label}” deleted (removed from ${data.deletedLinks} ${
-              data.deletedLinks === 1 ? "note" : "notes"
+          : `Tag “${tag.label}” deleted (removed from ${deletedLinks} ${
+              deletedLinks === 1 ? "note" : "notes"
             }).`,
       )
       setDeletingTag(null)
     } catch (error) {
-      deletedTagIdsRef.current.delete(tag.id)
       setErrorMessage(getErrorMessage(error))
     } finally {
-      activeDeleting.delete(normalizedLabel)
-      if (activeDeleting.size === 0) deletingTagLabelsRef.current.delete(scopeKey)
       setDeleteTagPending(false)
     }
   }

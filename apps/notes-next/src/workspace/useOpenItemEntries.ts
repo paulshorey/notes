@@ -44,7 +44,6 @@ export function useOpenItemEntries(ctx: WorkspaceStateOutput & ItemSaveEngineOut
     categoriesRef,
     clearMessages,
     closeEntryInStore,
-    createdTagLabelsRef,
     detachRemovedEntries,
     detachedSavesRef,
     didRehydrateOpenItemsRef,
@@ -65,6 +64,7 @@ export function useOpenItemEntries(ctx: WorkspaceStateOutput & ItemSaveEngineOut
     setMaxOpenItemsInStore,
     setStatusMessage,
     setUserPreferences,
+    tagRecoveryRef,
     tagsRef,
     user,
     userRef,
@@ -281,14 +281,10 @@ export function useOpenItemEntries(ctx: WorkspaceStateOutput & ItemSaveEngineOut
     ) => {
       const userId = userRef.current?.id
       const workspaceId = activeWorkspaceIdRef.current
-      const recoverableTagIds = new Set<number>()
-      if (userId != null && workspaceId != null) {
-        for (const [id, record] of createdTagLabelsRef.current) {
-          if (record.userId === userId && record.workspaceId === workspaceId) {
-            recoverableTagIds.add(id)
-          }
-        }
-      }
+      const recoverableTagIds =
+        userId != null && workspaceId != null
+          ? tagRecoveryRef.current.recoverableIdsForScope(userId, workspaceId)
+          : undefined
       patchEveryEntry((entry) =>
         remapOpenEntryAfterRefresh(
           entry,
@@ -300,7 +296,7 @@ export function useOpenItemEntries(ctx: WorkspaceStateOutput & ItemSaveEngineOut
         ),
       )
     },
-    [activeWorkspaceIdRef, createdTagLabelsRef, patchEveryEntry, userRef],
+    [activeWorkspaceIdRef, patchEveryEntry, tagRecoveryRef, userRef],
   )
 
   /**
