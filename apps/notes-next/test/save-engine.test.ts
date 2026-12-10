@@ -1461,3 +1461,70 @@ test("reopening during an in-flight detached save shows saving, surfaces ordinar
   assert.equal(h.active().saveStatus, "saved")
   assert.equal(h.active().baseRevision, 2)
 })
+
+test("an older failed detached PATCH does not label newer text typed on the reopened card as failed", async () => {
+  const h = setup()
+  let settleA!: (reply: Response) => void
+  h.replies.push(
+    new Promise((resolve) => {
+      settleA = resolve
+    }),
+  )
+  h.edit("A")
+  h.close()
+
+  // Reopen while A's detached PATCH is pending, then type B before A fails.
+  h.reopen(original)
+  assert.equal(h.active().saveStatus, "saving")
+  h.edit("B")
+
+  settleA(failed())
+  await new Promise((resolve) => setTimeout(resolve, 0))
+  h.syncStatus()
+  assert.equal(h.active().saveStatus, "unsaved", "newer text B must not be marked as error from A's failure")
+
+  h.replies.push(saved(revision("B", 2)))
+  assert.equal(await h.save(), true)
+  assert.equal(h.requests[1]?.body.item.description, "B")
+  assert.equal(h.active().saveStatus, "saved")
+})
+
+test("reopening and closing under note:id while a draft:n retry receives its own 409 recovers without conflict", async () => {
+  const h = setup(null)
+  const uid = h.active().uid
+  const created: ItemRecord = { ...original, id: 55, uid, description: "first", revision: 1 }
+  h.edit("first")
+  h.replies.push(saved(created, 201))
+  assert.equal(await h.save(), true)
+
+  // Edit under draft:0, lose the PATCH acknowledgment (server actually stored rev 2 with our saveId),
+  // close under draft:0, reopen under note:55, then close again under note:55 while draft:0's retry is in flight.
+  let releaseRetry!: (reply: Response) => void
+  h.edit("second")
+  h.replies.push(failed())
+  assert.equal(await h.save(), false)
+  const firstSaveId = h.requests[1]!.body.saveId!
+  const storedRev2: ItemRecord = {
+    ...created,
+    description: "second",
+    revision: 2,
+    lastSaveId: firstSaveId,
+  }
+
+  h.replies.push(
+    new Promise((resolve) => {
+      releaseRetry = resolve
+    }),
+  )
+  h.close()
+  h.reopen(created)
+  const noteKey = h.active().key
+  assert.equal(noteKey, "note:55")
+  h.close()
+
+  // The in-flight draft:0 retry receives a 409 carrying our own saveId while the record now lives under note:55.
+  releaseRetry(conflict(storedRev2))
+  assert.equal(await h.engine.flushAllPendingSaves(), true)
+  assert.equal(h.detachedSaves.get(noteKey)?.conflict, undefined)
+  assert.equal(h.detachedSaves.size, 0)
+})

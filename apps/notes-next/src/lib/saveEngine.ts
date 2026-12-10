@@ -233,7 +233,9 @@ export function createSaveEngine({
     const journalKey = `notes-save:${currentUser.id}:${workspaceId}:${uid}`
     const currentScope = () => getUser()?.id === currentUser.id && getWorkspaceId() === workspaceId
     const currentSource = () =>
-      getOpenItems().find((entry) => entry.uid === uid) ?? detachedSaves.get(key)
+      getOpenItems().find((entry) => entry.uid === uid) ??
+      detachedSaves.get(key) ??
+      [...detachedSaves.values()].find((record) => record.uid === uid)
     function updateSources(patch: Partial<DetachedSave>, openPatch?: Partial<OpenItemEntry>) {
       if (!currentScope()) return
       const live = getOpenItems().find((entry) => entry.uid === uid)
@@ -451,8 +453,10 @@ export function createSaveEngine({
         }
         const live = getOpenItems().find((entry) => entry.uid === uid)
         if (live) {
-          failedSignatures.set(live.key, serializeItemDraft(live.itemId, live.form))
-          patchEntry(live.key, { saveStatus: "error" })
+          failedSignatures.set(live.key, draftSignature)
+          if (serializeItemDraft(live.itemId, live.form) === draftSignature || error instanceof SaveConflict) {
+            patchEntry(live.key, { saveStatus: "error" })
+          }
         }
       }
     } finally {
