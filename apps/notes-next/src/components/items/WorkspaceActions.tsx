@@ -1,10 +1,10 @@
 "use client"
 
-import type { FormEvent, ReactNode } from "react"
+import type { FormEvent } from "react"
 import { useRef, useState } from "react"
 import { Button, Checkbox, Popup, Select, Text, TextInput } from "@gravity-ui/uikit"
 import { Notification } from "@mantine/core"
-import { ClockCounterClockwise, Plus, User, X } from "@phosphor-icons/react"
+import { ClockCounterClockwise, User, X } from "@phosphor-icons/react"
 import type { UserSummary } from "@lib/db-items"
 import { PasswordResetModal } from "@/components/account/PasswordResetModal"
 import { SAVE_STATUS_LABELS } from "@/constants/items"
@@ -20,10 +20,12 @@ import type { ItemRecord, RestoreBackupResponse } from "@lib/db-items/contracts/
 const OPEN_ITEMS_CHOICES = [1, 3, 5, 10, 15, 20, 25]
 
 function RecentItemsMenu({
+  phoneMode,
   filingLabelFor,
   onSelect,
   onClose,
 }: {
+  phoneMode: boolean
   filingLabelFor: (form: TextCaptureFormState) => string
   onSelect: (key: OpenItemKey) => void
   onClose: (key: OpenItemKey) => void
@@ -57,7 +59,11 @@ function RecentItemsMenu({
         anchorRef={triggerRef}
         open={open}
         onClose={() => setOpen(false)}
-        placement={["bottom-end", "bottom-start", "top-end", "top-start"]}
+        placement={
+          phoneMode
+            ? ["top-end", "top-start", "bottom-end", "bottom-start"]
+            : ["bottom-end", "bottom-start", "top-end", "top-start"]
+        }
         offset={6}
       >
         <div className={styles.recentMenu} role="menu" aria-label="Recent notes">
@@ -130,6 +136,7 @@ export interface SignupFields {
 }
 
 interface WorkspaceActionsProps {
+  phoneMode: boolean
   onDownloadBackup: () => Promise<void>
   onRestoreBackup: (file: File) => Promise<RestoreBackupResponse>
   onItemRestored: (item: ItemRecord) => void
@@ -137,8 +144,6 @@ interface WorkspaceActionsProps {
   isAnonymous: boolean
   pasteUrlAsMarkdown: boolean
   onPasteUrlAsMarkdownChange: (enabled: boolean) => void
-  onAddItem: () => void
-  drawerToggle?: ReactNode
   onLogout: () => void
   maxOpenItems: number
   onMaxOpenItemsChange: (value: number) => void
@@ -159,6 +164,7 @@ interface WorkspaceActionsProps {
 }
 
 export function WorkspaceActions({
+  phoneMode,
   onDownloadBackup,
   onRestoreBackup,
   onItemRestored,
@@ -166,8 +172,6 @@ export function WorkspaceActions({
   isAnonymous,
   pasteUrlAsMarkdown,
   onPasteUrlAsMarkdownChange,
-  onAddItem,
-  drawerToggle,
   onLogout,
   maxOpenItems,
   onMaxOpenItemsChange,
@@ -269,19 +273,8 @@ export function WorkspaceActions({
 
   return (
     <div className={styles.actions}>
-      <Button
-        view="flat"
-        size="m"
-        onClick={onAddItem}
-        aria-label="Add item"
-        title="Add item"
-        className={styles.actionButton}
-      >
-        <Button.Icon>
-          <Plus size={16} aria-hidden />
-        </Button.Icon>
-      </Button>
       <RecentItemsMenu
+        phoneMode={phoneMode}
         filingLabelFor={filingLabelFor}
         onSelect={onSelectOpenItem}
         onClose={onCloseOpenItem}
@@ -300,7 +293,6 @@ export function WorkspaceActions({
           <User size={18} weight="regular" aria-hidden />
         </Button.Icon>
       </Button>
-      {drawerToggle}
       {passwordResetOpen && (
         <PasswordResetModal
           initialIdentifier={identifier}
@@ -319,7 +311,7 @@ export function WorkspaceActions({
         anchorRef={userBtnRef}
         open={menuOpen}
         onClose={closeAuthMenu}
-        placement={["bottom-end", "top-end"]}
+        placement={phoneMode ? ["top-end", "bottom-end"] : ["bottom-end", "top-end"]}
       >
         <div className={styles.userMenu}>
           {pasteUrlPreference}

@@ -20,6 +20,7 @@ import {
   X,
 } from "@phosphor-icons/react"
 import { Button, Popup, Text, TextInput } from "@gravity-ui/uikit"
+import { FilterablePicker } from "@/components/ui/FilterablePicker"
 import { FilterablePickerPopup } from "@/components/ui/FilterablePickerPopup"
 import { getErrorMessage } from "@/lib/api"
 import { itemListLabel } from "@/capabilities/draftParts"
@@ -41,7 +42,14 @@ import { ItemResultsList } from "./ItemResultsList"
 import type { CategoryItemGroup, DisplayItemItem } from "@/lib/itemGroups"
 import styles from "./ResultsColumn.module.css"
 
-type ResultsAccordionId = "search" | "categories" | "statuses" | "tags"
+const BROWSE_SECTIONS = [
+  { id: "categories", label: "Categories" },
+  { id: "statuses", label: "Statuses" },
+  { id: "tags", label: "Tags" },
+  { id: "search", label: "Search" },
+] as const
+
+type BrowseSection = (typeof BROWSE_SECTIONS)[number]
 
 const addUniqueIds = (current: number[], ids: number[]) => {
   const missing = ids.filter((id) => !current.includes(id))
@@ -68,11 +76,14 @@ export interface StatusItemGroup {
 
 interface ResultsColumnProps {
   visible: boolean
-  showCollapsedControls: boolean
+  phoneMode: boolean
   columnStyle: CSSProperties
   navigationRef: RefObject<HTMLElement | null>
   onKeyDown: (event: KeyboardEvent<HTMLElement>) => void
   actions: ReactNode
+  drawerToggle: ReactNode
+  pickerTriggerClassName?: string
+  newItemButton: ReactNode
   contentPicker: ReactNode
   workspacePicker: ReactNode
   workspaceId: number | null
@@ -111,11 +122,14 @@ interface ResultsColumnProps {
 
 export function ResultsColumn({
   visible,
-  showCollapsedControls,
+  phoneMode,
   columnStyle,
   navigationRef,
   onKeyDown,
   actions,
+  drawerToggle,
+  pickerTriggerClassName,
+  newItemButton,
   contentPicker,
   workspacePicker,
   workspaceId,
@@ -149,7 +163,7 @@ export function ResultsColumn({
 }: ResultsColumnProps) {
   const setItemGroupDialog = useItemsAppStore((state) => state.setItemGroupDialog)
   const openWorkspaceMovePicker = useItemsAppStore((state) => state.openWorkspaceMovePicker)
-  const [expandedSection, setExpandedSection] = useState<ResultsAccordionId | null>("categories")
+  const [browseSection, setBrowseSection] = useState<BrowseSection>(BROWSE_SECTIONS[0])
   const searchQuery = useItemsAppStore((state) => state.searchQuery)
   const setSearchQuery = useItemsAppStore((state) => state.setSearchQuery)
   const searchInputRef = useRef<HTMLInputElement>(null)
@@ -165,8 +179,12 @@ export function ResultsColumn({
   const prevStatusIdRef = useRef<number | null | undefined>(undefined)
   const prevTagIdsRef = useRef<number[]>([])
 
-  const toggleSection = (section: ResultsAccordionId) =>
-    setExpandedSection((current) => (current === section ? null : section))
+  const selectBrowseSection = (id: string | number) => {
+    const section = BROWSE_SECTIONS.find((option) => option.id === id)
+    if (!section) return
+    setOpenActionMenuId(null)
+    setBrowseSection(section)
+  }
 
   useEffect(() => {
     const validIds = new Set(categories.map((category) => category.id))
@@ -239,10 +257,10 @@ export function ResultsColumn({
   }, [activeCategoryId, activeSubcategoryId, activeKey, activeStatusId, activeTagIds])
 
   useEffect(() => {
-    if (expandedSection !== "search") return
+    if (browseSection.id !== "search") return
     const frameId = window.requestAnimationFrame(() => searchInputRef.current?.focus())
     return () => window.cancelAnimationFrame(frameId)
-  }, [expandedSection])
+  }, [browseSection])
 
   useEffect(() => {
     if (openActionMenuId === null) {
@@ -311,535 +329,477 @@ export function ResultsColumn({
         aria-label="Notes navigation"
         className={styles.resultsColumn}
         style={columnStyle}
-        inert={!visible && !showCollapsedControls}
+        inert={!visible && !phoneMode}
         tabIndex={-1}
         onKeyDown={onKeyDown}
       >
-        <div className={styles.actions}>{actions}</div>
-        <div className={styles.contentPicker}>{contentPicker}</div>
+        <div className={styles.primaryControls}>
+          {newItemButton}
+          {contentPicker}
+          {drawerToggle}
+        </div>
         <div id="notes-navigation-body" className={styles.itemResults} inert={!visible}>
-          <div className={styles.workspacePicker}>{workspacePicker}</div>
-          <AccordionSection
-            id="categories"
-            title="Categories"
-            expanded={expandedSection === "categories"}
-            onToggle={() => toggleSection("categories")}
-            action={
-              visible &&
-              workspaceId !== null && (
+          <div className={styles.actionRow}>{actions}</div>
+          <div className={styles.browseControls}>
+            <h2 className={styles.browseHeading}>Browse:</h2>
+            {workspacePicker}
+            <div className={styles.browsePickerRow}>
+              <div className={styles.browsePicker}>
+                <FilterablePicker
+                  variant="prominent"
+                  value={browseSection.label}
+                  triggerClassName={pickerTriggerClassName}
+                  triggerAriaLabel={`Browse section, ${browseSection.label}`}
+                  listboxAriaLabel="Browse sections"
+                  options={[...BROWSE_SECTIONS]}
+                  selectedIds={[browseSection.id]}
+                  onSelectOption={({ id }) => selectBrowseSection(id)}
+                  placement={["bottom-start", "bottom-end", "top-start", "top-end"]}
+                />
+              </div>
+              {visible && browseSection.id === "categories" && workspaceId !== null && (
                 <CreateCategoryButton
                   key={workspaceId}
                   categories={categories}
                   pending={createCategoryPending}
                   onCreate={onCreateCategory}
-                  onCreated={(category) => {
-                    setExpandedSection("categories")
-                    onAddItemForCategory(category)
-                  }}
+                  onCreated={onAddItemForCategory}
                 />
-              )
-            }
-            contentRole="list"
-            contentLabel="Notes by category"
-          >
-            {itemsLoading ? (
-              <div className={styles.accordionStatus}>
-                <Text variant="body-1" color="secondary">
-                  Loading…
-                </Text>
-              </div>
-            ) : categoryItemGroups.length === 0 ? (
-              <div className={styles.accordionStatus}>
-                <Text variant="body-1" color="secondary">
-                  &ensp;No categories yet
-                </Text>
-              </div>
-            ) : (
-              categoryItemGroups.map((group) => {
-                const { items } = group
-                const category = group.kind === "category" ? group.category : null
-                const target = category
-                  ? { kind: "category" as const, categoryId: category.id }
-                  : { kind: "uncategorized" as const }
-                const key = category ? `category-${category.id}` : "uncategorized"
-                const expanded = category ? isCategoryExpanded(category.id) : uncategorizedExpanded
-                const selected = category
-                  ? activeCategoryId === category.id
-                  : activeCategoryId === null
-                const subgroups = group.kind === "category" ? group.subgroups : []
-                const panelId = category ? `category-items-${category.id}` : "uncategorized-items"
-                return (
-                  <div className={styles.categoryGroup} key={key} role="listitem">
-                    <div className={styles.categoryRow}>
-                      <SectionTitle
-                        count={
-                          category ? getFilteredItemCount(category, group.itemCount) : items.length
-                        }
-                        label={category?.label ?? UNCATEGORIZED_LABEL}
-                        active={expanded}
-                        selected={selected}
-                        expanded={expanded}
-                        showCaret
-                        panelId={panelId}
-                        onToggle={() => toggleCategoryGroup(group)}
-                      >
-                        <SectionAddItemButton
-                          label={`Add note in ${category?.label ?? UNCATEGORIZED_LABEL}`}
-                          active={expanded}
-                          selected={selected}
-                          onClick={() => {
-                            if (category)
-                              setExpandedCategoryIds((current) =>
-                                addUniqueIds(current, [category.id]),
-                              )
-                            else setUncategorizedExpanded(true)
-                            onAddItemForCategory(category)
-                          }}
-                        />
-                        <SectionActionMenu
-                          id={key}
-                          label={category?.label ?? UNCATEGORIZED_LABEL}
-                          editLabel={category ? "Rename category" : "Rename"}
-                          deleteLabel={category ? "Delete category" : "Delete"}
-                          openActionMenuId={openActionMenuId}
-                          onOpenActionMenuChange={setOpenActionMenuId}
-                          onEdit={() =>
-                            setItemGroupDialog({
-                              target,
-                              label: category?.label ?? UNCATEGORIZED_LABEL,
-                              intent: "rename",
-                            })
-                          }
-                          onMove={
-                            category
-                              ? () =>
-                                  setItemGroupDialog({
-                                    target,
-                                    label: category.label,
-                                    intent: "move",
-                                  })
-                              : undefined
-                          }
-                          onMoveToWorkspace={(anchorRef) =>
-                            openWorkspaceMovePicker(target, anchorRef)
-                          }
-                          onDelete={() =>
-                            setItemGroupDialog({
-                              target,
-                              label: category?.label ?? UNCATEGORIZED_LABEL,
-                              intent: "delete",
-                            })
-                          }
-                        />
-                      </SectionTitle>
-                    </div>
-                    {expanded && items.length > 0 && (
-                      <ScrollableItemsPanel id={panelId}>
-                        <ItemResultsList
-                          items={items}
-                          activeItemId={activeItemId}
-                          openItemIds={openItemIds}
-                          loading={false}
-                          emptyMessage=""
-                          onEdit={handleResultEdit}
-                          renderAction={(item) =>
-                            renderItemRowAction(item, `${key}-item-${item.id}`)
-                          }
-                        />
-                      </ScrollableItemsPanel>
-                    )}
-                    {expanded &&
-                      category &&
-                      subgroups.map(({ subcategory, items: nestedItems }) => {
-                        const subKey = `subcategory-${subcategory.id}`
-                        const subPanelId = `subcategory-items-${subcategory.id}`
-                        const subExpanded = expandedSubcategoryIds.includes(subcategory.id)
-                        const subSelected = activeSubcategoryId === subcategory.id
-                        const subTarget = {
-                          kind: "subcategory" as const,
-                          subcategoryId: subcategory.id,
-                        }
-                        return (
-                          <div className={styles.subcategoryGroup} key={subKey}>
-                            <div className={styles.categoryRow}>
-                              <SectionTitle
-                                count={getFilteredItemCount(subcategory, nestedItems.length)}
-                                label={subcategory.label}
-                                active={subExpanded}
-                                selected={subSelected}
-                                expanded={subExpanded}
-                                showCaret
-                                panelId={subPanelId}
-                                onToggle={() => {
-                                  setOpenActionMenuId(null)
-                                  setExpandedSubcategoryIds((current) =>
-                                    toggleId(current, subcategory.id),
-                                  )
-                                }}
-                              >
-                                <SectionAddItemButton
-                                  label={`Add note in ${category.label} › ${subcategory.label}`}
-                                  active={subExpanded}
-                                  selected={subSelected}
-                                  onClick={() => {
-                                    setExpandedSubcategoryIds((current) =>
-                                      addUniqueIds(current, [subcategory.id]),
-                                    )
-                                    onAddItemForCategory(category, subcategory)
-                                  }}
-                                />
-                                <SectionActionMenu
-                                  id={subKey}
-                                  label={subcategory.label}
-                                  editLabel="Rename subcategory"
-                                  deleteLabel="Delete subcategory"
-                                  openActionMenuId={openActionMenuId}
-                                  onOpenActionMenuChange={setOpenActionMenuId}
-                                  onEdit={() =>
-                                    setItemGroupDialog({
-                                      target: subTarget,
-                                      label: subcategory.label,
-                                      intent: "rename",
-                                    })
-                                  }
-                                  onMove={() =>
-                                    setItemGroupDialog({
-                                      target: subTarget,
-                                      label: subcategory.label,
-                                      intent: "move",
-                                    })
-                                  }
-                                  onMoveToWorkspace={(anchorRef) =>
-                                    openWorkspaceMovePicker(subTarget, anchorRef)
-                                  }
-                                  onDelete={() =>
-                                    setItemGroupDialog({
-                                      target: subTarget,
-                                      label: subcategory.label,
-                                      intent: "delete",
-                                    })
-                                  }
-                                />
-                              </SectionTitle>
-                            </div>
-                            {subExpanded && nestedItems.length > 0 && (
-                              <ScrollableItemsPanel id={subPanelId}>
-                                <ItemResultsList
-                                  items={nestedItems}
-                                  activeItemId={activeItemId}
-                                  openItemIds={openItemIds}
-                                  loading={false}
-                                  emptyMessage=""
-                                  onEdit={handleResultEdit}
-                                  renderAction={(item) =>
-                                    renderItemRowAction(item, `${subKey}-item-${item.id}`)
-                                  }
-                                />
-                              </ScrollableItemsPanel>
-                            )}
-                          </div>
-                        )
-                      })}
-                  </div>
-                )
-              })
-            )}
-          </AccordionSection>
-          <AccordionSection
-            id="statuses"
-            title="Statuses"
-            expanded={expandedSection === "statuses"}
-            onToggle={() => toggleSection("statuses")}
-            contentRole="list"
-            contentLabel="Notes by status"
-          >
-            {itemsLoading ? (
-              <div className={styles.accordionStatus}>
-                <Text variant="body-1" color="secondary">
-                  Loading…
-                </Text>
-              </div>
-            ) : (
-              <>
-                {statusItemGroups.map(({ status, items }) => {
-                  const expanded = expandedStatusIds.includes(status.id)
-                  const panelId = `status-items-${status.id}`
+              )}
+            </div>
+          </div>
+          {browseSection.id === "categories" && (
+            <div className={styles.browsePanel} role="list" aria-label="Notes by category">
+              {itemsLoading ? (
+                <div className={styles.browseStatus}>
+                  <Text variant="body-1" color="secondary">
+                    Loading…
+                  </Text>
+                </div>
+              ) : categoryItemGroups.length === 0 ? (
+                <div className={styles.browseStatus}>
+                  <Text variant="body-1" color="secondary">
+                    &ensp;No categories yet
+                  </Text>
+                </div>
+              ) : (
+                categoryItemGroups.map((group) => {
+                  const { items } = group
+                  const category = group.kind === "category" ? group.category : null
+                  const target = category
+                    ? { kind: "category" as const, categoryId: category.id }
+                    : { kind: "uncategorized" as const }
+                  const key = category ? `category-${category.id}` : "uncategorized"
+                  const expanded = category
+                    ? isCategoryExpanded(category.id)
+                    : uncategorizedExpanded
+                  const selected = category
+                    ? activeCategoryId === category.id
+                    : activeCategoryId === null
+                  const subgroups = group.kind === "category" ? group.subgroups : []
+                  const panelId = category ? `category-items-${category.id}` : "uncategorized-items"
                   return (
-                    <div className={styles.categoryGroup} key={status.id} role="listitem">
+                    <div className={styles.categoryGroup} key={key} role="listitem">
                       <div className={styles.categoryRow}>
                         <SectionTitle
-                          count={status.itemCount}
-                          label={status.label}
-                          selected={activeStatusId === status.id}
+                          count={
+                            category
+                              ? getFilteredItemCount(category, group.itemCount)
+                              : items.length
+                          }
+                          label={category?.label ?? UNCATEGORIZED_LABEL}
+                          active={expanded}
+                          selected={selected}
                           expanded={expanded}
+                          showCaret
                           panelId={panelId}
-                          onToggle={() => toggleStatus(status.id)}
+                          onToggle={() => toggleCategoryGroup(group)}
+                        >
+                          <SectionAddItemButton
+                            label={`Add note in ${category?.label ?? UNCATEGORIZED_LABEL}`}
+                            active={expanded}
+                            selected={selected}
+                            onClick={() => {
+                              if (category)
+                                setExpandedCategoryIds((current) =>
+                                  addUniqueIds(current, [category.id]),
+                                )
+                              else setUncategorizedExpanded(true)
+                              onAddItemForCategory(category)
+                            }}
+                          />
+                          <SectionActionMenu
+                            id={key}
+                            label={category?.label ?? UNCATEGORIZED_LABEL}
+                            editLabel={category ? "Rename category" : "Rename"}
+                            deleteLabel={category ? "Delete category" : "Delete"}
+                            openActionMenuId={openActionMenuId}
+                            onOpenActionMenuChange={setOpenActionMenuId}
+                            onEdit={() =>
+                              setItemGroupDialog({
+                                target,
+                                label: category?.label ?? UNCATEGORIZED_LABEL,
+                                intent: "rename",
+                              })
+                            }
+                            onMove={
+                              category
+                                ? () =>
+                                    setItemGroupDialog({
+                                      target,
+                                      label: category.label,
+                                      intent: "move",
+                                    })
+                                : undefined
+                            }
+                            onMoveToWorkspace={(anchorRef) =>
+                              openWorkspaceMovePicker(target, anchorRef)
+                            }
+                            onDelete={() =>
+                              setItemGroupDialog({
+                                target,
+                                label: category?.label ?? UNCATEGORIZED_LABEL,
+                                intent: "delete",
+                              })
+                            }
+                          />
+                        </SectionTitle>
+                      </div>
+                      {expanded && items.length > 0 && (
+                        <ScrollableItemsPanel id={panelId}>
+                          <ItemResultsList
+                            items={items}
+                            activeItemId={activeItemId}
+                            openItemIds={openItemIds}
+                            loading={false}
+                            emptyMessage=""
+                            onEdit={handleResultEdit}
+                            renderAction={(item) =>
+                              renderItemRowAction(item, `${key}-item-${item.id}`)
+                            }
+                          />
+                        </ScrollableItemsPanel>
+                      )}
+                      {expanded &&
+                        category &&
+                        subgroups.map(({ subcategory, items: nestedItems }) => {
+                          const subKey = `subcategory-${subcategory.id}`
+                          const subPanelId = `subcategory-items-${subcategory.id}`
+                          const subExpanded = expandedSubcategoryIds.includes(subcategory.id)
+                          const subSelected = activeSubcategoryId === subcategory.id
+                          const subTarget = {
+                            kind: "subcategory" as const,
+                            subcategoryId: subcategory.id,
+                          }
+                          return (
+                            <div className={styles.subcategoryGroup} key={subKey}>
+                              <div className={styles.categoryRow}>
+                                <SectionTitle
+                                  count={getFilteredItemCount(subcategory, nestedItems.length)}
+                                  label={subcategory.label}
+                                  active={subExpanded}
+                                  selected={subSelected}
+                                  expanded={subExpanded}
+                                  showCaret
+                                  panelId={subPanelId}
+                                  onToggle={() => {
+                                    setOpenActionMenuId(null)
+                                    setExpandedSubcategoryIds((current) =>
+                                      toggleId(current, subcategory.id),
+                                    )
+                                  }}
+                                >
+                                  <SectionAddItemButton
+                                    label={`Add note in ${category.label} › ${subcategory.label}`}
+                                    active={subExpanded}
+                                    selected={subSelected}
+                                    onClick={() => {
+                                      setExpandedSubcategoryIds((current) =>
+                                        addUniqueIds(current, [subcategory.id]),
+                                      )
+                                      onAddItemForCategory(category, subcategory)
+                                    }}
+                                  />
+                                  <SectionActionMenu
+                                    id={subKey}
+                                    label={subcategory.label}
+                                    editLabel="Rename subcategory"
+                                    deleteLabel="Delete subcategory"
+                                    openActionMenuId={openActionMenuId}
+                                    onOpenActionMenuChange={setOpenActionMenuId}
+                                    onEdit={() =>
+                                      setItemGroupDialog({
+                                        target: subTarget,
+                                        label: subcategory.label,
+                                        intent: "rename",
+                                      })
+                                    }
+                                    onMove={() =>
+                                      setItemGroupDialog({
+                                        target: subTarget,
+                                        label: subcategory.label,
+                                        intent: "move",
+                                      })
+                                    }
+                                    onMoveToWorkspace={(anchorRef) =>
+                                      openWorkspaceMovePicker(subTarget, anchorRef)
+                                    }
+                                    onDelete={() =>
+                                      setItemGroupDialog({
+                                        target: subTarget,
+                                        label: subcategory.label,
+                                        intent: "delete",
+                                      })
+                                    }
+                                  />
+                                </SectionTitle>
+                              </div>
+                              {subExpanded && nestedItems.length > 0 && (
+                                <ScrollableItemsPanel id={subPanelId}>
+                                  <ItemResultsList
+                                    items={nestedItems}
+                                    activeItemId={activeItemId}
+                                    openItemIds={openItemIds}
+                                    loading={false}
+                                    emptyMessage=""
+                                    onEdit={handleResultEdit}
+                                    renderAction={(item) =>
+                                      renderItemRowAction(item, `${subKey}-item-${item.id}`)
+                                    }
+                                  />
+                                </ScrollableItemsPanel>
+                              )}
+                            </div>
+                          )
+                        })}
+                    </div>
+                  )
+                })
+              )}
+            </div>
+          )}
+          {browseSection.id === "statuses" && (
+            <div className={styles.browsePanel} role="list" aria-label="Notes by status">
+              {itemsLoading ? (
+                <div className={styles.browseStatus}>
+                  <Text variant="body-1" color="secondary">
+                    Loading…
+                  </Text>
+                </div>
+              ) : (
+                <>
+                  {statusItemGroups.map(({ status, items }) => {
+                    const expanded = expandedStatusIds.includes(status.id)
+                    const panelId = `status-items-${status.id}`
+                    return (
+                      <div className={styles.categoryGroup} key={status.id} role="listitem">
+                        <div className={styles.categoryRow}>
+                          <SectionTitle
+                            count={status.itemCount}
+                            label={status.label}
+                            selected={activeStatusId === status.id}
+                            expanded={expanded}
+                            panelId={panelId}
+                            onToggle={() => toggleStatus(status.id)}
+                          >
+                            <span />
+                          </SectionTitle>
+                        </div>
+                        {expanded && items.length > 0 && (
+                          <ScrollableItemsPanel id={panelId}>
+                            <ItemResultsList
+                              items={items}
+                              activeItemId={activeItemId}
+                              openItemIds={openItemIds}
+                              loading={false}
+                              emptyMessage=""
+                              onEdit={handleResultEdit}
+                              renderAction={(item) =>
+                                renderItemRowAction(item, `status-${status.id}-item-${item.id}`)
+                              }
+                            />
+                          </ScrollableItemsPanel>
+                        )}
+                      </div>
+                    )
+                  })}
+                  {statuses.length === 0 && (
+                    <div className={styles.browseStatus}>
+                      <Text variant="body-1" color="secondary">
+                        &ensp;No statuses yet
+                      </Text>
+                    </div>
+                  )}
+                  {noStatusItems.length > 0 && (
+                    <div className={styles.categoryGroup} role="listitem">
+                      <div className={styles.categoryRow}>
+                        <SectionTitle
+                          count={noStatusItems.length}
+                          label="No status"
+                          selected={activeStatusId === null}
+                          expanded={noStatusExpanded}
+                          panelId="no-status-items"
+                          onToggle={() => setNoStatusExpanded((value) => !value)}
                         >
                           <span />
                         </SectionTitle>
                       </div>
-                      {expanded && items.length > 0 && (
-                        <ScrollableItemsPanel id={panelId}>
+                      {noStatusExpanded && (
+                        <ScrollableItemsPanel id="no-status-items">
                           <ItemResultsList
-                            items={items}
+                            items={noStatusItems}
                             activeItemId={activeItemId}
                             openItemIds={openItemIds}
                             loading={false}
                             emptyMessage=""
                             onEdit={handleResultEdit}
                             renderAction={(item) =>
-                              renderItemRowAction(item, `status-${status.id}-item-${item.id}`)
+                              renderItemRowAction(item, `no-status-item-${item.id}`)
                             }
                           />
                         </ScrollableItemsPanel>
                       )}
                     </div>
-                  )
-                })}
-                {statuses.length === 0 && (
-                  <div className={styles.accordionStatus}>
-                    <Text variant="body-1" color="secondary">
-                      &ensp;No statuses yet
-                    </Text>
-                  </div>
-                )}
-                {noStatusItems.length > 0 && (
-                  <div className={styles.categoryGroup} role="listitem">
-                    <div className={styles.categoryRow}>
-                      <SectionTitle
-                        count={noStatusItems.length}
-                        label="No status"
-                        selected={activeStatusId === null}
-                        expanded={noStatusExpanded}
-                        panelId="no-status-items"
-                        onToggle={() => setNoStatusExpanded((value) => !value)}
-                      >
-                        <span />
-                      </SectionTitle>
-                    </div>
-                    {noStatusExpanded && (
-                      <ScrollableItemsPanel id="no-status-items">
-                        <ItemResultsList
-                          items={noStatusItems}
-                          activeItemId={activeItemId}
-                          openItemIds={openItemIds}
-                          loading={false}
-                          emptyMessage=""
-                          onEdit={handleResultEdit}
-                          renderAction={(item) =>
-                            renderItemRowAction(item, `no-status-item-${item.id}`)
-                          }
-                        />
-                      </ScrollableItemsPanel>
-                    )}
-                  </div>
-                )}
-              </>
-            )}
-          </AccordionSection>
-          <AccordionSection
-            id="tags"
-            title="Tags"
-            expanded={expandedSection === "tags"}
-            onToggle={() => toggleSection("tags")}
-            contentRole="list"
-            contentLabel="Notes by tag"
-          >
-            {itemsLoading ? (
-              <div className={styles.accordionStatus}>
-                <Text variant="body-1" color="secondary">
-                  Loading…
-                </Text>
-              </div>
-            ) : (
-              <>
-                {tagItemGroups.map(({ tag, items }) => {
-                  const expanded = expandedTagIds.includes(tag.id)
-                  const panelId = `tag-items-${tag.id}`
-                  const deleteDisabled = tag.id === fallbackTagId
-
-                  return (
-                    <div className={styles.categoryGroup} key={tag.id} role="listitem">
-                      <div className={styles.categoryRow}>
-                        <SectionTitle
-                          count={tag.itemCount}
-                          label={tag.label}
-                          selected={activeTagIds.includes(tag.id)}
-                          expanded={expanded}
-                          panelId={panelId}
-                          onToggle={() => toggleTag(tag.id)}
-                        >
-                          <SectionAddItemButton
-                            label={`Add note tagged ${tag.label}`}
-                            selected={activeTagIds.includes(tag.id)}
-                            onClick={() => {
-                              setExpandedTagIds((current) => addUniqueIds(current, [tag.id]))
-                              onAddItemForTag(tag)
-                            }}
-                          />
-                          <SectionActionMenu
-                            id={`tag-${tag.id}`}
-                            label={tag.label}
-                            openActionMenuId={openActionMenuId}
-                            onOpenActionMenuChange={setOpenActionMenuId}
-                            onEdit={() => onEditTag(tag)}
-                            onDelete={() => onDeleteTag(tag)}
-                            deleteDisabled={deleteDisabled}
-                            deleteTitle={
-                              deleteDisabled ? "The default tag cannot be deleted" : undefined
-                            }
-                          />
-                        </SectionTitle>
-                      </div>
-                      {expanded && items.length > 0 && (
-                        <ScrollableItemsPanel id={panelId}>
-                          <ItemResultsList
-                            items={items}
-                            activeItemId={activeItemId}
-                            openItemIds={openItemIds}
-                            loading={false}
-                            emptyMessage=""
-                            onEdit={handleResultEdit}
-                            renderAction={(item) =>
-                              renderItemRowAction(item, `tag-${tag.id}-item-${item.id}`)
-                            }
-                          />
-                        </ScrollableItemsPanel>
-                      )}
-                    </div>
-                  )
-                })}
-                {tags.length === 0 && (
-                  <div className={styles.accordionStatus}>
-                    <Text variant="body-1" color="secondary">
-                      &ensp;No tags yet
-                    </Text>
-                  </div>
-                )}
-              </>
-            )}
-          </AccordionSection>
-          <AccordionSection
-            id="search"
-            title="Search"
-            expanded={expandedSection === "search"}
-            onToggle={() => toggleSection("search")}
-          >
-            <div className={styles.searchField}>
-              <TextInput
-                size="m"
-                placeholder="AI Search"
-                value={searchQuery}
-                onUpdate={(value) => setSearchQuery(toLowercaseInput(value))}
-                onKeyDown={(event) => {
-                  if (event.key !== "Escape") return
-                  event.preventDefault()
-                  event.stopPropagation()
-                  if (searchQuery.trim() !== "") {
-                    setSearchQuery("")
-                  } else {
-                    setExpandedSection("categories")
-                  }
-                }}
-                controlRef={searchInputRef}
-                startContent={<MagnifyingGlass size={16} weight="regular" aria-hidden />}
-                endContent={
-                  searchMode ? (
-                    <button
-                      type="button"
-                      className={styles.searchClearButton}
-                      aria-label="Clear search"
-                      title="Clear search"
-                      onMouseDown={(event) => event.preventDefault()}
-                      onClick={() => {
-                        setSearchQuery("")
-                        searchInputRef.current?.focus()
-                      }}
-                    >
-                      <X size={14} weight="bold" />
-                    </button>
-                  ) : undefined
-                }
-                className={styles.searchInput}
-                controlProps={{ "aria-label": "AI Search" }}
-              />
+                  )}
+                </>
+              )}
             </div>
-            {searchMode && (
-              <div className={styles.searchResults}>
-                <ItemResultsList
-                  items={searchItems}
-                  activeItemId={activeItemId}
-                  openItemIds={openItemIds}
-                  loading={searchLoading || itemsLoading}
-                  emptyMessage={
-                    selectedTag
-                      ? `No search results in “${selectedTag.label}”.`
-                      : "No search results."
+          )}
+          {browseSection.id === "tags" && (
+            <div className={styles.browsePanel} role="list" aria-label="Notes by tag">
+              {itemsLoading ? (
+                <div className={styles.browseStatus}>
+                  <Text variant="body-1" color="secondary">
+                    Loading…
+                  </Text>
+                </div>
+              ) : (
+                <>
+                  {tagItemGroups.map(({ tag, items }) => {
+                    const expanded = expandedTagIds.includes(tag.id)
+                    const panelId = `tag-items-${tag.id}`
+                    const deleteDisabled = tag.id === fallbackTagId
+
+                    return (
+                      <div className={styles.categoryGroup} key={tag.id} role="listitem">
+                        <div className={styles.categoryRow}>
+                          <SectionTitle
+                            count={tag.itemCount}
+                            label={tag.label}
+                            selected={activeTagIds.includes(tag.id)}
+                            expanded={expanded}
+                            panelId={panelId}
+                            onToggle={() => toggleTag(tag.id)}
+                          >
+                            <SectionAddItemButton
+                              label={`Add note tagged ${tag.label}`}
+                              selected={activeTagIds.includes(tag.id)}
+                              onClick={() => {
+                                setExpandedTagIds((current) => addUniqueIds(current, [tag.id]))
+                                onAddItemForTag(tag)
+                              }}
+                            />
+                            <SectionActionMenu
+                              id={`tag-${tag.id}`}
+                              label={tag.label}
+                              openActionMenuId={openActionMenuId}
+                              onOpenActionMenuChange={setOpenActionMenuId}
+                              onEdit={() => onEditTag(tag)}
+                              onDelete={() => onDeleteTag(tag)}
+                              deleteDisabled={deleteDisabled}
+                              deleteTitle={
+                                deleteDisabled ? "The default tag cannot be deleted" : undefined
+                              }
+                            />
+                          </SectionTitle>
+                        </div>
+                        {expanded && items.length > 0 && (
+                          <ScrollableItemsPanel id={panelId}>
+                            <ItemResultsList
+                              items={items}
+                              activeItemId={activeItemId}
+                              openItemIds={openItemIds}
+                              loading={false}
+                              emptyMessage=""
+                              onEdit={handleResultEdit}
+                              renderAction={(item) =>
+                                renderItemRowAction(item, `tag-${tag.id}-item-${item.id}`)
+                              }
+                            />
+                          </ScrollableItemsPanel>
+                        )}
+                      </div>
+                    )
+                  })}
+                  {tags.length === 0 && (
+                    <div className={styles.browseStatus}>
+                      <Text variant="body-1" color="secondary">
+                        &ensp;No tags yet
+                      </Text>
+                    </div>
+                  )}
+                </>
+              )}
+            </div>
+          )}
+          {browseSection.id === "search" && (
+            <div className={styles.browsePanel} role="region" aria-label="Search">
+              <div className={styles.searchField}>
+                <TextInput
+                  size="m"
+                  placeholder="AI Search"
+                  value={searchQuery}
+                  onUpdate={(value) => setSearchQuery(toLowercaseInput(value))}
+                  onKeyDown={(event) => {
+                    if (event.key !== "Escape" || searchQuery.trim() === "") return
+                    event.preventDefault()
+                    event.stopPropagation()
+                    setSearchQuery("")
+                  }}
+                  controlRef={searchInputRef}
+                  startContent={<MagnifyingGlass size={16} weight="regular" aria-hidden />}
+                  endContent={
+                    searchMode ? (
+                      <button
+                        type="button"
+                        className={styles.searchClearButton}
+                        aria-label="Clear search"
+                        title="Clear search"
+                        onMouseDown={(event) => event.preventDefault()}
+                        onClick={() => {
+                          setSearchQuery("")
+                          searchInputRef.current?.focus()
+                        }}
+                      >
+                        <X size={14} weight="bold" />
+                      </button>
+                    ) : undefined
                   }
-                  onEdit={handleResultEdit}
-                  renderAction={(item) => renderItemRowAction(item, `search-item-${item.id}`)}
+                  className={styles.searchInput}
+                  controlProps={{ "aria-label": "AI Search" }}
                 />
               </div>
-            )}
-          </AccordionSection>
+              {searchMode && (
+                <div className={styles.searchResults}>
+                  <ItemResultsList
+                    items={searchItems}
+                    activeItemId={activeItemId}
+                    openItemIds={openItemIds}
+                    loading={searchLoading || itemsLoading}
+                    emptyMessage={
+                      selectedTag
+                        ? `No search results in “${selectedTag.label}”.`
+                        : "No search results."
+                    }
+                    onEdit={handleResultEdit}
+                    renderAction={(item) => renderItemRowAction(item, `search-item-${item.id}`)}
+                  />
+                </div>
+              )}
+            </div>
+          )}
         </div>
       </section>
-    </div>
-  )
-}
-
-interface AccordionSectionProps {
-  id: string
-  title: string
-  expanded: boolean
-  onToggle: () => void
-  action?: ReactNode
-  children: ReactNode
-  contentRole?: "list"
-  contentLabel?: string
-}
-
-function AccordionSection({
-  id,
-  title,
-  expanded,
-  onToggle,
-  action,
-  children,
-  contentRole,
-  contentLabel,
-}: AccordionSectionProps) {
-  const headingId = `${id}-heading`
-  const panelId = `${id}-panel`
-
-  return (
-    <div
-      className={`${styles.accordionSection} ${expanded ? styles.accordionSectionExpanded : ""}`}
-    >
-      <div className={styles.accordionHeader}>
-        <button
-          type="button"
-          id={headingId}
-          className={styles.accordionHeading}
-          aria-expanded={expanded}
-          aria-controls={panelId}
-          onClick={onToggle}
-        >
-          <CaretRight className={styles.accordionHeadingIcon} size={16} weight="bold" aria-hidden />
-          {title}
-        </button>
-        {action}
-      </div>
-      <div
-        id={panelId}
-        role={contentRole ?? "region"}
-        aria-labelledby={headingId}
-        aria-label={contentLabel}
-        className={styles.accordionContent}
-        hidden={expanded ? undefined : true}
-      >
-        {children}
-      </div>
     </div>
   )
 }

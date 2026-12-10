@@ -4,7 +4,7 @@
   gap: 8px;
   position: fixed;
   right: 12px;
-  bottom: calc(var(--notes-sidebar-peek-height, 48px + env(safe-area-inset-bottom, 0px)) + 8px);
+  bottom: calc(56px + env(safe-area-inset-bottom, 0px));
   z-index: 1000;
   width: min(500px, calc(100vw - 24px));
   pointer-events: none;
