@@ -54,6 +54,9 @@ export function refreshOpenEntries(
           baseTimeModified: record.timeModified,
           savedSignature: serializeItemDraft(record.id, form),
           categoryInputValue: itemFilingLabel(record),
+          ...(form.description !== entry.form.description
+            ? { editorSessionId: entry.editorSessionId + 1 }
+            : {}),
         }
       }
     }

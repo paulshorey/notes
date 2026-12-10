@@ -284,6 +284,9 @@ export function useOpenItemEntries(ctx: WorkspaceStateOutput & ItemSaveEngineOut
             savedSignature: serializeItemDraft(serverItem.id, form),
             categoryInputValue: itemFilingLabel(serverItem),
             pendingTagLabels: [],
+            ...(form.description !== entry.form.description
+              ? { editorSessionId: entry.editorSessionId + 1 }
+              : {}),
           }
         }
 
@@ -347,6 +350,9 @@ export function useOpenItemEntries(ctx: WorkspaceStateOutput & ItemSaveEngineOut
         savedSignature: serializeItemDraft(item.id, form),
         categoryInputValue: itemFilingLabel(item),
         pendingTagLabels: [],
+        ...(form.description !== entry.form.description
+          ? { editorSessionId: entry.editorSessionId + 1 }
+          : {}),
       })
     },
     [patchEntry],

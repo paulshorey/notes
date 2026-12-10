@@ -89,3 +89,29 @@ test("fresh startup repairs stale vocabulary in a draft restored from cache", ()
   assert.deepEqual(refreshed.form.selectedTagIds, [14])
   assert.equal(refreshed.categoryInputValue, "")
 })
+
+test("startup refresh bumps editorSessionId when newer server text replaces a mounted background card", () => {
+  const noteA = item(1, 1)
+  const noteB = item(2, 1)
+  let start = openExistingItem(createEmptyOpenItemsState(), noteB).state
+  start = openExistingItem(start, noteA).state
+  const backgroundBefore = start.openItems.find((entry) => entry.itemId === 2)!
+  assert.equal(start.activeKey, start.openItems.find((entry) => entry.itemId === 1)!.key)
+
+  const serverB = { ...item(2, 2), description: "updated on another tab" }
+  const refreshed = refreshOpenEntries(start, start, [noteA, serverB], new Map())
+  const backgroundAfter = refreshed.openItems.find((entry) => entry.itemId === 2)!
+
+  assert.equal(backgroundAfter.baseRevision, 2)
+  assert.equal(backgroundAfter.form.description, "updated on another tab")
+  assert.equal(backgroundAfter.editorSessionId, backgroundBefore.editorSessionId + 1)
+
+  // Editing from the remounted session builds on the refreshed text against revision 2.
+  const edited = patchEntry(refreshed, backgroundAfter.key, {
+    form: { ...backgroundAfter.form, description: `${backgroundAfter.form.description}\nmore` },
+  })
+  assert.equal(
+    edited.openItems.find((entry) => entry.itemId === 2)?.form.description,
+    "updated on another tab\nmore",
+  )
+})

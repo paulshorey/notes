@@ -1,6 +1,7 @@
 import assert from "node:assert/strict"
 import test from "node:test"
 import type { ItemRecord } from "@lib/db-items"
+import { applyTaxonomyToOpenOrDetached } from "../src/lib/detachedTaxonomy"
 import { createSaveAttempts } from "../src/lib/saveAttempts"
 import { createSaveEngine, openItemWithDetachedSave } from "../src/lib/saveEngine"
 import {
@@ -8,6 +9,7 @@ import {
   closeEntry,
   createEmptyOpenItemsState,
   getActiveEntry,
+  isEmptyDraft,
   openExistingItem,
   openNewDraft,
   patchEntry,
@@ -61,7 +63,7 @@ function setup(item: ItemRecord | null = original) {
       itemId?: number
       expectedRevision?: number
       saveId?: string
-      item: { description: string; uid?: string }
+      item: { description: string; uid?: string; tagIds?: number[] }
     }
   }[] = []
   const notices: { uid: string | null; text: string | null; error: string | null } = {
@@ -133,6 +135,13 @@ function setup(item: ItemRecord | null = original) {
     requests,
     notices,
     detachedSaves,
+    getOpenItems: () => ring.openItems,
+    patchEntry: (
+      key: string,
+      patch: Partial<OpenItemEntry> | ((entry: OpenItemEntry) => Partial<OpenItemEntry>),
+    ) => {
+      ring = patchEntry(ring, key, patch)
+    },
     cached: () => cached,
     show: () => exitKeys.clear(),
     newDraft() {
@@ -735,19 +744,107 @@ test("a closed card's detached conflict can be resolved while closed and clears 
   assert.equal(await h.engine.flushAllPendingSaves(), false)
   assert.ok(h.detachedSaves.has(closedKey))
 
-  // Resolve by saving local edits while keeping the card closed; clear only after server ack.
+  // Resolve by saving local edits while keeping the card closed; a failed retry
+  // keeps the detached record pending so a subsequent flush retries with the captured revision.
+  h.replies.push(failed())
+  assert.equal(await h.engine.keepEntryOverStoredItem(remote), false)
+  assert.equal(h.requests[1]?.body.expectedRevision, remote.revision)
+  assert.ok(h.detachedSaves.has(closedKey), "detached record stays pending after a failed retry")
+
+  // A second conflict during retry surfaces the newer revision rather than overwriting it.
+  const remote3 = revision("newer remote change", 3)
+  h.replies.push(conflict(remote3))
+  assert.equal(await h.engine.flushAllPendingSaves(), false)
+  assert.equal(h.requests[2]?.body.expectedRevision, remote.revision)
+  assert.equal(h.detachedSaves.get(closedKey)?.conflict?.revision, remote3.revision)
+
+  // Resolving against the newer conflict sends against revision 3 and clears only after ack.
   let ack!: (reply: Response) => void
   h.replies.push(
     new Promise((resolve) => {
       ack = resolve
     }),
   )
-  const resolving = h.engine.keepEntryOverStoredItem(remote)
+  const resolving = h.engine.keepEntryOverStoredItem(remote3)
   assert.ok(h.detachedSaves.has(closedKey), "detached record remains until acknowledged")
-  assert.equal(h.requests[1]?.body.expectedRevision, remote.revision)
+  assert.equal(h.requests[3]?.body.expectedRevision, remote3.revision)
 
-  ack(saved(revision("closed local edit", 3)))
+  ack(saved(revision("closed local edit", 4)))
   assert.equal(await resolving, true)
   assert.equal(h.detachedSaves.has(closedKey), false)
   assert.equal(await h.engine.flushAllPendingSaves(), true)
+})
+
+test("closing a card while a new tag is still being created still saves that tag onto the item", async () => {
+  const h = setup()
+  const key = h.active().key
+  const captured = h.active()
+
+  // Simulate user typing a new tag label and clicking close before POST /api/tags returns.
+  h.patchEntry(key, { pendingTagLabels: ["urgent"] })
+  const closedKey = h.close()
+  assert.equal(h.entry(closedKey), undefined)
+  assert.ok(h.detachedSaves.has(closedKey), "closing with pendingTagLabels detaches the entry")
+
+  // Tag creation completes after the card is closed.
+  const taggedItem: ItemRecord = {
+    ...revision("original", 2),
+    tags: [{ id: 42, label: "urgent" }],
+  }
+  h.replies.push(saved(taggedItem))
+  applyTaxonomyToOpenOrDetached(
+    {
+      getOpenItems: h.getOpenItems,
+      detachedSaves: h.detachedSaves,
+      patchEntry: h.patchEntry,
+      persistOpenItems: () => {},
+      saveEntry: h.engine.saveEntry,
+    },
+    closedKey,
+    captured,
+    (entry) => ({
+      pendingTagLabels: [],
+      form: { ...entry.form, selectedTagIds: [42] },
+    }),
+    (record) => ({
+      ...record,
+      pendingTagLabels: [],
+      form: { ...record.form, selectedTagIds: [42] },
+    }),
+  )
+
+  assert.equal(await h.engine.flushAllPendingSaves(), true)
+  assert.deepEqual(h.requests[0]?.body.item.tagIds, [42])
+  assert.equal(h.detachedSaves.has(closedKey), false)
+})
+
+test("clearing the lone draft while its POST is pending keeps it closable into a fresh isolated draft", async () => {
+  const h = setup(null)
+  const firstKey = h.active().key
+  const firstUid = h.active().uid
+  let releaseCreate!: (reply: Response) => void
+  h.replies.push(
+    new Promise((resolve) => {
+      releaseCreate = resolve
+    }),
+  )
+  h.edit("pending create")
+  const saving = h.save()
+
+  h.edit("")
+  assert.equal(isEmptyDraft(h.active()), false, "unsettled lone draft stays closable")
+
+  h.close()
+  const fresh = h.active()
+  assert.notEqual(fresh.key, firstKey)
+  assert.notEqual(fresh.uid, firstUid)
+  assert.equal(isEmptyDraft(fresh), true)
+
+  // The delayed reply lands on the detached record (and deletes the cleared item) without affecting the fresh draft.
+  const created = { ...original, id: 77, uid: firstUid, description: "pending create", revision: 1 }
+  releaseCreate(saved(created, 201))
+  assert.equal(await saving, true)
+  assert.equal(h.active().key, fresh.key)
+  assert.equal(h.active().itemId, null)
+  assert.equal(h.active().form.description, "")
 })

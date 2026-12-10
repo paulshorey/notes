@@ -57,6 +57,7 @@ import {
   itemFilingLabel,
   upsertCategory,
 } from "@/lib/itemFiling"
+import { applyTaxonomyToOpenOrDetached } from "@/lib/detachedTaxonomy"
 import { isResultsDrawerLayout } from "@/lib/resultsColumn"
 import { isEntryDirty } from "@/workspace/shared"
 import type { WorkspaceStateOutput } from "./useWorkspaceState"
@@ -211,15 +212,33 @@ export function useTaxonomyActions(
     }
   }
 
+  const taxonomyTargetDeps = () => ({
+    getOpenItems: () => useItemsAppStore.getState().openItems,
+    detachedSaves: detachedSavesRef.current,
+    patchEntry,
+    persistOpenItems: () => persistOpenItemsRef.current(),
+    saveEntry,
+  })
+
   const handleCreateStatus = async (
     rawLabel: string,
     targetKey: OpenItemKey | null = activeKey,
   ) => {
     if (targetKey === null) return
+    const captured =
+      useItemsAppStore.getState().openItems.find((entry) => entry.key === targetKey) ?? null
+    const workspaceId = activeWorkspaceId
     try {
       const statusId = await createWorkspaceStatus(rawLabel)
-      if (statusId !== null)
-        patchEntryForm(targetKey, (form) => ({ ...form, selectedStatusId: statusId }))
+      if (statusId === null) return
+      if (useWorkspaceStore.getState().activeWorkspaceId !== workspaceId) return
+      applyTaxonomyToOpenOrDetached(
+        taxonomyTargetDeps(),
+        targetKey,
+        captured,
+        (entry) => ({ form: { ...entry.form, selectedStatusId: statusId } }),
+        (record) => ({ ...record, form: { ...record.form, selectedStatusId: statusId } }),
+      )
     } catch (error) {
       setErrorMessage(getErrorMessage(error))
     }
@@ -312,28 +331,59 @@ export function useTaxonomyActions(
       return
     }
 
-    const dropPendingLabel = (normalized: string) =>
-      patchEntry(targetKey, (entry) => ({
-        pendingTagLabels: entry.pendingTagLabels.filter(
-          (item) => normalizeLabel(item) !== normalized,
-        ),
-      }))
+    const captured =
+      useItemsAppStore.getState().openItems.find((entry) => entry.key === targetKey) ?? null
+    const workspaceId = activeWorkspaceId
 
-    const selectTag = (tagId: number) =>
-      patchEntry(targetKey, (entry) => ({
-        form: {
-          ...entry.form,
-          selectedTagIds: entry.form.selectedTagIds.includes(tagId)
-            ? entry.form.selectedTagIds
-            : [...entry.form.selectedTagIds, tagId],
+    const finishPendingTag = (normalized: string, tagId: number | null) => {
+      if (useWorkspaceStore.getState().activeWorkspaceId !== workspaceId) return
+      applyTaxonomyToOpenOrDetached(
+        taxonomyTargetDeps(),
+        targetKey,
+        captured,
+        (entry) => {
+          const hadPending = entry.pendingTagLabels.some(
+            (item) => normalizeLabel(item) === normalized,
+          )
+          const pendingTagLabels = entry.pendingTagLabels.filter(
+            (item) => normalizeLabel(item) !== normalized,
+          )
+          if (tagId === null || !hadPending) return { pendingTagLabels }
+          return {
+            pendingTagLabels,
+            form: {
+              ...entry.form,
+              selectedTagIds: entry.form.selectedTagIds.includes(tagId)
+                ? entry.form.selectedTagIds
+                : [...entry.form.selectedTagIds, tagId],
+            },
+          }
         },
-      }))
+        (record) => {
+          const currentPending = record.pendingTagLabels ?? []
+          const hadPending = currentPending.some((item) => normalizeLabel(item) === normalized)
+          const pendingTagLabels = currentPending.filter(
+            (item) => normalizeLabel(item) !== normalized,
+          )
+          if (tagId === null || !hadPending) return { ...record, pendingTagLabels }
+          return {
+            ...record,
+            pendingTagLabels,
+            form: {
+              ...record.form,
+              selectedTagIds: record.form.selectedTagIds.includes(tagId)
+                ? record.form.selectedTagIds
+                : [...record.form.selectedTagIds, tagId],
+            },
+          }
+        },
+      )
+    }
 
     const normalizedLabel = normalizeLabel(label)
     const existingTag = tags.find((tag) => normalizeLabel(tag.label) === normalizedLabel)
     if (existingTag) {
-      dropPendingLabel(normalizedLabel)
-      selectTag(existingTag.id)
+      finishPendingTag(normalizedLabel, existingTag.id)
       return
     }
     // Deliberately global: two entries asking for the same new label should
@@ -348,7 +398,7 @@ export function useTaxonomyActions(
       const response = await fetch("/api/tags", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ userId: user.id, workspaceId: activeWorkspaceId, label }),
+        body: JSON.stringify({ userId: user.id, workspaceId, label }),
       })
       const data = await readJson<CreateTagResponse>(response)
       setTags((prev) => {
@@ -357,16 +407,10 @@ export function useTaxonomyActions(
           a.label.localeCompare(b.label, undefined, { sensitivity: "base" }),
         )
       })
-      const shouldKeepSelected = useItemsAppStore
-        .getState()
-        .openItems.find((entry) => entry.key === targetKey)
-        ?.pendingTagLabels.some((item) => normalizeLabel(item) === normalizedLabel)
-
-      dropPendingLabel(normalizedLabel)
-      if (shouldKeepSelected) selectTag(data.tag.id)
+      finishPendingTag(normalizedLabel, data.tag.id)
       setStatusMessage(`Tag “${data.tag.label}” added.`)
     } catch (error) {
-      dropPendingLabel(normalizedLabel)
+      finishPendingTag(normalizedLabel, null)
       setErrorMessage(getErrorMessage(error))
     } finally {
       creatingTagLabelsRef.current.delete(normalizedLabel)
@@ -425,18 +469,40 @@ export function useTaxonomyActions(
     targetKey: OpenItemKey | null = activeKey,
   ) => {
     if (targetKey === null) return
+    const captured =
+      useItemsAppStore.getState().openItems.find((entry) => entry.key === targetKey) ?? null
+    const workspaceId = activeWorkspaceId
     try {
       const category = await createWorkspaceCategory(rawLabel)
       if (!category) return
-      patchEntry(targetKey, (entry) => ({
-        form: {
-          ...entry.form,
-          selectedCategoryId: category.id,
-          selectedSubcategoryId:
-            entry.form.selectedCategoryId === category.id ? entry.form.selectedSubcategoryId : null,
-        },
-        categoryInputValue: category.label,
-      }))
+      if (useWorkspaceStore.getState().activeWorkspaceId !== workspaceId) return
+      applyTaxonomyToOpenOrDetached(
+        taxonomyTargetDeps(),
+        targetKey,
+        captured,
+        (entry) => ({
+          form: {
+            ...entry.form,
+            selectedCategoryId: category.id,
+            selectedSubcategoryId:
+              entry.form.selectedCategoryId === category.id
+                ? entry.form.selectedSubcategoryId
+                : null,
+          },
+          categoryInputValue: category.label,
+        }),
+        (record) => ({
+          ...record,
+          form: {
+            ...record.form,
+            selectedCategoryId: category.id,
+            selectedSubcategoryId:
+              record.form.selectedCategoryId === category.id
+                ? record.form.selectedSubcategoryId
+                : null,
+          },
+        }),
+      )
     } catch (error) {
       setErrorMessage(getErrorMessage(error))
     }
@@ -485,23 +551,36 @@ export function useTaxonomyActions(
     targetKey: OpenItemKey | null = activeKey,
   ) => {
     if (targetKey === null) return
-    const categoryId = useItemsAppStore
-      .getState()
-      .openItems.find((entry) => entry.key === targetKey)?.form.selectedCategoryId
+    const captured =
+      useItemsAppStore.getState().openItems.find((entry) => entry.key === targetKey) ?? null
+    const categoryId = captured?.form.selectedCategoryId
     if (categoryId == null) return
+    const workspaceId = activeWorkspaceId
     try {
       const subcategoryId = await createWorkspaceSubcategory(categoryId, rawLabel)
       if (subcategoryId === null) return
-      patchEntry(targetKey, (entry) =>
-        entry.form.selectedCategoryId === categoryId
-          ? {
-              form: { ...entry.form, selectedSubcategoryId: subcategoryId },
-              categoryInputValue: filingLabel(useWorkspaceStore.getState().categories, {
-                categoryId,
-                subcategoryId,
-              }),
-            }
-          : {},
+      if (useWorkspaceStore.getState().activeWorkspaceId !== workspaceId) return
+      applyTaxonomyToOpenOrDetached(
+        taxonomyTargetDeps(),
+        targetKey,
+        captured,
+        (entry) =>
+          entry.form.selectedCategoryId === categoryId
+            ? {
+                form: { ...entry.form, selectedSubcategoryId: subcategoryId },
+                categoryInputValue: filingLabel(useWorkspaceStore.getState().categories, {
+                  categoryId,
+                  subcategoryId,
+                }),
+              }
+            : {},
+        (record) =>
+          record.form.selectedCategoryId === categoryId
+            ? {
+                ...record,
+                form: { ...record.form, selectedSubcategoryId: subcategoryId },
+              }
+            : null,
       )
     } catch (error) {
       setErrorMessage(getErrorMessage(error))
@@ -656,6 +735,9 @@ export function useTaxonomyActions(
     patchEntry(entry.key, {
       ...baseline,
       form,
+      ...(form.description !== entry.form.description
+        ? { editorSessionId: entry.editorSessionId + 1 }
+        : {}),
       ...(refiled
         ? {
             categoryInputValue: filingLabel(useWorkspaceStore.getState().categories, {

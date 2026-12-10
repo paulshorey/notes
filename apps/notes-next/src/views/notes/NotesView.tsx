@@ -3,7 +3,7 @@
 import { useEffect, useRef, useState } from "react"
 import { ItemEditor } from "@/components/items/ItemEditor"
 import { useItemsAppStore } from "@/stores/itemsAppStore"
-import type { OpenItemKey } from "@/stores/openItems"
+import { isEmptyDraft, type OpenItemKey } from "@/stores/openItems"
 import { useItemsWorkspace } from "@/workspace/ItemsWorkspaceProvider"
 import { resolveInitialScrollTarget, scrollCardIntoView } from "./noteStackScroll"
 import styles from "./NotesView.module.css"
@@ -109,7 +109,7 @@ export function NotesView() {
               autoHeight
               editorAutofocus={wantsExplicitFocus}
               editorFocusNonce={wantsExplicitFocus ? explicitFocus.nonce : 0}
-              canClose={multipleOpen}
+              canClose={multipleOpen || !isEmptyDraft(entry)}
               onCloseEntry={() => handleCloseOpenItem(entry.key)}
             />
           </div>

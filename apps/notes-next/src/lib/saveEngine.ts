@@ -115,6 +115,9 @@ export function createSaveEngine({
       // the item after the user has cleared the draft.
       if (
         !entry.deferredCreateLookup &&
+        !entry.needsReconcile &&
+        !entry.conflict &&
+        entry.pendingTagLabels.length === 0 &&
         !saveInFlight.has(entry.key) &&
         !(isEntryDirty(entry) && canSaveEntry(entry))
       )
@@ -132,8 +135,15 @@ export function createSaveEngine({
         baseTimeModified: entry.baseTimeModified,
         view: entry.view,
         uid: entry.uid,
+        pendingTagLabels: [...entry.pendingTagLabels],
       })
-      if (!entry.deferredCreateLookup) void saveEntry(entry.key, "detached")
+      if (
+        !entry.deferredCreateLookup &&
+        !entry.conflict &&
+        (entry.needsReconcile || saveInFlight.has(entry.key) || (isEntryDirty(entry) && canSaveEntry(entry)))
+      ) {
+        void saveEntry(entry.key, "detached")
+      }
     }
     if (captured) {
       persistOpenItems()
@@ -191,7 +201,7 @@ export function createSaveEngine({
       (!source.needsReconcile && draftSignature === source.savedSignature) ||
       (action === null && !source.needsReconcile)
     ) {
-      if (detached) forgetDetachedSave(key, detached)
+      if (detached && !detached.pendingTagLabels?.length) forgetDetachedSave(key, detached)
       return draftSignature === source.savedSignature || mode !== "autosave"
     }
 
@@ -201,8 +211,8 @@ export function createSaveEngine({
       source.baseRevision != null &&
       !Object.keys(editedItemFields(formSnapshot, source.savedSignature)).length
     ) {
-      if (detached) forgetDetachedSave(key, detached)
-      else patchEntry(key, { savedSignature: draftSignature, saveStatus: "saved" })
+      if (detached && !detached.pendingTagLabels?.length) forgetDetachedSave(key, detached)
+      else if (!detached) patchEntry(key, { savedSignature: draftSignature, saveStatus: "saved" })
       persistOpenItems()
       return true
     }
@@ -444,11 +454,18 @@ export function createSaveEngine({
         if (
           remaining &&
           !remaining.deferredCreateLookup &&
+          !remaining.pendingTagLabels?.length &&
           (remaining.savedSignature === serializeItemDraft(remaining.itemId, remaining.form) ||
             !canSaveEntry(remaining))
         )
           forgetDetachedSave(key, remaining)
-        else if (remaining && !remaining.deferredCreateLookup) void saveEntry(key, "detached")
+        else if (
+          remaining &&
+          !remaining.deferredCreateLookup &&
+          remaining.savedSignature !== serializeItemDraft(remaining.itemId, remaining.form) &&
+          canSaveEntry(remaining)
+        )
+          void saveEntry(key, "detached")
       }
     }
 
@@ -689,6 +706,7 @@ export function openItemWithDetachedSave(
     needsReconcile: detached.needsReconcile,
     deferredCreateLookup: detached.deferredCreateLookup,
     baseTimeModified: detached.baseTimeModified,
+    ...(detached.pendingTagLabels ? { pendingTagLabels: detached.pendingTagLabels } : {}),
   })
   if (detachedKey === key) return
   const inFlight = saveInFlight.get(detachedKey)

@@ -17,7 +17,9 @@ export type DetachedSaveSnapshot = Pick<
   | "conflict"
   | "baseTimeModified"
   | "view"
->
+> & {
+  pendingTagLabels?: string[]
+}
 
 /** What a view's save rule looks at: the entry's view and its draft. */
 type SaveCandidate = Pick<OpenItemEntry, "view" | "form" | "itemId">
