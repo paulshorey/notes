@@ -3725,3 +3725,182 @@ test("a delayed Trash cleanup refresh preserves newly created category, subcateg
   assert.equal(h.cached()?.subcategory?.id, 31)
   assert.equal(h.cached()?.status?.id, 40)
 })
+
+test("a rejected 409 DELETE on a separate pre-existing same-label tag lets a closed note reuse that live tag instead of dropping it", async () => {
+  const tracker = createTagRecoveryTracker()
+  // Closed note has locally created pruned tag 42 ("urgent"); tag 99 ("urgent") exists from another tab.
+  tracker.recordCreated(1, original.workspaceId, { id: 42, label: "urgent" })
+  const otherTabTag99: TagRecord = {
+    id: 99,
+    workspaceId: original.workspaceId,
+    label: "urgent",
+    itemCount: 1,
+    lastUsedAt: null,
+  }
+  let sharedTags: TagRecord[] = [otherTabTag99]
+  let rejectDelete99!: (error: Error) => void
+  const delete99 = tracker.runDelete(
+    1,
+    original.workspaceId,
+    otherTabTag99,
+    () =>
+      new Promise<boolean>((_, reject) => {
+        rejectDelete99 = reject
+      }),
+  )
+
+  const h = setup(original, {
+    recoverPrunedTagIds: (tagIds) =>
+      recoverPrunedTagIds(tagIds, {
+        userId: 1,
+        workspaceId: original.workspaceId,
+        tracker,
+        isSameScope: () => true,
+        getTags: () => sharedTags,
+        fetchLiveTags: async () => [otherTabTag99],
+        setTags: (next) => {
+          sharedTags = next
+        },
+        createTag: async () => {
+          throw new Error("should reuse live tag 99 once its 409 delete rejection settles")
+        },
+      }),
+  })
+
+  h.patchEntry(h.active().key, (entry) => ({
+    form: { ...entry.form, description: "keep urgent after 409", selectedTagIds: [42] },
+  }))
+  h.replies.push(
+    Response.json(
+      { error: "One or more tag ids were not found for this workspace." },
+      { status: 400 },
+    ),
+  )
+  h.replies.push(
+    saved({
+      ...original,
+      description: "keep urgent after 409",
+      revision: 2,
+      tags: [{ id: 99, label: "urgent" }],
+    }),
+  )
+  h.close()
+  const flushPromise = h.engine.flushAllPendingSaves()
+  await new Promise((resolve) => setTimeout(resolve, 0))
+
+  // Server rejects DELETE of 99 with 409; 99 stays live and recovery remaps 42 -> 99.
+  rejectDelete99(new RequestError("Conflict", 409))
+  await assert.rejects(delete99, { status: 409 })
+
+  assert.equal(await flushPromise, true)
+  assert.equal(h.detachedSaves.size, 0)
+  assert.deepEqual(h.requests[1]?.body.item.tagIds, [99])
+  assert.deepEqual(h.cached()?.tags, [{ id: 99, label: "urgent" }])
+})
+
+test("final tag revalidation refreshes again when a second ambiguous DELETE occurs while the revalidation GET is held", async () => {
+  const tracker = createTagRecoveryTracker()
+  tracker.recordCreated(1, original.workspaceId, { id: 42, label: "tagA" })
+  const tagB: TagRecord = {
+    id: 55,
+    workspaceId: original.workspaceId,
+    label: "tagB",
+    itemCount: 1,
+    lastUsedAt: null,
+  }
+  const tagC: TagRecord = {
+    id: 66,
+    workspaceId: original.workspaceId,
+    label: "tagC",
+    itemCount: 1,
+    lastUsedAt: null,
+  }
+  let sharedTags: TagRecord[] = [tagB, tagC]
+  let fetchCount = 0
+  let releaseCreateA!: (tag: TagRecord) => void
+  let releaseSecondGet!: (tags: TagRecord[]) => void
+  const replacementA: TagRecord = {
+    id: 99,
+    workspaceId: original.workspaceId,
+    label: "tagA",
+    itemCount: 0,
+    lastUsedAt: null,
+  }
+  const h = setup(original, {
+    recoverPrunedTagIds: (tagIds) =>
+      recoverPrunedTagIds(tagIds, {
+        userId: 1,
+        workspaceId: original.workspaceId,
+        tracker,
+        isSameScope: () => true,
+        getTags: () => sharedTags,
+        fetchLiveTags: () => {
+          fetchCount += 1
+          if (fetchCount === 1) return Promise.resolve([tagB, tagC])
+          if (fetchCount === 2) {
+            return new Promise<TagRecord[]>((resolve) => {
+              releaseSecondGet = resolve
+            })
+          }
+          // Third GET reflects both committed ambiguous deletes (B and C are gone, A=99 is live).
+          return Promise.resolve([replacementA])
+        },
+        setTags: (next) => {
+          sharedTags = next
+        },
+        createTag: () =>
+          new Promise<TagRecord>((resolve) => {
+            releaseCreateA = resolve
+          }),
+      }),
+  })
+
+  h.patchEntry(h.active().key, (entry) => ({
+    form: { ...entry.form, description: "survives two ambiguous deletes", selectedTagIds: [42, 55] },
+  }))
+  h.replies.push(
+    Response.json(
+      { error: "One or more tag ids were not found for this workspace." },
+      { status: 400 },
+    ),
+  )
+  h.replies.push(
+    saved({
+      ...original,
+      description: "survives two ambiguous deletes",
+      revision: 2,
+      tags: [{ id: 99, label: "tagA" }],
+    }),
+  )
+  h.close()
+  const flushPromise = h.engine.flushAllPendingSaves()
+  await new Promise((resolve) => setTimeout(resolve, 0))
+  assert.ok(releaseCreateA)
+
+  // First ambiguous delete (unrelated tag C) triggers final revalidation GET #2.
+  await assert.rejects(
+    tracker.runDelete(1, original.workspaceId, tagC, async () => {
+      throw new DOMException("Timeout", "TimeoutError")
+    }),
+    { name: "TimeoutError" },
+  )
+  releaseCreateA(replacementA)
+  await new Promise((resolve) => setTimeout(resolve, 0))
+  assert.ok(releaseSecondGet, "first ambiguous delete should have triggered revalidation GET #2")
+
+  // While GET #2 (which still saw tag B) is held, a second ambiguous DELETE removes tag B.
+  await assert.rejects(
+    tracker.runDelete(1, original.workspaceId, tagB, async () => {
+      throw new DOMException("Timeout", "TimeoutError")
+    }),
+    { name: "TimeoutError" },
+  )
+  // Release stale GET #2 (still containing B); loop sees newer ambiguousDeleteVersion and runs GET #3.
+  releaseSecondGet([replacementA, tagB])
+
+  assert.equal(await flushPromise, true)
+  assert.equal(fetchCount, 3)
+  assert.equal(h.detachedSaves.size, 0)
+  assert.deepEqual(h.requests[1]?.body.item.tagIds, [99])
+  assert.equal(h.cached()?.description, "survives two ambiguous deletes")
+})
