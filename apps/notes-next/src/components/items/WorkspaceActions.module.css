@@ -86,8 +86,13 @@
 }
 
 @media (max-width: 600px) {
+  .actions {
+    margin-top: calc(-1 * var(--notes-sidebar-row-overlap));
+  }
+
   .actionButton {
     --g-button-height: 44px;
+    --g-button-focus-outline-offset: -2px;
   }
 
   .userMenu,
