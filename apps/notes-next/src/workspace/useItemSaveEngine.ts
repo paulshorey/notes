@@ -272,6 +272,7 @@ export function useItemSaveEngine(ctx: WorkspaceStateOutput & WorkspaceDataOutpu
     detachRemovedEntriesRef,
     saveEntry,
     flushAllPendingSaves,
+    resumeDeferredCreateLookups,
     persistOpenItems,
   }
 }

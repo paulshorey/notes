@@ -603,6 +603,10 @@ export async function recoverPrunedTagIds(
       continue
     }
     const existing = liveByNormalized.get(normalized)
+    if (!existing && sameLabelLineages.some((entry) => !entry.recoverable)) {
+      removedIds.add(id)
+      continue
+    }
     const recreated = existing ?? (await deps.createTag(lineage.label))
     if (!deps.isSameScope()) return null
     if (!recreated) continue
@@ -746,6 +750,7 @@ export async function prepareGroupActionWrites(
   deps: {
     backgroundWrites: ReadonlySet<Promise<boolean>>
     settlePendingItemWrites: () => Promise<void>
+    resumeDeferredCreateLookups?: () => void
     isSameScope: () => boolean
     getOpenItems: () => OpenItemEntry[]
     detachedSaves: ReadonlyMap<OpenItemKey, DetachedSave>
@@ -754,6 +759,9 @@ export async function prepareGroupActionWrites(
   },
   signal?: AbortSignal,
 ): Promise<void> {
+  // Recheck any deferred cleared-draft creates once per preparation attempt so
+  // a late POST that committed on the server is reconciled before preview runs.
+  deps.resumeDeferredCreateLookups?.()
   // Recheck until settled, matching flushAllPendingSaves, so edits typed and
   // closed while an earlier preparation PATCH is in flight are flushed before
   // preview runs. Untouched new drafts (itemId === null && !needsReconcile)

@@ -3270,3 +3270,180 @@ test("two merged pending tag deletes that both reject clear pending state so the
   assert.equal(h.detachedSaves.size, 0)
   assert.deepEqual(h.requests[1]?.body.item.tagIds, [99])
 })
+
+test("prepareGroupActionWrites rechecks deferred cleared-draft creates on retry and deletes a late-committed row before preview", async () => {
+  let groupDialogOpen = false
+  const h = setup(original, { isGroupDialogOpen: () => groupDialogOpen })
+
+  // Create a new draft, start saving, lose POST reply, clear the draft, and close it.
+  h.newDraft()
+  const draftUid = h.active().uid
+  h.edit("ephemeral draft")
+  h.replies.push(failed())
+  assert.equal(await h.save(), false)
+  const postSaveId = h.requests[0]!.body.saveId!
+  h.edit("")
+  // First reconciliation lookup sees no server row yet -> clears needsReconcile and sets deferredCreateLookup.
+  h.replies.push(Response.json({ items: [] }))
+  assert.equal(await h.save(), true)
+  const draftKey = h.close()
+  assert.equal(h.detachedSaves.get(draftKey)?.needsReconcile, false)
+  assert.equal(h.detachedSaves.get(draftKey)?.deferredCreateLookup, true)
+
+  // Now open the group dialog: another stored note fails on the first check while the late POST hasn't committed yet.
+  groupDialogOpen = true
+  h.editEntry("note:17", "updated stored note")
+  const prepareDeps = {
+    backgroundWrites: h.backgroundWrites,
+    settlePendingItemWrites: async () => {},
+    resumeDeferredCreateLookups: h.engine.resumeDeferredCreateLookups,
+    isSameScope: () => true,
+    getOpenItems: h.getOpenItems,
+    detachedSaves: h.detachedSaves,
+    saveEntry: h.engine.saveEntry,
+    persistOpenItems: () => {},
+  }
+  // Pass 0 of first preparation: stored note PATCH fails, deferred draft lookup finds nothing yet.
+  h.replies.push(failed())
+  h.replies.push(Response.json({ items: [] }))
+  await assert.rejects(prepareGroupActionWrites(prepareDeps), /Save the pending note changes/)
+  assert.equal(h.detachedSaves.get(draftKey)?.deferredCreateLookup, true)
+
+  // Before the user retries, the late POST commits on the server with id 88 and our saveId.
+  const lateCommitted: ItemRecord = {
+    ...original,
+    id: 88,
+    uid: draftUid,
+    description: "ephemeral draft",
+    revision: 1,
+    lastSaveId: postSaveId,
+  }
+  // Retry preparation: stored note PATCH succeeds, resumed deferred lookup finds id 88 and DELETEs it!
+  h.replies.push(saved(revision("updated stored note", 2)))
+  h.replies.push(Response.json({ items: [lateCommitted] }))
+  h.replies.push(Response.json({ deleted: true }, { status: 200 }))
+  await prepareGroupActionWrites(prepareDeps)
+
+  assert.equal(h.detachedSaves.size, 0, "cleared draft must be reconciled and deleted before preview")
+  const deleteRequest = h.requests.find((req) => req.method === "DELETE")
+  assert.ok(deleteRequest, "retry preparation must DELETE the late-committed cleared draft")
+  assert.equal(deleteRequest?.body.itemId, 88)
+  groupDialogOpen = false
+})
+
+test("a lost tag-delete reply on a separate same-label lineage prevents recreating the deleted label on a closed note", async () => {
+  const tracker = createTagRecoveryTracker()
+  // Pruned tag 42 ("urgent") on closed card A, and a separate later creation 99 ("urgent") on card B (never linked).
+  tracker.recordCreated(1, original.workspaceId, { id: 42, label: "urgent" })
+  tracker.recordCreated(1, original.workspaceId, { id: 99, label: "urgent" })
+
+  // User deletes 99, server commits, and reply times out (ambiguous failure clears recoverable on 99).
+  await assert.rejects(
+    tracker.runDelete(1, original.workspaceId, { id: 99, label: "urgent" }, async () => {
+      throw new DOMException("The operation was aborted due to timeout", "TimeoutError")
+    }),
+    { name: "TimeoutError" },
+  )
+
+  let createTagCalls = 0
+  const h = setup(original, {
+    recoverPrunedTagIds: (tagIds) =>
+      recoverPrunedTagIds(tagIds, {
+        userId: 1,
+        workspaceId: original.workspaceId,
+        tracker,
+        isSameScope: () => true,
+        getTags: () => [],
+        // Both 42 and 99 are absent on the server because 99's DELETE committed.
+        fetchLiveTags: async () => [],
+        setTags: () => {},
+        createTag: async (label) => {
+          createTagCalls += 1
+          return {
+            id: 105,
+            workspaceId: original.workspaceId,
+            label,
+            itemCount: 0,
+            lastUsedAt: null,
+          }
+        },
+      }),
+  })
+
+  h.patchEntry(h.active().key, (entry) => ({
+    form: { ...entry.form, description: "saved without resurrecting urgent", selectedTagIds: [42] },
+  }))
+  h.replies.push(
+    Response.json(
+      { error: "One or more tag ids were not found for this workspace." },
+      { status: 400 },
+    ),
+  )
+  h.replies.push(
+    saved({
+      ...original,
+      description: "saved without resurrecting urgent",
+      revision: 2,
+      tags: [],
+    }),
+  )
+  h.close()
+  assert.equal(await h.engine.flushAllPendingSaves(), true)
+  assert.equal(createTagCalls, 0, "separate same-label lineage with lost DELETE must block recreation")
+  assert.equal(h.detachedSaves.size, 0)
+  assert.equal(h.cached()?.description, "saved without resurrecting urgent")
+  assert.deepEqual(h.cached()?.tags, [])
+})
+
+test("a slow recovery tag lookup preserves a completed local tag rename in the shared picker", async () => {
+  const tracker = createTagRecoveryTracker()
+  tracker.recordCreated(1, original.workspaceId, { id: 42, label: "pruned" })
+  const urgentBefore: TagRecord = {
+    id: 70,
+    workspaceId: original.workspaceId,
+    label: "urgent",
+    itemCount: 1,
+    lastUsedAt: null,
+  }
+  let sharedTags: TagRecord[] = [urgentBefore]
+  let releaseLookup!: (tags: TagRecord[]) => void
+
+  const recoveryPromise = recoverPrunedTagIds([42], {
+    userId: 1,
+    workspaceId: original.workspaceId,
+    tracker,
+    isSameScope: () => true,
+    getTags: () => sharedTags,
+    fetchLiveTags: () =>
+      new Promise<TagRecord[]>((resolve) => {
+        releaseLookup = resolve
+      }),
+    setTags: (next) => {
+      sharedTags = next
+    },
+    createTag: async (label) => ({
+      id: 99,
+      workspaceId: original.workspaceId,
+      label,
+      itemCount: 0,
+      lastUsedAt: null,
+    }),
+  })
+
+  await new Promise((resolve) => setTimeout(resolve, 0))
+  assert.ok(releaseLookup)
+
+  // While lookup is in flight, tag 70 is renamed from "urgent" to "today" in the shared tag store.
+  const renamedToday: TagRecord = { ...urgentBefore, label: "today" }
+  sharedTags = [renamedToday]
+  tracker.recordRenamed(renamedToday)
+
+  // Older lookup arrives with stale label "urgent" for id 70.
+  releaseLookup([urgentBefore])
+  await recoveryPromise
+  assert.equal(
+    sharedTags.find((tag) => tag.id === 70)?.label,
+    "today",
+    "slow tag lookup must not roll back a completed local rename",
+  )
+})

@@ -21,17 +21,27 @@ export function mergeStartupItems(before: ItemRecord[], live: ItemRecord[], fres
 }
 
 export function mergeStartupTags(before: TagRecord[], live: TagRecord[], fresh: TagRecord[]) {
-  const originalIds = new Set(before.map((tag) => tag.id))
+  const originalById = new Map(before.map((tag) => [tag.id, tag]))
   const currentIds = new Set(live.map((tag) => tag.id))
   const merged = new Map(fresh.map((tag) => [tag.id, tag]))
   for (const tag of live) {
+    const original = originalById.get(tag.id)
+    const server = merged.get(tag.id)
     // Preserve tags created locally after the refresh request began.
-    if (!originalIds.has(tag.id) && !merged.has(tag.id)) {
+    if (!original && !server) {
       merged.set(tag.id, tag)
+    } else if (
+      original &&
+      server &&
+      tag.label !== original.label &&
+      server.label === original.label
+    ) {
+      // Preserve a completed local rename when a slower GET returns the older label.
+      merged.set(tag.id, { ...server, label: tag.label })
     }
   }
   // Keep tags explicitly deleted locally after the refresh request began removed.
-  for (const id of originalIds) if (!currentIds.has(id)) merged.delete(id)
+  for (const id of originalById.keys()) if (!currentIds.has(id)) merged.delete(id)
   return [...merged.values()].sort((a, b) =>
     a.label.localeCompare(b.label, undefined, { sensitivity: "base" }),
   )

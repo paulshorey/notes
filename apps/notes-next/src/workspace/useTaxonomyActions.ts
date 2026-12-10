@@ -127,6 +127,7 @@ export function useTaxonomyActions(
     refreshResults,
     rehydrateOpenItems,
     remapEntriesAfterCategoryChange,
+    resumeDeferredCreateLookups,
     saveEntry,
     scheduleTaxonomyRefresh,
     saveInFlightRef,
@@ -906,6 +907,7 @@ export function useTaxonomyActions(
         {
           backgroundWrites: backgroundWritesRef.current,
           settlePendingItemWrites,
+          resumeDeferredCreateLookups,
           isSameScope: () =>
             userRef.current?.id === userId && activeWorkspaceIdRef.current === workspaceId,
           getOpenItems: () => useItemsAppStore.getState().openItems,
@@ -921,6 +923,7 @@ export function useTaxonomyActions(
       backgroundWritesRef,
       detachedSavesRef,
       persistOpenItemsRef,
+      resumeDeferredCreateLookups,
       saveEntry,
       settlePendingItemWrites,
       taxonomyRefreshTimeoutRef,
