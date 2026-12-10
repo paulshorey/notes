@@ -1,6 +1,7 @@
 import assert from "node:assert/strict"
 import test from "node:test"
 import type { ItemRecord } from "@lib/db-items"
+import { NO_FILING } from "../src/lib/itemFiling"
 import { mergeStartupItems, refreshOpenEntries } from "../src/lib/startupItems"
 import {
   closeEntry,
@@ -62,4 +63,29 @@ test("late startup keeps a local save, keystrokes, in-flight write, closed item 
   assert.equal(entry(4), undefined)
   assert.equal(entry(5), undefined)
   assert.equal(ring.activeKey, live.activeKey)
+})
+
+test("fresh startup repairs stale vocabulary in a draft restored from cache", () => {
+  const state = openNewDraft(createEmptyOpenItemsState(), {
+    categoryId: 10,
+    subcategoryId: 11,
+    categoryLabel: "deleted",
+    tagIds: [13, 14],
+    statusId: 15,
+  }).state
+  const entry = state.openItems[0]!
+  const live = patchEntry(state, entry.key, { form: { ...entry.form, description: "my draft" } })
+  const refreshed = refreshOpenEntries(live, live, [], new Map(), {
+    existingFiling: () => NO_FILING,
+    tagExists: (id) => id === 14,
+    statusExists: () => false,
+    filingLabel: () => "",
+  }).openItems[0]!
+
+  assert.equal(refreshed.form.description, "my draft")
+  assert.equal(refreshed.form.selectedCategoryId, null)
+  assert.equal(refreshed.form.selectedSubcategoryId, null)
+  assert.equal(refreshed.form.selectedStatusId, null)
+  assert.deepEqual(refreshed.form.selectedTagIds, [14])
+  assert.equal(refreshed.categoryInputValue, "")
 })

@@ -38,6 +38,8 @@ export interface OpenItemEntry {
   /** The revision acknowledged by this draft. Absent in older snapshots. */
   baseRevision?: number | null
   needsReconcile?: boolean
+  /** An absent unconfirmed create can be checked again on visibility or reload. */
+  deferredCreateLookup?: boolean
   conflict?: ItemRecord | null
   baseTimeModified: string | null
   /** Live in-memory draft. */

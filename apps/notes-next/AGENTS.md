@@ -192,6 +192,10 @@ between views, so the session, the open-item ring, and pending saves carry acros
     follow-up write. An unresolved conflict pauses saving for that item. The active
     editor offers a field comparison, adopting the stored version, or applying the
     local edits against the displayed revision.
+  - Clearing an unconfirmed create looks up its uid. A recognized revision can be
+    deleted against that exact revision. An absent row leaves the tab's pending
+    create evidence available for another check on reload or when the tab becomes
+    visible.
   - An update answered `404` means the item was deleted somewhere else. What the user
     is writing is kept: the item is created again under the entry's uid.
   - An entry opened from a stored item starts clean (`savedSignature` is set from the

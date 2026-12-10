@@ -20,7 +20,7 @@ import {
   applyItemGroupResultToCategories,
   refileAfterGroupResult,
 } from "@/lib/itemGroupActions"
-import { useCallback, useRef } from "react"
+import { useCallback, useMemo, useRef } from "react"
 import { RequestError, getErrorMessage, readJson } from "@/lib/api"
 import { normalizeLabel } from "@/lib/strings"
 import { type TextCaptureFormState } from "@/types/items"
@@ -75,8 +75,8 @@ export function useTaxonomyActions(
     OpenItemEntriesOutput &
     ItemListsOutput,
 ) {
+  const timeSaveAttempts = useMemo(createSaveAttempts, [])
   // The last list write for each item, so the next one for that item waits its turn.
-  const timeSaveAttempts = useRef(createSaveAttempts())
   const listWritesByItemRef = useRef(new Map<number, Promise<void>>())
   const latestCleanupRefreshRef = useRef(0)
   const categoryCreatesRef = useRef(new Map<string, Promise<CategoryRecord | null>>())
@@ -1098,6 +1098,8 @@ export function useTaxonomyActions(
       if (current && !Object.keys(change).length) return current
       if (current && ("timeStart" in change || "timeEnd" in change))
         Object.assign(change, { timeStart: values.timeStart, timeEnd: values.timeEnd })
+      if (current && ("categoryId" in change || "subcategoryId" in change))
+        Object.assign(change, { categoryId, subcategoryId: itemFields.subcategoryId })
       const operation = {
         ...(current
           ? {
@@ -1109,7 +1111,7 @@ export function useTaxonomyActions(
         item: { workspaceId, ...change },
       }
       const journalKey = `notes-time-save:${userId}:${workspaceId}:${values.uid}`
-      const saveId = timeSaveAttempts.current.begin(
+      const saveId = timeSaveAttempts.begin(
         journalKey,
         current ? "PATCH" : "POST",
         operation,
@@ -1131,13 +1133,13 @@ export function useTaxonomyActions(
         response.status === 200 &&
         differingItemFields(itemFields, data.item).length
       ) {
-        if (!timeSaveAttempts.current.owns(journalKey, data.item.lastSaveId))
+        if (!timeSaveAttempts.owns(journalKey, data.item.lastSaveId))
           throw new Error(
             "This time block has a newer saved version. Open it to compare before saving.",
           )
         return send(data.item)
       }
-      timeSaveAttempts.current.clear(journalKey)
+      timeSaveAttempts.clear(journalKey)
       mergeSavedItem(userId, data.item)
       // An open entry edited since it was read keeps those edits and takes the block
       // and the filing this write stored, with the stored item as its new baseline.

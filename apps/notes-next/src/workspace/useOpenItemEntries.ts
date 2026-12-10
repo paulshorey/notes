@@ -156,6 +156,7 @@ export function useOpenItemEntries(ctx: WorkspaceStateOutput & ItemSaveEngineOut
         ? reconcileOpenItems(usable, (itemId) => itemsById.get(itemId), {
             provisional,
             existingFiling: (filing) => existingFiling(categoryList, filing),
+            filingLabel: (filing) => filingLabel(categoryList, filing),
             statusExists: (statusId) => statusIds.has(statusId),
             tagExists: (tagId) => tagIds.has(tagId),
           })

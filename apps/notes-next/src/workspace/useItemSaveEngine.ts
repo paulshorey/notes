@@ -57,6 +57,7 @@ export function useItemSaveEngine(ctx: WorkspaceStateOutput & WorkspaceDataOutpu
     acceptStoredItem,
     syncSaveStatuses,
     flushOnExit,
+    resumeDeferredCreateLookups,
   } = useMemo(
     () =>
       createSaveEngine({
@@ -162,6 +163,7 @@ export function useItemSaveEngine(ctx: WorkspaceStateOutput & WorkspaceDataOutpu
         return
       }
       exitKeepaliveKeysRef.current.clear()
+      resumeDeferredCreateLookups()
     }
 
     window.addEventListener("pagehide", flushOnExit)
@@ -170,7 +172,7 @@ export function useItemSaveEngine(ctx: WorkspaceStateOutput & WorkspaceDataOutpu
       window.removeEventListener("pagehide", flushOnExit)
       document.removeEventListener("visibilitychange", handleVisibilityChange)
     }
-  }, [exitKeepaliveKeysRef, flushOnExit, user])
+  }, [exitKeepaliveKeysRef, flushOnExit, resumeDeferredCreateLookups, user])
 
   // Persist the ring so a reload keeps the open notes and their unsaved text.
   // Debounced: this must never run on a keystroke, since JSON.stringify plus a

@@ -176,7 +176,7 @@ export const toSnapshot = (
     itemId: entry.itemId,
     uid: entry.uid,
     baseRevision: entry.baseRevision,
-    needsReconcile: entry.needsReconcile,
+    needsReconcile: entry.needsReconcile || entry.deferredCreateLookup,
     conflict: entry.conflict,
     baseTimeModified: entry.baseTimeModified,
     form: entry.form,
@@ -407,6 +407,51 @@ export interface ReconcileResult {
   orphanedDraftCount: number
 }
 
+export interface OpenEntryTaxonomy {
+  existingFiling?: (filing: ItemFiling) => ItemFiling
+  statusExists?: (statusId: number) => boolean
+  tagExists?: (tagId: number) => boolean
+  filingLabel?: (filing: ItemFiling) => string
+}
+
+/** Drop unavailable vocabulary choices without making a clean draft dirty. */
+export function repairOpenEntryTaxonomy(entry: OpenItemEntry, taxonomy: OpenEntryTaxonomy) {
+  if (entry.conflict || entry.needsReconcile) return entry
+  const current = {
+    categoryId: entry.form.selectedCategoryId,
+    subcategoryId: entry.form.selectedSubcategoryId,
+  }
+  const filing = taxonomy.existingFiling?.(current) ?? current
+  const statusId = entry.form.selectedStatusId
+  const validStatusId =
+    statusId !== null && taxonomy.statusExists?.(statusId) === false ? null : statusId
+  const validTagIds = entry.form.selectedTagIds.filter((id) => taxonomy.tagExists?.(id) !== false)
+  const filingChanged =
+    filing.categoryId !== current.categoryId || filing.subcategoryId !== current.subcategoryId
+  if (
+    !filingChanged &&
+    validStatusId === statusId &&
+    validTagIds.length === entry.form.selectedTagIds.length
+  )
+    return entry
+
+  const form = {
+    ...entry.form,
+    selectedCategoryId: filing.categoryId,
+    selectedSubcategoryId: filing.subcategoryId,
+    selectedStatusId: validStatusId,
+    selectedTagIds: validTagIds,
+  }
+  const wasDirty = serializeItemDraft(entry.itemId, entry.form) !== entry.savedSignature
+  return {
+    ...entry,
+    form,
+    savedSignature: wasDirty ? entry.savedSignature : serializeItemDraft(entry.itemId, form),
+    categoryInputValue:
+      filingChanged && taxonomy.filingLabel ? taxonomy.filingLabel(filing) : entry.categoryInputValue,
+  }
+}
+
 /**
  * Rebuild ring state from a snapshot against the notes that actually exist.
  *
@@ -422,19 +467,9 @@ export interface ReconcileResult {
 export const reconcileOpenItems = (
   snapshot: OpenItemsSnapshot,
   lookupItem: (itemId: number) => ItemRecord | undefined,
-  options: {
-    provisional?: boolean
-    now?: number
-    /** The part of a category and subcategory selection that still exists. */
-    existingFiling?: (filing: ItemFiling) => ItemFiling
-    statusExists?: (statusId: number) => boolean
-    tagExists?: (tagId: number) => boolean
-  } = {},
+  options: OpenEntryTaxonomy & { provisional?: boolean; now?: number } = {},
 ): ReconcileResult => {
   const now = options.now ?? Date.now()
-  const existingFiling = options.existingFiling ?? ((filing: ItemFiling) => filing)
-  const statusExists = options.statusExists ?? (() => true)
-  const tagExists = options.tagExists ?? (() => true)
 
   const entries: OpenItemEntry[] = []
   let orphanedDraftCount = 0
@@ -542,42 +577,9 @@ export const reconcileOpenItems = (
 
   // Repair references to categories and tags that no longer exist. Same rule:
   // this is not a user edit, so the signature moves with the form.
-  const repaired = entries.map((entry) => {
-    if (options.provisional || entry.conflict || entry.needsReconcile) return entry
-    const filing = existingFiling({
-      categoryId: entry.form.selectedCategoryId,
-      subcategoryId: entry.form.selectedSubcategoryId,
-    })
-    const validStatusId =
-      entry.form.selectedStatusId === null || statusExists(entry.form.selectedStatusId)
-        ? entry.form.selectedStatusId
-        : null
-    const validTagIds = entry.form.selectedTagIds.filter(tagExists)
-
-    if (
-      filing.categoryId === entry.form.selectedCategoryId &&
-      filing.subcategoryId === entry.form.selectedSubcategoryId &&
-      validStatusId === entry.form.selectedStatusId &&
-      validTagIds.length === entry.form.selectedTagIds.length
-    ) {
-      return entry
-    }
-
-    const form: TextCaptureFormState = {
-      ...entry.form,
-      selectedCategoryId: filing.categoryId,
-      selectedSubcategoryId: filing.subcategoryId,
-      selectedStatusId: validStatusId,
-      selectedTagIds: validTagIds,
-    }
-    const wasDirty = serializeItemDraft(entry.itemId, entry.form) !== entry.savedSignature
-
-    return {
-      ...entry,
-      form,
-      savedSignature: wasDirty ? entry.savedSignature : serializeItemDraft(entry.itemId, form),
-    }
-  })
+  const repaired = options.provisional
+    ? entries
+    : entries.map((entry) => repairOpenEntryTaxonomy(entry, options))
 
   const keys = new Set(repaired.map((entry) => entry.key))
   const activeKey =

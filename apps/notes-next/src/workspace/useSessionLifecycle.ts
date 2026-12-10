@@ -1,6 +1,7 @@
 "use client"
 
 import { mergeStartupItems, refreshOpenEntries } from "@/lib/startupItems"
+import { existingFiling, filingLabel } from "@/lib/itemFiling"
 import { readItemsUrlSelection } from "@/lib/itemsUrlSelection"
 import { type BootstrapResponse, type SessionResponse } from "@lib/db-items"
 import { useEffect } from "react"
@@ -167,7 +168,14 @@ export function useSessionLifecycle(
 
       if (!applyUser) {
         const live = useItemsAppStore.getState()
-        const ring = refreshOpenEntries(initialRing, live, loadedItems, saveInFlightRef.current)
+        const statusIds = new Set(loadedStatuses.map((status) => status.id))
+        const tagIds = new Set(loadedTags.map((tag) => tag.id))
+        const ring = refreshOpenEntries(initialRing, live, loadedItems, saveInFlightRef.current, {
+          existingFiling: (filing) => existingFiling(loadedCategories, filing),
+          filingLabel: (filing) => filingLabel(loadedCategories, filing),
+          statusExists: (id) => statusIds.has(id),
+          tagExists: (id) => tagIds.has(id),
+        })
         if (ring !== live) live.replaceOpenItems(ring)
       }
       setItems(loadedItems)

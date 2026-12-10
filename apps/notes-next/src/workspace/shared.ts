@@ -59,4 +59,5 @@ export const EMPTY_ITEM_FORM: TextCaptureFormState = createDefaultTextCaptureFor
 export const EMPTY_PENDING_TAG_LABELS: string[] = []
 
 export const isEntryDirty = (entry: OpenItemEntry) =>
-  Boolean(entry.needsReconcile || entry.conflict) || entrySignature(entry) !== entry.savedSignature
+  Boolean(entry.needsReconcile || entry.deferredCreateLookup || entry.conflict) ||
+  entrySignature(entry) !== entry.savedSignature

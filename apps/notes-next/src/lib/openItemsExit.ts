@@ -13,6 +13,7 @@ export type DetachedSaveSnapshot = Pick<
   | "savedSignature"
   | "baseRevision"
   | "needsReconcile"
+  | "deferredCreateLookup"
   | "conflict"
   | "baseTimeModified"
   | "view"
@@ -29,6 +30,7 @@ export type ExitFlushItem = Pick<
   | "form"
   | "baseRevision"
   | "savedSignature"
+  | "needsReconcile"
   | "conflict"
   | "baseTimeModified"
 >
@@ -88,6 +90,7 @@ export const stateWithDetachedSaves = (
       form: save.form,
       view: save.view,
       needsReconcile: save.needsReconcile,
+      deferredCreateLookup: save.deferredCreateLookup,
       saveStatus: "idle",
       editorSessionId: 0,
       categoryInputValue: "",
@@ -122,6 +125,7 @@ export const collectExitFlushItems = (
       uid: entry.uid,
       form: entry.form,
       baseRevision: entry.baseRevision,
+      needsReconcile: entry.needsReconcile,
       conflict: entry.conflict,
       baseTimeModified: entry.baseTimeModified,
     })
@@ -136,6 +140,7 @@ export const collectExitFlushItems = (
       uid: save.uid,
       form: save.form,
       baseRevision: save.baseRevision,
+      needsReconcile: save.needsReconcile,
       conflict: save.conflict,
       baseTimeModified: save.baseTimeModified,
     })

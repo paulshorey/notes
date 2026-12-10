@@ -1,7 +1,7 @@
 import { newPublicUid } from "@/lib/publicUid"
 
 // sessionStorage survives a reload, while independently opened tabs have separate journals.
-// Only the newest request body is needed to replay an identical transport retry.
+// Identical retries reuse an ID. Changed requests get their own ID.
 type Attempts = { ids: string[]; request: string; fields: string[] }
 
 export function createSaveAttempts(storage?: Pick<Storage, "getItem" | "setItem" | "removeItem">) {
@@ -46,16 +46,8 @@ export function createSaveAttempts(storage?: Pick<Storage, "getItem" | "setItem"
       }
       return id
     },
-    pendingCreate(key: string, workspaceId: number, uid: string): { item: object } | undefined {
-      const entry = read(key)
-      if (!entry) return
-      try {
-        const [method, body] = JSON.parse(entry.request)
-        if (method === "POST" && body?.item?.uid === uid && body.item.workspaceId === workspaceId)
-          return body
-      } catch {
-        // A malformed journal never supplies a write.
-      }
+    hasCreate(key: string) {
+      return read(key)?.request.startsWith('["POST",') ?? false
     },
     fields(key: string) {
       return read(key)?.fields ?? []

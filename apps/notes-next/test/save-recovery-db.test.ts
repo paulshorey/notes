@@ -57,7 +57,9 @@ describe("recovering editor saves through the item routes", { skip: !testUrl }, 
       body: Record<string, unknown>
     }[] = []
     let lastHide: Promise<Response> | undefined
-    let beforePatch: (() => Promise<void>) | undefined
+    let holdNextKeepalive = false
+    let heldKeepalive: (() => Promise<Response>) | undefined
+    let beforeWrite: { method: "PATCH" | "DELETE"; run: () => Promise<void> } | undefined
     const exitKeys = new Set<string>()
     const engine = () =>
       createSaveEngine({
@@ -65,16 +67,23 @@ describe("recovering editor saves through the item routes", { skip: !testUrl }, 
           const request = new Request(new URL(String(url), "http://localhost"), init)
           const method = request.method as keyof typeof routes
           const body = init?.body ? JSON.parse(String(init.body)) : {}
-          if (!init?.keepalive && method === "PATCH" && beforePatch) {
-            const run = beforePatch
-            beforePatch = undefined
+          if (!init?.keepalive && method === beforeWrite?.method) {
+            const { run } = beforeWrite
+            beforeWrite = undefined
             await run()
           }
-          const result = routes[method](request).then(async (response) => {
+          const dispatch = () => routes[method](request).then(async (response) => {
             const data = await response.clone().json()
             requests.push({ method, status: response.status, item: data.item, body })
             return response
           })
+          if (init?.keepalive && holdNextKeepalive) {
+            holdNextKeepalive = false
+            heldKeepalive = dispatch
+            lastHide = Promise.resolve(Response.json({ error: "Held by test" }, { status: 503 }))
+            return lastHide
+          }
+          const result = dispatch()
           if (init?.keepalive) lastHide = result
           return result
         },
@@ -118,6 +127,12 @@ describe("recovering editor saves through the item routes", { skip: !testUrl }, 
       resolve: () => saver.keepEntryOverStoredItem(active().conflict!),
       acceptStored: () => saver.acceptStoredItem(active().conflict!),
       save: () => saver.saveEntry(active().key, "autosave"),
+      flush: () => saver.flushAllPendingSaves(),
+      resume: () => saver.resumeDeferredCreateLookups(),
+      holdNextHide: () => {
+        holdNextKeepalive = true
+      },
+      releaseHide: () => heldKeepalive!(),
       hide: async () => {
         exitKeys.clear()
         saver.flushOnExit()
@@ -130,8 +145,8 @@ describe("recovering editor saves through the item routes", { skip: !testUrl }, 
         saver = engine()
         exitKeys.clear()
       },
-      interceptPatch(run: () => Promise<void>) {
-        beforePatch = run
+      interceptWrite(method: "PATCH" | "DELETE", run: () => Promise<void>) {
+        beforeWrite = { method, run }
       },
       async external(fields: Record<string, unknown>) {
         const [item] = await stored()
@@ -215,9 +230,53 @@ describe("recovering editor saves through the item routes", { skip: !testUrl }, 
     h.edit("")
     assert.equal(await h.save(), true)
     assert.equal(h.active().form.description, "")
-    assert.equal(await h.save(), true)
+    assert.deepEqual(h.requests.map((request) => request.method), ["POST", "GET", "DELETE"])
     assert.deepEqual(await h.stored(), [])
   })
+  test("a cleared draft whose hidden create never arrives makes no writes or repeated reads", async () => {
+    const h = await setup()
+    h.edit("erased")
+    h.holdNextHide()
+    await h.hide()
+    h.edit("")
+
+    assert.equal(await h.save(), true)
+    assert.equal(h.active().deferredCreateLookup, true)
+    assert.equal(await h.flush(), true)
+    assert.deepEqual(h.requests.map((request) => request.method), ["GET"])
+    assert.deepEqual(await h.stored(), [])
+  })
+  test("a newer revision between a cleared draft's lookup and guarded delete survives", async () => {
+    const h = await setup()
+    h.edit("erased")
+    await h.hide()
+    h.edit("")
+    h.interceptWrite("DELETE", () => h.external({ description: "newer" }))
+
+    assert.equal(await h.save(), false)
+    assert.equal(h.active().conflict?.description, "newer")
+    assert.equal(h.requests[2]?.status, 409)
+    assert.equal((await h.stored())[0]?.description, "newer")
+  })
+  for (const reload of [false, true]) {
+    test(`a hidden create that arrives late is checked on ${reload ? "reload" : "visibility"}`, async () => {
+      const h = await setup()
+      h.edit("erased")
+      h.holdNextHide()
+      await h.hide()
+      h.edit("")
+      assert.equal(await h.save(), true)
+      assert.equal((await h.releaseHide()).status, 201)
+      if (reload) await h.reload()
+      else h.resume()
+      assert.equal(await h.save(), true)
+      assert.deepEqual(
+        h.requests.map((request) => request.method),
+        ["GET", "POST", "GET", "DELETE"],
+      )
+      assert.deepEqual(await h.stored(), [])
+    })
+  }
   for (const deleteItem of [false, true]) {
     test(`a cleared draft with an unfamiliar revision can ${deleteItem ? "explicitly delete it" : "adopt it without a write"}`, async () => {
       const h = await setup()
@@ -231,7 +290,7 @@ describe("recovering editor saves through the item routes", { skip: !testUrl }, 
       assert.equal(h.active().itemId, null)
       const conflict = h.active().conflict!
       assert.equal(conflict.description, "changed elsewhere")
-      assert.deepEqual(h.requests.map((request) => request.method), ["POST", "POST"])
+      assert.deepEqual(h.requests.map((request) => request.method), ["POST", "GET"])
 
       if (deleteItem) {
         assert.equal(await h.resolve(), true)
@@ -246,6 +305,24 @@ describe("recovering editor saves through the item routes", { skip: !testUrl }, 
       }
     })
   }
+  test("undo advances the unchanged revision before a delayed update can overwrite it", async () => {
+    const h = await setup()
+    h.edit("baseline")
+    assert.equal(await h.save(), true)
+    const due = "2026-12-18T14:22:33.456Z"
+    await h.external({ timeDue: due })
+    // Open the saved revision, then hold the undoable write before it reaches the DB.
+    await h.reload()
+    h.edit("undo this")
+    h.holdNextHide()
+    await h.hide()
+    h.edit("baseline")
+    assert.equal(await h.save(), true)
+    assert.equal((await h.releaseHide()).status, 409)
+    const [record] = await h.stored()
+    assert.equal(record?.description, "baseline")
+    assert.equal(record?.timeDue, due)
+  })
   for (const timing of ["before lookup", "before retry"] as const) {
     test(`a genuine edit ${timing} protects a deliberate return to the same text`, async () => {
       const h = await setup()
@@ -258,7 +335,7 @@ describe("recovering editor saves through the item routes", { skip: !testUrl }, 
         await h.external({ description: "first" })
       }
       if (timing === "before lookup") await restore()
-      else h.interceptPatch(restore)
+      else h.interceptWrite("PATCH", restore)
       assert.equal(await h.save(), false)
       assert.equal(h.active().conflict?.description, "first")
       assert.equal(h.active().form.description, "latest")

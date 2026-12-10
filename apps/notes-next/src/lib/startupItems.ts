@@ -1,6 +1,7 @@
 import type { ItemRecord } from "@lib/db-items"
 import { itemFilingLabel } from "@/lib/itemFiling"
 import { acknowledgedForm, serializeItemDraft } from "@/lib/itemDraft"
+import { repairOpenEntryTaxonomy, type OpenEntryTaxonomy } from "@/lib/openItemsStorage"
 import { closeEntry, type OpenItemsState } from "@/stores/openItems"
 import { isEntryDirty } from "@/workspace/shared"
 
@@ -23,6 +24,7 @@ export function refreshOpenEntries(
   live: OpenItemsState,
   items: ItemRecord[],
   inFlight: ReadonlyMap<string, unknown>,
+  taxonomy: OpenEntryTaxonomy = {},
 ) {
   let state = live
   const original = new Map(before.openItems.map((entry) => [entry.uid, entry]))
@@ -31,32 +33,35 @@ export function refreshOpenEntries(
     const start = original.get(entry.uid)
     if (
       !start ||
-      entry.itemId === null ||
       start.form !== entry.form ||
       start.baseRevision !== entry.baseRevision ||
-      isEntryDirty(entry) ||
       inFlight.has(entry.key)
     )
       continue
-    const record = records.get(entry.itemId)
-    if (!record) {
-      state = closeEntry(state, entry.key).state
-    } else if (entry.baseRevision == null || record.revision > entry.baseRevision) {
-      const form = acknowledgedForm(record, entry.form)
+    let next = entry
+    if (entry.itemId !== null && !isEntryDirty(entry)) {
+      const record = records.get(entry.itemId)
+      if (!record) {
+        state = closeEntry(state, entry.key).state
+        continue
+      }
+      if (entry.baseRevision == null || record.revision > entry.baseRevision) {
+        const form = acknowledgedForm(record, entry.form)
+        next = {
+          ...entry,
+          form,
+          baseRevision: record.revision,
+          baseTimeModified: record.timeModified,
+          savedSignature: serializeItemDraft(record.id, form),
+          categoryInputValue: itemFilingLabel(record),
+        }
+      }
+    }
+    next = repairOpenEntryTaxonomy(next, taxonomy)
+    if (next !== entry) {
       state = {
         ...state,
-        openItems: state.openItems.map((open) =>
-          open.key === entry.key
-            ? {
-                ...open,
-                form,
-                baseRevision: record.revision,
-                baseTimeModified: record.timeModified,
-                savedSignature: serializeItemDraft(record.id, form),
-                categoryInputValue: itemFilingLabel(record),
-              }
-            : open,
-        ),
+        openItems: state.openItems.map((open) => (open.key === entry.key ? next : open)),
       }
     }
   }

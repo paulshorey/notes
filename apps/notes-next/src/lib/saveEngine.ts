@@ -1,6 +1,7 @@
 import type { ItemRecord } from "@lib/db-items"
 import { draftHoldsContent } from "@/capabilities/draftParts"
 import { getErrorMessage, readJson } from "@/lib/api"
+import { itemFilingLabel } from "@/lib/itemFiling"
 import {
   acknowledgedForm,
   differingItemFields,
@@ -49,6 +50,15 @@ interface SaveDependencies {
 }
 
 const ITEM_SAVE_TIMEOUT_MS = 30_000
+
+function filingFromSavedItem(item: ItemRecord, form: OpenItemEntry["form"]) {
+  if (
+    form.selectedCategoryId === (item.category?.id ?? null) &&
+    form.selectedSubcategoryId === (item.subcategory?.id ?? null)
+  ) {
+    return { categoryInputValue: itemFilingLabel(item) }
+  }
+}
 
 function settledSaveStatus(entry: OpenItemEntry) {
   if (entry.itemId === null && !canSaveEntry(entry)) return "idle"
@@ -103,7 +113,12 @@ export function createSaveEngine({
     for (const entry of removed) {
       // An earlier request may still replace what currently looks clean, or create
       // the item after the user has cleared the draft.
-      if (!saveInFlight.has(entry.key) && !(isEntryDirty(entry) && canSaveEntry(entry))) continue
+      if (
+        !entry.deferredCreateLookup &&
+        !saveInFlight.has(entry.key) &&
+        !(isEntryDirty(entry) && canSaveEntry(entry))
+      )
+        continue
       captured = true
 
       detachedSaves.set(entry.key, {
@@ -112,12 +127,13 @@ export function createSaveEngine({
         savedSignature: entry.savedSignature,
         baseRevision: entry.baseRevision,
         needsReconcile: entry.needsReconcile,
+        deferredCreateLookup: entry.deferredCreateLookup,
         conflict: entry.conflict,
         baseTimeModified: entry.baseTimeModified,
         view: entry.view,
         uid: entry.uid,
       })
-      void saveEntry(entry.key, "detached")
+      if (!entry.deferredCreateLookup) void saveEntry(entry.key, "detached")
     }
     if (captured) {
       persistOpenItems()
@@ -170,6 +186,7 @@ export function createSaveEngine({
     const itemId = source.itemId
     const draftSignature = serializeItemDraft(itemId, formSnapshot)
     const action = entrySaveAction({ view: source.view, form: formSnapshot, itemId })
+    if (source.deferredCreateLookup && action === null) return true
     if (
       (!source.needsReconcile && draftSignature === source.savedSignature) ||
       (action === null && !source.needsReconcile)
@@ -196,10 +213,10 @@ export function createSaveEngine({
     const currentScope = () => getUser()?.id === currentUser.id && getWorkspaceId() === workspaceId
     const currentSource = () =>
       getOpenItems().find((entry) => entry.uid === uid) ?? detachedSaves.get(key)
-    function updateSources(patch: Partial<DetachedSave>) {
+    function updateSources(patch: Partial<DetachedSave>, openPatch?: Partial<OpenItemEntry>) {
       if (!currentScope()) return
       const live = getOpenItems().find((entry) => entry.uid === uid)
-      if (live) patchEntry(live.key, patch)
+      if (live) patchEntry(live.key, { ...patch, ...openPatch })
       for (const [pendingKey, record] of detachedSaves) {
         if (record.uid === uid) detachedSaves.set(pendingKey, { ...record, ...patch })
       }
@@ -212,7 +229,7 @@ export function createSaveEngine({
       const send = (method: "POST" | "PATCH" | "DELETE", body: object) => {
         if (!currentScope()) throw new Error("The active workspace changed during the save.")
         const saveId = method === "DELETE" ? undefined : attempts.begin(journalKey, method, body)
-        updateSources({ needsReconcile: true })
+        updateSources({ needsReconcile: true, deferredCreateLookup: false })
         persistOpenItems()
         return fetch("/api/items", {
           method,
@@ -221,21 +238,32 @@ export function createSaveEngine({
           signal: timeoutSignal(ITEM_SAVE_TIMEOUT_MS),
         })
       }
+      const readCurrentItems = async () => {
+        const response = await fetch(
+          `/api/items?userId=${currentUser.id}&workspaceId=${workspaceId}`,
+          { cache: "no-store", signal: timeoutSignal(ITEM_SAVE_TIMEOUT_MS) },
+        )
+        return (await readJson<{ items: ItemRecord[] }>(response)).items
+      }
+      const deleteExisting = async (id: number, revision: number) => {
+        const response = await send("DELETE", { itemId: id, expectedRevision: revision, workspaceId })
+        if (response.status !== 404) await readWriteResult(response)
+      }
       const writeExisting = async (
         id: number,
         revision: number,
         fields: Record<string, unknown>,
       ) => {
-        const precondition = { itemId: id, expectedRevision: revision }
-        const response =
-          action === "delete"
-            ? await send("DELETE", { ...precondition, workspaceId })
-            : await send("PATCH", { ...precondition, item: { workspaceId, ...fields } })
-        if (response.status === 404) return null
         if (action === "delete") {
-          await readWriteResult(response)
+          await deleteExisting(id, revision)
           return null
         }
+        const response = await send("PATCH", {
+          itemId: id,
+          expectedRevision: revision,
+          item: { workspaceId, ...fields },
+        })
+        if (response.status === 404) return null
         return (await readWriteResult<{ item: ItemRecord }>(response)).item
       }
       const recover = async (stored: ItemRecord) => {
@@ -270,42 +298,36 @@ export function createSaveEngine({
       }
 
       let stored: ItemRecord | null = null
+      let deletedId = itemId
       if (action === null) {
-        // The draft was cleared before its first create was acknowledged. Replay the
-        // immutable create to settle its address, then flush the live draft normally.
-        const prior = attempts.pendingCreate(journalKey, workspaceId, uid)
-        if (prior) {
-          const response = await send("POST", prior)
-          stored = (await readWriteResult<{ item: ItemRecord }>(response)).item
-          if (!attempts.owns(journalKey, stored.lastSaveId)) throw new SaveConflict(stored)
-        } else {
-          const response = await fetch(
-            `/api/items?userId=${currentUser.id}&workspaceId=${workspaceId}`,
-            {
-              cache: "no-store",
-              signal: timeoutSignal(ITEM_SAVE_TIMEOUT_MS),
-            },
-          )
-          const { items } = await readJson<{ items: ItemRecord[] }>(response)
-          const existing = items.find((item) => item.uid === uid)
-          if (existing) throw new SaveConflict(existing)
-          updateSources({ needsReconcile: false })
+        // The draft was cleared before its first create was acknowledged. Read only:
+        // sending another create could make erased text appear for the first time.
+        const found = (await readCurrentItems()).find((item) => item.uid === uid)
+        const live = currentSource()
+        if (!currentScope() || !live) return
+        if (!found) {
+          const deferredCreateLookup = attempts.hasCreate(journalKey)
+          updateSources({ needsReconcile: false, deferredCreateLookup })
+          persistOpenItems()
+          return
         }
-        keepLive = true
+        if (!attempts.owns(journalKey, found.lastSaveId)) throw new SaveConflict(found)
+        if (entrySaveAction(live) === null) {
+          await deleteExisting(found.id, found.revision)
+          deletedId = found.id
+        } else {
+          stored = found
+          keepLive = true
+        }
       } else if (itemId !== null) {
         if (source.baseRevision == null) {
-          const response = await fetch(
-            `/api/items?userId=${currentUser.id}&workspaceId=${workspaceId}`,
-            {
-              signal: timeoutSignal(ITEM_SAVE_TIMEOUT_MS),
-              cache: "no-store",
-            },
-          )
-          const { items } = await readJson<{ items: ItemRecord[] }>(response)
-          const found = items.find((item) => item.id === itemId)
+          const found = (await readCurrentItems()).find((item) => item.id === itemId)
           if (found) stored = await recover(found)
         } else {
           try {
+            // A draft undone during an unconfirmed write can have no changed
+            // fields. The guarded PATCH still advances the revision, so the
+            // abandoned request cannot land later on the old revision.
             stored = await writeExisting(
               itemId,
               source.baseRevision,
@@ -340,22 +362,27 @@ export function createSaveEngine({
                 editedItemFields(live.form, serializeItemDraft(itemId, accepted)),
               )
             : live?.form
-        updateSources({
-          itemId: stored.id,
-          baseRevision: stored.revision,
-          baseTimeModified: stored.timeModified,
-          savedSignature: serializeItemDraft(stored.id, baseline),
-          needsReconcile: false,
-          ...(form && { form }),
-        })
-      } else if (itemId !== null) {
-        forgetDeletedItem(currentUser.id, workspaceId, itemId)
+        updateSources(
+          {
+            itemId: stored.id,
+            baseRevision: stored.revision,
+            baseTimeModified: stored.timeModified,
+            savedSignature: serializeItemDraft(stored.id, baseline),
+            needsReconcile: false,
+            deferredCreateLookup: false,
+            ...(form && { form }),
+          },
+          form && filingFromSavedItem(stored, form),
+        )
+      } else if (deletedId !== null) {
+        forgetDeletedItem(currentUser.id, workspaceId, deletedId)
         updateSources({
           itemId: null,
           baseTimeModified: null,
           baseRevision: null,
           savedSignature: null,
           needsReconcile: false,
+          deferredCreateLookup: false,
         })
         setStatusMessage("The empty note was removed.")
       }
@@ -408,11 +435,12 @@ export function createSaveEngine({
         const remaining = detachedSaves.get(key)
         if (
           remaining &&
+          !remaining.deferredCreateLookup &&
           (remaining.savedSignature === serializeItemDraft(remaining.itemId, remaining.form) ||
             !canSaveEntry(remaining))
         )
           forgetDetachedSave(key, remaining)
-        else if (remaining) void saveEntry(key, "detached")
+        else if (remaining && !remaining.deferredCreateLookup) void saveEntry(key, "detached")
       }
     }
 
@@ -437,7 +465,8 @@ export function createSaveEngine({
     const workspaceId = getWorkspaceId()
     while (getUser()?.id === userId && getWorkspaceId() === workspaceId) {
       const entries = collectSessionFlushEntries(getOpenItems(), isEntryDirty, canSaveEntry)
-      const keys = new Set([...saveInFlight.keys(), ...detachedSaves.keys()])
+      const keys = new Set(saveInFlight.keys())
+      for (const [key, draft] of detachedSaves) if (!draft.deferredCreateLookup) keys.add(key)
       for (const entry of entries) {
         if (entry.itemId === null || !wasItemDeletedByUser(entry.itemId)) keys.add(entry.key)
       }
@@ -479,8 +508,16 @@ export function createSaveEngine({
       form,
       conflict: null,
       needsReconcile: false,
+      deferredCreateLookup: false,
     }
-    if (entry) patchEntry(entry.key, patch)
+    if (entry) {
+      failedSignatures.delete(entry.key)
+      patchEntry(entry.key, {
+        ...patch,
+        ...filingFromSavedItem(stored, form),
+        saveStatus: settledSaveStatus({ ...entry, ...patch }),
+      })
+    }
     if (pending) detachedSaves.set(pending[0], { ...pending[1], ...patch })
     const user = getUser()
     if (user) mergeSavedItem(user.id, stored)
@@ -516,7 +553,8 @@ export function createSaveEngine({
     const pending = collectExitFlushItems(getOpenItems(), detachedSaves, isEntryDirty, canSaveEntry)
     const keepalive = selectKeepaliveExitItems(pending, exitKeepaliveKeys)
 
-    for (const { key, itemId, uid, form, baseRevision, savedSignature, conflict } of keepalive) {
+    for (const item of keepalive) {
+      const { key, itemId, uid, form, baseRevision, savedSignature, needsReconcile, conflict } = item
       // A legacy snapshot must reconcile in the foreground before it can write.
       if (
         conflict ||
@@ -524,11 +562,12 @@ export function createSaveEngine({
         (itemId === null && !draftHoldsContent(form))
       )
         continue
-      exitKeepaliveKeys.add(key)
-
       // The same three outcomes as a save: a new item, an update, or the deletion of
       // an item whose content was removed.
       const removing = itemId !== null && !draftHoldsContent(form)
+      const fields = editedItemFields(form, savedSignature)
+      if (itemId !== null && !removing && !needsReconcile && !Object.keys(fields).length) continue
+      exitKeepaliveKeys.add(key)
       const requestBody =
         itemId === null
           ? { userId: currentUser.id, item: newItemRequestBody(form, workspaceId, uid) }
@@ -542,7 +581,7 @@ export function createSaveEngine({
             : {
                 userId: currentUser.id,
                 itemId,
-                item: { workspaceId, ...editedItemFields(form, savedSignature) },
+                item: { workspaceId, ...fields },
                 expectedRevision: baseRevision,
               }
 
@@ -552,9 +591,10 @@ export function createSaveEngine({
         ? undefined
         : attempts.begin(`notes-save:${userId}:${workspaceId}:${uid}`, method, body)
       const live = getEntry(key)
-      if (live) patchEntry(key, { needsReconcile: true })
+      if (live) patchEntry(key, { needsReconcile: true, deferredCreateLookup: false })
       const record = detachedSaves.get(key)
-      if (record) detachedSaves.set(key, { ...record, needsReconcile: true })
+      if (record)
+        detachedSaves.set(key, { ...record, needsReconcile: true, deferredCreateLookup: false })
       persistOpenItems()
       try {
         void fetch("/api/items", {
@@ -569,6 +609,18 @@ export function createSaveEngine({
     }
   }
 
+  function resumeDeferredCreateLookups() {
+    const flags = { needsReconcile: true, deferredCreateLookup: false }
+    for (const entry of getOpenItems()) {
+      if (entry.deferredCreateLookup) patchEntry(entry.key, flags)
+    }
+    for (const [key, entry] of detachedSaves) {
+      if (!entry.deferredCreateLookup) continue
+      detachedSaves.set(key, { ...entry, ...flags })
+      void saveEntry(key, "detached")
+    }
+  }
+
   return {
     saveEntry,
     detachRemovedEntries,
@@ -577,6 +629,7 @@ export function createSaveEngine({
     acceptStoredItem: (stored: ItemRecord) => resolveConflict(stored, false),
     syncSaveStatuses,
     flushOnExit,
+    resumeDeferredCreateLookups,
   }
 }
 
@@ -623,6 +676,7 @@ export function openItemWithDetachedSave(
     baseRevision: detached.baseRevision,
     conflict: detached.conflict,
     needsReconcile: detached.needsReconcile,
+    deferredCreateLookup: detached.deferredCreateLookup,
     baseTimeModified: detached.baseTimeModified,
   })
   if (detachedKey === key) return

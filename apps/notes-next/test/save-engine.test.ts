@@ -415,6 +415,35 @@ test("an empty edit checks the stored version on autosave and on exit", async ()
   )
 })
 
+test("a whitespace-only edit persists locally and skips the exit PATCH", async () => {
+  const h = setup()
+  h.edit("original  \n")
+  h.engine.flushOnExit()
+  assert.equal(h.requests.length, 0)
+  assert.equal(await h.save(), true)
+  assert.equal(h.active().form.description, "original  \n")
+  assert.equal(h.active().saveStatus, "saved")
+})
+
+test("using the saved version clears a stale error and adopts its filing label", async () => {
+  const h = setup(null)
+  const uid = h.active().uid
+  const remote = {
+    ...revision("remote", 2),
+    uid,
+    category: { id: 1, label: "Work" },
+    subcategory: { id: 2, label: "Today" },
+  }
+  h.edit("local")
+  h.replies.push(saved(remote))
+  assert.equal(await h.save(), false)
+  assert.equal(h.active().saveStatus, "error")
+  assert.equal(await h.engine.acceptStoredItem(remote), true)
+  assert.equal(h.active().saveStatus, "saved")
+  assert.equal(h.active().categoryInputValue, "Work › Today")
+  assert.equal(h.requests.length, 1)
+})
+
 for (const close of [false, true]) {
   test(`undo while saving is flushed before ${close ? "close and session change" : "session change"}`, async () => {
     const h = setup()
