@@ -290,6 +290,27 @@ export function AppShell({ children }: { children: ReactNode }) {
           actions={
             <WorkspaceActions
               phoneMode={phoneMode}
+              workspacePicker={
+                <FilterablePicker
+                  variant="prominent"
+                  value={workspaceLabel}
+                  triggerClassName={styles.outlinedSidebarControl}
+                  triggerLabel="in"
+                  triggerAriaLabel={`Current workspace, in ${workspaceLabel}`}
+                  listboxAriaLabel="Workspace options"
+                  options={workspaces}
+                  selectedIds={activeWorkspace ? [activeWorkspace.id] : []}
+                  onSelectOption={(workspace) => handleSwitchWorkspace(Number(workspace.id))}
+                  onCreateOption={handleCreateWorkspace}
+                  onDeleteOption={(workspace) =>
+                    void handleRequestDeleteWorkspace(Number(workspace.id))
+                  }
+                  deleteOptionAriaLabel={(workspace) => `Delete workspace ${workspace.label}`}
+                  emptyWithoutQueryMessage="No workspaces yet"
+                  inputPlaceholder="Enter new workspace..."
+                  placement={["bottom-start", "bottom-end", "top-start", "top-end"]}
+                />
+              }
               onDownloadBackup={handleDownloadBackup}
               onRestoreBackup={handleRestoreBackup}
               onItemRestored={handleItemRestored}
@@ -338,12 +359,11 @@ export function AppShell({ children }: { children: ReactNode }) {
               </Button>
             )
           }
-          pickerTriggerClassName={styles.sidebarPickerTrigger}
           newItemButton={
             <button
               type="button"
               aria-label="jot.new, add item"
-              className={`${styles.sidebarPickerTrigger} ${styles.newItemButton}`}
+              className={`${styles.outlinedSidebarControl} ${styles.newItemButton}`}
               onClick={() => {
                 handleCancelEdit()
                 closeIfDrawer()
@@ -354,31 +374,7 @@ export function AppShell({ children }: { children: ReactNode }) {
             </button>
           }
           contentPicker={
-            <ViewSwitcher
-              triggerClassName={`${styles.sidebarPickerTrigger} ${styles.contentTypePicker}`}
-              onChange={closeIfDrawer}
-            />
-          }
-          workspacePicker={
-            <FilterablePicker
-              variant="prominent"
-              value={workspaceLabel}
-              triggerClassName={styles.sidebarPickerTrigger}
-              triggerSuffix="space"
-              triggerAriaLabel={`Current workspace, ${workspaceLabel}`}
-              listboxAriaLabel="Workspace options"
-              options={workspaces}
-              selectedIds={activeWorkspace ? [activeWorkspace.id] : []}
-              onSelectOption={(workspace) => handleSwitchWorkspace(Number(workspace.id))}
-              onCreateOption={handleCreateWorkspace}
-              onDeleteOption={(workspace) =>
-                void handleRequestDeleteWorkspace(Number(workspace.id))
-              }
-              deleteOptionAriaLabel={(workspace) => `Delete workspace ${workspace.label}`}
-              emptyWithoutQueryMessage="No workspaces yet"
-              inputPlaceholder="Enter new workspace..."
-              placement={["bottom-start", "bottom-end", "top-start", "top-end"]}
-            />
+            <ViewSwitcher triggerClassName={styles.outlinedSidebarControl} onChange={closeIfDrawer} />
           }
           tags={tags}
           itemsLoading={itemsLoading}

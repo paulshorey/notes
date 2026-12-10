@@ -13,7 +13,6 @@
   padding: 2px 0;
   border: 0;
   background: transparent;
-  color: inherit;
   cursor: pointer;
   font: inherit;
   line-height: inherit;
@@ -44,12 +43,6 @@
 
 .triggerLabel {
   padding-right: 1px;
-}
-
-.triggerSuffix {
-  flex: 0 0 auto;
-  color: var(--g-color-text-secondary);
-  white-space: nowrap;
 }
 
 .triggerLabel,

@@ -1,6 +1,6 @@
 "use client"
 
-import type { FormEvent } from "react"
+import type { FormEvent, ReactNode } from "react"
 import { useRef, useState } from "react"
 import { Button, Checkbox, Popup, Select, Text, TextInput } from "@gravity-ui/uikit"
 import { Notification } from "@mantine/core"
@@ -137,6 +137,7 @@ export interface SignupFields {
 
 interface WorkspaceActionsProps {
   phoneMode: boolean
+  workspacePicker: ReactNode
   onDownloadBackup: () => Promise<void>
   onRestoreBackup: (file: File) => Promise<RestoreBackupResponse>
   onItemRestored: (item: ItemRecord) => void
@@ -165,6 +166,7 @@ interface WorkspaceActionsProps {
 
 export function WorkspaceActions({
   phoneMode,
+  workspacePicker,
   onDownloadBackup,
   onRestoreBackup,
   onItemRestored,
@@ -273,6 +275,7 @@ export function WorkspaceActions({
 
   return (
     <div className={styles.actions}>
+      {workspacePicker}
       <RecentItemsMenu
         phoneMode={phoneMode}
         filingLabelFor={filingLabelFor}

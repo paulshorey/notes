@@ -1,7 +1,10 @@
 .actions {
   display: flex;
+  flex: 0 0 auto;
   align-items: center;
+  justify-content: space-between;
   gap: 4px;
+  margin: 4px 0 0.8rem;
 }
 
 .actionButton {
@@ -16,6 +19,7 @@
   gap: 6px;
   padding: 12px 14px;
   min-width: 180px;
+  overflow-y: auto;
 }
 
 @media (width > 600px) {
@@ -29,17 +33,10 @@
       calc(var(--account-menu-viewport-height) - 168px),
       calc((var(--account-menu-viewport-height) - 48px) / 2)
     );
-    overflow-y: auto;
   }
 
   .userMenu > * {
     flex-shrink: 0;
-  }
-}
-
-@media (max-width: 600px) {
-  .actionButton {
-    --g-button-height: 44px;
   }
 }
 
@@ -89,6 +86,10 @@
 }
 
 @media (max-width: 600px) {
+  .actionButton {
+    --g-button-height: 44px;
+  }
+
   .userMenu,
   .recentMenu {
     /* The menu can open on either side of the action row. */
@@ -96,7 +97,6 @@
       420px,
       calc((100dvh - 72px - env(safe-area-inset-top, 0px) - env(safe-area-inset-bottom, 0px)) / 2)
     );
-    overflow-y: auto;
   }
 }
 
