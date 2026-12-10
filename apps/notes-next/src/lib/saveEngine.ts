@@ -201,7 +201,7 @@ export function createSaveEngine({
     const detached = detachedSaves.get(key)
     const source = detached ?? getEntry(key)
     if (!source) return true
-    if (isDeletedByUser(source)) return true
+    if (detached && isDeletedByUser(source)) return true
     if (source.conflict) return false
     const formSnapshot = snapshotTextCaptureForm(source.form)
     const itemId = source.itemId

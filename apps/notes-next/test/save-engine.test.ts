@@ -1404,6 +1404,19 @@ test("a tag completed while trash DELETE is in flight stays paused during delete
   assert.equal(h.detachedSaves.has(closedKey), false)
 })
 
+test("an open note's autosave is not silently swallowed while a trash attempt is marked", async () => {
+  unmarkItemDeletedByUser(original.id)
+  const h = setup()
+  h.edit("edited while trash starts")
+  markItemDeletedByUser(original.id)
+  h.replies.push(saved(revision("edited while trash starts", 2)))
+  assert.equal(await h.save(), true)
+  assert.equal(h.requests.length, 1)
+  assert.equal(h.requests[0]?.method, "PATCH")
+  assert.equal(h.requests[0]?.body.expectedRevision, original.revision)
+  unmarkItemDeletedByUser(original.id)
+})
+
 test("selecting a note created in the current session from sidebar search targets its draft key for revealText", async () => {
   const h = setup(null)
   const draftKey = h.active().key

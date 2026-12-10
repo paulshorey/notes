@@ -1,9 +1,12 @@
 import assert from "node:assert/strict"
 import test from "node:test"
 import type { ItemRecord } from "@lib/db-items"
+import { createSaveAttempts } from "../src/lib/saveAttempts"
+import { createSaveEngine } from "../src/lib/saveEngine"
 import { useItemsAppStore } from "../src/stores/itemsAppStore"
 import type { OpenItemEntry } from "../src/stores/openItems"
 import { canSaveEntry } from "../src/views/registry"
+import { isEntryDirty } from "../src/workspace/shared"
 
 const item = (id: number): ItemRecord => ({
   id,
@@ -183,5 +186,95 @@ test("a draft is created by the rule of the view it was opened in", () => {
   assert.equal(taken.view, "task")
   assert.equal(canSaveEntry({ ...taken, form: dated }), false, "and so does Tasks")
   assert.equal(canSaveEntry({ ...taken, form: { ...dated, description: "x" } }), true)
+  reset()
+})
+
+test("focusEntry commits the ring before beforeViewClaim so in-flight save state survives clearing and Recent switch", async () => {
+  reset()
+  const replies: (Response | Promise<Response>)[] = []
+  const requests: { method: string | undefined; body: Record<string, unknown> }[] = []
+  const engine = createSaveEngine({
+    fetch: async (_url, init) => {
+      requests.push({
+        method: init?.method ?? "GET",
+        body: JSON.parse(String(init?.body ?? "{}")),
+      })
+      const reply = replies.shift()
+      assert.ok(reply, "unexpected request")
+      return reply
+    },
+    timeoutSignal: () => new AbortController().signal,
+    getUser: () => ({ id: 1 }),
+    getWorkspaceId: () => 1,
+    getOpenItems: () => store().openItems,
+    isGroupDialogOpen: () => false,
+    detachedSaves: new Map(),
+    saveInFlight: new Map(),
+    directWrites: new Set(),
+    queuedAutosaveKeys: new Set(),
+    groupDeferredSaveKeys: new Set(),
+    exitKeepaliveKeys: new Set(),
+    attempts: createSaveAttempts(),
+    failedSignatures: new Map(),
+    patchEntry: (key, patch) => store().patchEntry(key, patch),
+    persistOpenItems: () => {},
+    finishViewClaim: (key) => store().finishViewClaim(key),
+    mergeSavedItem: () => {},
+    forgetDeletedItem: () => {},
+    scheduleTaxonomyRefresh: () => {},
+    setErrorMessage: () => {},
+    setStatusMessage: () => {},
+  })
+
+  // Create a dirty draft in the task view, then switch to note view with another card active.
+  store().setActiveView("task", false)
+  store().openNewDraft()
+  const taskDraftKey = store().activeKey!
+  const taskDraftUid = store().openItems.find((entry) => entry.key === taskDraftKey)!.uid
+  store().patchEntryForm(taskDraftKey, (form) => ({ ...form, description: "task draft text" }))
+
+  store().openExistingItem(item(1))
+  store().setActiveView("note", true)
+  store().setBeforeViewClaim((entry) =>
+    isEntryDirty(entry) && canSaveEntry(entry) ? { wait: engine.saveEntry(entry.key, "flush") } : {},
+  )
+
+  let releaseCreate!: (reply: Response) => void
+  replies.push(
+    new Promise((resolve) => {
+      releaseCreate = resolve
+    }),
+  )
+
+  // Focus the background task draft in Notes: beforeViewClaim starts POST synchronously.
+  store().focusEntry(taskDraftKey)
+  const focused = store().openItems.find((entry) => entry.key === taskDraftKey)!
+  assert.equal(focused.saveStatus, "saving", "focusEntry must not overwrite saveStatus set by beforeViewClaim")
+  assert.equal(focused.needsReconcile, true, "focusEntry must not overwrite needsReconcile set by beforeViewClaim")
+
+  // Clear the draft while POST is still pending, then switch away via Recent (activateEntry).
+  store().patchEntryForm(taskDraftKey, (form) => ({ ...form, description: "" }))
+  store().activateEntry("note:1")
+  assert.ok(
+    store().openItems.some((entry) => entry.key === taskDraftKey),
+    "cleared draft with in-flight POST must not be silently discarded",
+  )
+
+  // Delayed POST succeeds, attaching itemId 99; subsequent flush deletes the cleared item.
+  const created: ItemRecord = {
+    ...item(99),
+    uid: taskDraftUid,
+    description: "task draft text",
+    revision: 1,
+  }
+  releaseCreate(Response.json({ item: created }, { status: 201 }))
+  replies.push(Response.json({ deleted: true }, { status: 200 }))
+  assert.equal(await engine.flushAllPendingSaves(), true)
+  assert.deepEqual(
+    requests.map((r) => r.method),
+    ["POST", "DELETE"],
+  )
+  assert.equal(requests[1]?.body.itemId, 99)
+  assert.equal(requests[1]?.body.expectedRevision, 1)
   reset()
 })
