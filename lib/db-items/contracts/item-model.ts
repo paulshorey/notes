@@ -127,7 +127,7 @@ export const ITEM_MODEL = {
       absentField: "unchanged",
       nullField: "cleared",
       version:
-        "expectedTimeModified names the timeModified the caller last saw. A stale one writes nothing and answers 409 with the stored item.",
+        "expectedRevision names the item revision the caller edited. expectedTimeModified checks its modification time. A stale one writes nothing and answers 409 with the stored item.",
       contentRequired:
         "An update that would leave the item with no content is refused with content_required. Delete the item instead.",
       requirementMissing:
@@ -135,7 +135,7 @@ export const ITEM_MODEL = {
     },
     delete: {
       version:
-        "A delete may name expectedTimeModified. A stale version leaves the item in place and answers 409 with the stored item.",
+        "A delete may name expectedRevision or expectedTimeModified. A stale version leaves the item in place and answers 409 with the stored item.",
       destination: "trash",
       retentionDays: TRASH_RETENTION_DAYS,
       vocabulary:

@@ -462,6 +462,20 @@
           "nullable": true
         },
         {
+          "name": "revision",
+          "optional": false,
+          "kind": "scalar",
+          "type": "number",
+          "nullable": false
+        },
+        {
+          "name": "lastSaveId",
+          "optional": false,
+          "kind": "scalar",
+          "type": "string",
+          "nullable": true
+        },
+        {
           "name": "timeCreated",
           "optional": false,
           "kind": "scalar",
@@ -1054,6 +1068,13 @@
     "CreateItemRequest": {
       "fields": [
         {
+          "name": "saveId",
+          "optional": true,
+          "kind": "scalar",
+          "type": "string",
+          "nullable": false
+        },
+        {
           "name": "userId",
           "optional": false,
           "kind": "scalar",
@@ -1071,6 +1092,13 @@
     },
     "UpdateItemRequest": {
       "fields": [
+        {
+          "name": "saveId",
+          "optional": true,
+          "kind": "scalar",
+          "type": "string",
+          "nullable": false
+        },
         {
           "name": "userId",
           "optional": false,
@@ -1090,6 +1118,13 @@
           "optional": false,
           "kind": "model",
           "type": "ItemPatch",
+          "nullable": false
+        },
+        {
+          "name": "expectedRevision",
+          "optional": true,
+          "kind": "scalar",
+          "type": "number",
           "nullable": false
         },
         {
@@ -1144,6 +1179,13 @@
         },
         {
           "name": "workspaceId",
+          "optional": true,
+          "kind": "scalar",
+          "type": "number",
+          "nullable": false
+        },
+        {
+          "name": "expectedRevision",
           "optional": true,
           "kind": "scalar",
           "type": "number",

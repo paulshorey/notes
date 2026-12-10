@@ -52,9 +52,12 @@ const sampleItem = {
   entryDate: null,
   timeDue: "2026-03-18T16:00:00.000Z",
   timeRemind: "2026-03-18T15:30:00.000Z",
+  revision: 1,
+  lastSaveId: null,
   timeCreated: "2026-03-17T10:00:00.000Z",
   timeModified: "2026-03-17T10:05:00.000Z",
 }
+const sampleSaveId = "8584a780-3eaa-4d37-8db3-b79f9e52d899"
 
 const sampleSearchResult = {
   item: sampleItem,
@@ -328,11 +331,11 @@ export const registerItemsApiAdapterSuite = (
   })
 
   test(`${adapterName} ignores client-supplied userId and uses the authenticated user`, async (t) => {
-    const requests: Array<{ userId: number }> = []
+    const requests: unknown[] = []
     const adapter = await createAdapter(
       createFakeItemsAppService({
         deleteItemForItemsApp: async (request) => {
-          requests.push({ userId: request.userId })
+          requests.push(request)
           return { ok: true }
         },
       }),
@@ -346,11 +349,11 @@ export const registerItemsApiAdapterSuite = (
       method: "DELETE",
       path: "/api/items",
       headers: authHeaders,
-      body: { userId: 999999, itemId: 41 },
+      body: { userId: 999999, itemId: 41, expectedRevision: 3 },
     })
 
     assert.equal(response.status, 200)
-    assert.deepEqual(requests, [{ userId: sampleUser.id }])
+    assert.deepEqual(requests, [{ userId: sampleUser.id, itemId: 41, expectedRevision: 3 }])
   })
 
   test(`${adapterName} returns the authenticated session user`, async (t) => {
@@ -753,11 +756,12 @@ export const registerItemsApiAdapterSuite = (
 
   test(`${adapterName} creates notes with a 201 response`, async (t) => {
     const requests: Array<unknown> = []
+    const createdItem = { ...sampleItem, lastSaveId: sampleSaveId }
     const adapter = await createAdapter(
       createFakeItemsAppService({
         createItemForItemsApp: async (request) => {
           requests.push(request)
-          return { item: sampleItem }
+          return { item: createdItem }
         },
       }),
     )
@@ -772,6 +776,7 @@ export const registerItemsApiAdapterSuite = (
       headers: authHeaders,
       body: {
         userId: 7,
+        saveId: sampleSaveId,
         item: {
           uid: " 0B6F1C1E-8F0A-4C56-9D3E-2A7B5C9E4F10 ",
           workspaceId: 3,
@@ -787,10 +792,11 @@ export const registerItemsApiAdapterSuite = (
     })
 
     assert.equal(response.status, 201)
-    assert.deepEqual(response.body, { item: sampleItem })
+    assert.deepEqual(response.body, { item: createdItem })
     assert.deepEqual(requests, [
       {
         userId: 7,
+        saveId: sampleSaveId,
         item: {
           uid: "0b6f1c1e-8f0a-4c56-9d3e-2a7b5c9e4f10",
           workspaceId: 3,
@@ -1203,11 +1209,16 @@ export const registerItemsApiAdapterSuite = (
 
   test(`${adapterName} answers a stale update with 409 and the stored item`, async (t) => {
     const requests: unknown[] = []
+    const current = {
+      ...sampleItem,
+      revision: 2,
+      lastSaveId: "ec428a1a-8247-4c31-88ee-5377deac4074",
+    }
     const adapter = await createAdapter(
       createFakeItemsAppService({
         updateItemForItemsApp: async (request) => {
-          requests.push(request.expectedTimeModified)
-          throw new ItemChangedError(sampleItem)
+          requests.push(request)
+          throw new ItemChangedError(current)
         },
       }),
     )
@@ -1223,6 +1234,8 @@ export const registerItemsApiAdapterSuite = (
       body: {
         itemId: sampleItem.id,
         item: { workspaceId: 3, description: "mine" },
+        saveId: sampleSaveId,
+        expectedRevision: 1,
         expectedTimeModified: "2027-01-01T00:00:00Z",
       },
     })
@@ -1230,9 +1243,18 @@ export const registerItemsApiAdapterSuite = (
     assert.deepEqual(response.body, {
       error: "The saved item changed since this edit began.",
       code: "item_changed",
-      item: sampleItem,
+      item: current,
     })
-    assert.deepEqual(requests, ["2027-01-01T00:00:00.000Z"])
+    assert.deepEqual(requests, [
+      {
+        userId: sampleUser.id,
+        itemId: sampleItem.id,
+        item: { workspaceId: 3, description: "mine" },
+        saveId: sampleSaveId,
+        expectedRevision: 1,
+        expectedTimeModified: "2027-01-01T00:00:00.000Z",
+      },
+    ])
   })
 
   test(`${adapterName} combines an item into the journal day it names`, async (t) => {

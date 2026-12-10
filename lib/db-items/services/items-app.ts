@@ -148,7 +148,7 @@ import {
   updateUserPreferencesById,
   verifyUserCredentials,
 } from "../sql/user"
-import { PUBLIC_UID_TAKEN_ERROR } from "../contracts/public-uid"
+import { isPublicUid, PUBLIC_UID_TAKEN_ERROR } from "../contracts/public-uid"
 import {
   createBackfillEmbeddingInputs,
   createBackfillTagEmbeddings,
@@ -390,9 +390,24 @@ export const parseDeleteWorkspaceRequest = (v: unknown): DeleteWorkspaceRequest 
         }),
   }
 }
+const parseSaveId = (value: unknown) => {
+  if (value === undefined) return {}
+  if (!isPublicUid(value)) throw new InvalidRequestError("saveId must be a lowercase UUID.")
+  return { saveId: value }
+}
+const parseRevision = (value: unknown) => {
+  if (value === undefined) return {}
+  if (typeof value !== "number" || !Number.isSafeInteger(value) || value < 1)
+    throw new InvalidRequestError("expectedRevision must be a positive integer.")
+  return { expectedRevision: value }
+}
 export const parseCreateItemRequest = (v: unknown): CreateItemRequest => {
   const b = object(v)
-  return { userId: parsePositiveInteger(b.userId, "userId"), item: parseItemInput(b.item) }
+  return {
+    ...parseSaveId(b.saveId),
+    userId: parsePositiveInteger(b.userId, "userId"),
+    item: parseItemInput(b.item),
+  }
 }
 const parseExpectedVersion = (expected: unknown) => {
   if (expected != null && (typeof expected !== "string" || Number.isNaN(Date.parse(expected))))
@@ -406,13 +421,16 @@ export const parseUpdateItemRequest = (v: unknown): UpdateItemRequest => {
   return {
     userId: parsePositiveInteger(b.userId, "userId"),
     itemId: parsePositiveInteger(b.itemId, "itemId"),
+    ...parseSaveId(b.saveId),
     item: parseItemPatch(b.item),
+    ...parseRevision(b.expectedRevision),
     ...parseExpectedVersion(b.expectedTimeModified),
   }
 }
 export const parseDeleteItemRequest = (v: unknown): DeleteItemRequest => {
   const b = object(v)
   return {
+    ...parseRevision(b.expectedRevision),
     ...parseExpectedVersion(b.expectedTimeModified),
     userId: parsePositiveInteger(b.userId, "userId"),
     itemId: parsePositiveInteger(b.itemId, "itemId"),
@@ -715,7 +733,7 @@ export const createItemForItemsApp = async (
     const stored = await findItemByUidInWorkspace(r.userId, r.item.workspaceId, r.item.uid)
     if (stored) return { item: stored, created: false }
   }
-  return createOrFindItemForUser(r.userId, r.item)
+  return createOrFindItemForUser(r.userId, r.item, undefined, r.saveId)
 }
 
 export { ITEM_CHANGED_ERROR, ItemChangedError } from "../sql/item"
@@ -727,6 +745,8 @@ export { ITEM_CHANGED_ERROR, ItemChangedError } from "../sql/item"
 export const updateItemForItemsApp = async (r: UpdateItemRequest): Promise<ItemResponse | null> => {
   const item = await updateItemForUser(r.itemId, r.userId, normalizeTimeBlock(r.item), {
     expectedTimeModified: r.expectedTimeModified ?? null,
+    expectedRevision: r.expectedRevision,
+    saveId: r.saveId,
   })
   return item ? { item } : null
 }
@@ -751,7 +771,15 @@ export const embedItemForItemsApp = async (r: ItemEmbeddingRequest): Promise<boo
 export const deleteItemForItemsApp = async (
   r: DeleteItemRequest,
 ): Promise<DeleteResponse | null> => {
-  if (await deleteItemForUser(r.itemId, r.userId, r.workspaceId, r.expectedTimeModified))
+  if (
+    await deleteItemForUser(
+      r.itemId,
+      r.userId,
+      r.workspaceId,
+      r.expectedTimeModified,
+      r.expectedRevision,
+    )
+  )
     return { ok: true }
   if (r.workspaceId !== undefined) {
     const workspaceId = await findWorkspaceIdByItem(r.userId, r.itemId)

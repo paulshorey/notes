@@ -29,6 +29,23 @@ SET row_security = off;
 
 
 --
+-- Name: advance_item_revision_v1(); Type: FUNCTION; Schema: public; Owner: -
+--
+
+CREATE FUNCTION public.advance_item_revision_v1() RETURNS trigger
+    LANGUAGE plpgsql
+    AS $$
+BEGIN
+  NEW.revision := OLD.revision + 1;
+  IF NEW.last_save_id IS NOT DISTINCT FROM OLD.last_save_id THEN
+    NEW.last_save_id := NULL;
+  END IF;
+  RETURN NEW;
+END;
+$$;
+
+
+--
 -- Name: apply_row_timestamps_v1(); Type: FUNCTION; Schema: public; Owner: -
 --
 
@@ -48,6 +65,22 @@ BEGIN
     END IF;
   END IF;
   RETURN NEW;
+END;
+$$;
+
+
+--
+-- Name: touch_tagged_items_v1(); Type: FUNCTION; Schema: public; Owner: -
+--
+
+CREATE FUNCTION public.touch_tagged_items_v1() RETURNS trigger
+    LANGUAGE plpgsql
+    AS $$
+BEGIN
+  UPDATE public.workspace_item_v1 SET last_save_id=NULL WHERE EXISTS
+    (SELECT 1 FROM public.user_workspace_v1 WHERE id=OLD.workspace_id) AND id IN
+    (SELECT item_id FROM public.item_tag_link_v1 WHERE tag_id=OLD.id);
+  RETURN OLD;
 END;
 $$;
 
@@ -151,6 +184,8 @@ CREATE TABLE public.workspace_item_v1 (
     time_start timestamp with time zone,
     time_end timestamp with time zone,
     entry_date date,
+    revision integer DEFAULT 1 NOT NULL,
+    last_save_id uuid,
     CONSTRAINT workspace_item_v1_content_check CHECK (((COALESCE(description, ''::text) ~ '[^\t\n\v\f\r    -     　﻿]'::text) OR (time_start IS NOT NULL) OR (entry_date IS NOT NULL))),
     CONSTRAINT workspace_item_v1_status_requires_text_check CHECK (((status_id IS NULL) OR (COALESCE(description, ''::text) ~ '[^\t\n\v\f\r    -     　﻿]'::text))),
     CONSTRAINT workspace_item_v1_subcategory_requires_category_check CHECK (((subcategory_id IS NULL) OR (category_id IS NOT NULL))),
@@ -810,6 +845,13 @@ CREATE TRIGGER workspace_category_v1_apply_row_timestamps_v1 BEFORE INSERT OR UP
 
 
 --
+-- Name: workspace_item_v1 workspace_item_v1_advance_revision; Type: TRIGGER; Schema: public; Owner: -
+--
+
+CREATE TRIGGER workspace_item_v1_advance_revision BEFORE UPDATE OF workspace_id, category_id, subcategory_id, status_id, description, time_start, time_end, entry_date, time_due, time_remind, last_save_id ON public.workspace_item_v1 FOR EACH ROW EXECUTE FUNCTION public.advance_item_revision_v1();
+
+
+--
 -- Name: workspace_item_v1 workspace_item_v1_apply_row_timestamps_v1; Type: TRIGGER; Schema: public; Owner: -
 --
 
@@ -835,6 +877,13 @@ CREATE TRIGGER workspace_subcategory_v1_apply_row_timestamps_v1 BEFORE INSERT OR
 --
 
 CREATE TRIGGER workspace_tag_v1_apply_row_timestamps_v1 BEFORE INSERT OR UPDATE ON public.workspace_tag_v1 FOR EACH ROW EXECUTE FUNCTION public.apply_row_timestamps_v1();
+
+
+--
+-- Name: workspace_tag_v1 workspace_tag_v1_touch_items; Type: TRIGGER; Schema: public; Owner: -
+--
+
+CREATE TRIGGER workspace_tag_v1_touch_items BEFORE DELETE ON public.workspace_tag_v1 FOR EACH ROW EXECUTE FUNCTION public.touch_tagged_items_v1();
 
 
 --

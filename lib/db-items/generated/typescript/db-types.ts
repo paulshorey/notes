@@ -83,6 +83,8 @@ export interface WorkspaceItemV1Row {
   time_start: Date | null
   time_end: Date | null
   entry_date: Date | null
+  revision: number
+  last_save_id: string | null
 }
 
 export interface WorkspaceStatusV1Row {

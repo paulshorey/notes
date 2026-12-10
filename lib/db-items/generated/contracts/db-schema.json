@@ -313,6 +313,16 @@
       "column": "entry_date",
       "nullable": true,
       "type": "Date"
+    },
+    {
+      "column": "revision",
+      "nullable": false,
+      "type": "number"
+    },
+    {
+      "column": "last_save_id",
+      "nullable": true,
+      "type": "string"
     }
   ],
   "workspace_status_v1": [

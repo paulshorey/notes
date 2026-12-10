@@ -1,10 +1,14 @@
 import assert from "node:assert/strict"
 import { randomUUID } from "node:crypto"
 import { after, describe, test } from "node:test"
+import { Client } from "pg"
 import type { ItemInput } from "../contracts/items-app"
 import { getDb } from "../lib/db/postgres"
 import {
+  createItemForItemsApp,
+  createTagForItemsApp,
   deleteItemForItemsApp,
+  deleteTagForItemsApp,
   getItemsAppErrorStatus,
   ITEM_CHANGED_ERROR,
   ItemChangedError,
@@ -74,6 +78,127 @@ describe("an update that names a stale version is refused (DB)", { skip: !testDb
     return { userId, item, input }
   }
   const due = "2027-01-02T03:04:05.000Z"
+
+  test("the current revision identifies the winning save, including duplicate creates and legacy edits", async () => {
+    const { userId, input } = await seed()
+    const request = { userId, saveId: randomUUID(), item: input({ uid: randomUUID() }) }
+    const { item } = await createItemForItemsApp(request)
+    assert.equal(item.lastSaveId, request.saveId)
+    const nextId = randomUUID()
+    const save = {
+      userId,
+      itemId: item.id,
+      saveId: nextId,
+      item: { tagIds: [] },
+    }
+    const updated = (await updateItemForItemsApp({ ...save, expectedRevision: item.revision }))!
+      .item
+    assert.equal(updated.revision, item.revision + 1)
+    assert.equal(updated.lastSaveId, nextId)
+    assert.deepEqual((await updateItemForItemsApp(save))?.item, updated)
+    await assert.rejects(
+      updateItemForItemsApp({ ...save, expectedRevision: item.revision }),
+      (error) => error instanceof ItemChangedError && error.item.lastSaveId === nextId,
+    )
+    assert.deepEqual(
+      (await createItemForItemsApp({ ...request, saveId: randomUUID() })).item,
+      updated,
+    )
+    const db = getDb()
+    await db.query("UPDATE public.workspace_item_v1 SET embedding_updated_at=now() WHERE id=$1", [
+      item.id,
+    ])
+    const afterEmbedding = (await createItemForItemsApp(request)).item
+    assert.equal(afterEmbedding.lastSaveId, nextId)
+    assert.equal(afterEmbedding.revision, updated.revision)
+    // Two writes within one transaction have exactly the same CURRENT_TIMESTAMP.
+    const client = await db.connect()
+    try {
+      await client.query("BEGIN")
+      const change = () =>
+        client.query(
+          "UPDATE public.workspace_item_v1 SET description=description WHERE id=$1 RETURNING revision,time_modified",
+          [item.id],
+        )
+      const first = (await change()).rows[0]
+      const second = (await change()).rows[0]
+      assert.deepEqual(first.time_modified, second.time_modified)
+      await client.query("COMMIT")
+      assert.equal(second.revision, first.revision + 1)
+    } finally {
+      client.release()
+    }
+    const current = (await createItemForItemsApp(request)).item
+    assert.equal(current.lastSaveId, null)
+    const stale = {
+      userId,
+      itemId: item.id,
+      expectedRevision: current.revision - 1,
+      expectedTimeModified: current.timeModified,
+    }
+    await assert.rejects(
+      updateItemForItemsApp({ ...stale, item: { description: "stale" } }),
+      ItemChangedError,
+    )
+    await assert.rejects(deleteItemForItemsApp(stale), ItemChangedError)
+    assert.deepEqual((await createItemForItemsApp(request)).item, current)
+    assert.deepEqual(
+      await deleteItemForItemsApp({ ...stale, expectedRevision: current.revision }),
+      { ok: true },
+    )
+  })
+
+  test("deleting a tag waits for an item save and advances only its tagged items", async () => {
+    const { userId, item: untagged, input } = await seed()
+    const workspaceId = untagged.workspaceId
+    const { tag } = await createTagForItemsApp({ userId, workspaceId, label: "waiting" })
+    const { item } = await createItemForItemsApp({
+      userId,
+      item: input({ tagIds: [tag.id] }),
+      saveId: randomUUID(),
+    })
+    const writer = new Client({ connectionString: testDbUrl })
+    await writer.connect()
+    let deletion: ReturnType<typeof deleteTagForItemsApp> | undefined
+    try {
+      await writer.query("BEGIN")
+      await writer.query("SET LOCAL lock_timeout='1s'")
+      await writer.query("SELECT id FROM public.workspace_item_v1 WHERE id=$1 FOR UPDATE", [
+        item.id,
+      ])
+      deletion = deleteTagForItemsApp({ userId, workspaceId, tagId: tag.id })
+      let blocked = false
+      for (let attempt = 0; attempt < 100 && !blocked; attempt++) {
+        await writer.query("SELECT pg_stat_clear_snapshot()")
+        const waiting = await writer.query(
+          `SELECT 1 FROM pg_stat_activity WHERE datname=current_database()
+           AND wait_event_type='Lock' AND pg_backend_pid()=ANY(pg_blocking_pids(pid))`,
+        )
+        blocked = waiting.rows.length > 0
+        if (!blocked) await new Promise((resolve) => setTimeout(resolve, 5))
+      }
+      assert.ok(blocked, "tag deletion waits for the item to become available")
+      // Reattaching a tag during a save takes this same foreign-key lock.
+      await writer.query("SELECT id FROM public.workspace_tag_v1 WHERE id=$1 FOR KEY SHARE", [
+        tag.id,
+      ])
+      await writer.query("COMMIT")
+      assert.deepEqual(await deletion, { ok: true, deletedLinks: 1 })
+      const stored = await listItemsByUser(userId, workspaceId)
+      assert.deepEqual(
+        stored.find((entry) => entry.id === untagged.id),
+        untagged,
+      )
+      const changed = stored.find((entry) => entry.id === item.id)
+      assert.equal(changed?.revision, item.revision + 1)
+      assert.equal(changed?.lastSaveId, null)
+      assert.deepEqual(changed?.tags, [])
+    } finally {
+      await writer.query("ROLLBACK")
+      await deletion?.catch(() => undefined)
+      await writer.end()
+    }
+  })
 
   test("an update from the current version is applied and returns the next one", async () => {
     const { userId, item, input } = await seed()

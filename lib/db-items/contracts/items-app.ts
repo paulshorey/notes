@@ -99,6 +99,8 @@ export interface ItemRecord {
   entryDate: string | null
   timeDue: string | null
   timeRemind: string | null
+  revision: number
+  lastSaveId: string | null
   timeCreated: string
   timeModified: string
 }
@@ -245,19 +247,22 @@ export interface DeleteTagRequest {
 }
 
 export interface CreateItemRequest {
+  saveId?: string
   userId: number
   item: ItemInput
 }
 
 export interface UpdateItemRequest {
+  saveId?: string
   userId: number
   itemId: number
   item: ItemPatch
   /**
    * The `timeModified` of the item as the caller last saw it. When the stored item has
    * changed since, the update is refused with `409` and an `ItemConflictResponse`.
-   * Without it the update is applied whatever the stored item holds.
+   * The revision precondition is also checked when supplied.
    */
+  expectedRevision?: number
   expectedTimeModified?: string
 }
 
@@ -274,6 +279,7 @@ export interface DeleteItemRequest {
   itemId: number
   workspaceId?: number
   /** Refuse deletion if the item changed since this version. */
+  expectedRevision?: number
   expectedTimeModified?: string
 }
 

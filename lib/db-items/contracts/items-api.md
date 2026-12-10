@@ -19,19 +19,19 @@ presented token. Token hashes are stored in `user_api_token_v1`.
 
 ## Item operations
 
-| Route                                    | Request                                              | Response                                                             |
-| ---------------------------------------- | ---------------------------------------------------- | -------------------------------------------------------------------- |
-| `GET /api/items/model`                   | None; no authentication                              | The item model                                                       |
-| `GET /api/items?workspaceId=...`         | Authorized workspace                                 | `{ items: ItemRecord[] }`                                            |
-| `POST /api/items`                        | `{ item: ItemInput }`                                | `201 { item }`, or `200 { item }` for a uid that exists              |
-| `PATCH /api/items`                       | `{ itemId, item: ItemPatch, expectedTimeModified? }` | `{ item }`, or `409 item_changed` with the stored item               |
-| `DELETE /api/items`                      | `{ itemId }`                                         | `{ ok: true }`; the item goes to trash                               |
-| `POST /api/items/journal`                | `{ itemId, entryDate }`                              | `{ item, source }`: the day's entry, and the emptied item or `null`  |
-| `GET /api/items/trash?before=<cursor>`   | Optional `before`                                    | `{ items: TrashedItemRecord[], hasMore, nextCursor, retentionDays }` |
-| `POST /api/items/trash`                  | `{ trashId, combineJournalDay? }`                    | `{ item }`, restored                                                 |
-| `DELETE /api/items/trash`                | `{ trashId? }`                                       | `{ ok: true, purged }`                                               |
-| `POST /api/items/search`                 | `{ workspaceId, query, limit }`                      | `{ results: [{ item, similarity }] }`                                |
-| `POST /api/items/maintenance/embeddings` | `{ mode, limit }`                                    | `{ mode, processed, updated, hasMore }`                              |
+| Route                                    | Request                                                                          | Response                                                             |
+| ---------------------------------------- | -------------------------------------------------------------------------------- | -------------------------------------------------------------------- |
+| `GET /api/items/model`                   | None; no authentication                                                          | The item model                                                       |
+| `GET /api/items?workspaceId=...`         | Authorized workspace                                                             | `{ items: ItemRecord[] }`                                            |
+| `POST /api/items`                        | `{ item: ItemInput, saveId? }`                                                   | `201 { item }`, or `200 { item }` for a uid that exists              |
+| `PATCH /api/items`                       | `{ itemId, item: ItemPatch, saveId?, expectedRevision?, expectedTimeModified? }` | `{ item }`, or `409 item_changed` with the stored item               |
+| `DELETE /api/items`                      | `{ itemId, expectedRevision?, expectedTimeModified? }`                           | `{ ok: true }`; the item goes to trash                               |
+| `POST /api/items/journal`                | `{ itemId, entryDate }`                                                          | `{ item, source }`: the day's entry, and the emptied item or `null`  |
+| `GET /api/items/trash?before=<cursor>`   | Optional `before`                                                                | `{ items: TrashedItemRecord[], hasMore, nextCursor, retentionDays }` |
+| `POST /api/items/trash`                  | `{ trashId, combineJournalDay? }`                                                | `{ item }`, restored                                                 |
+| `DELETE /api/items/trash`                | `{ trashId? }`                                                                   | `{ ok: true, purged }`                                               |
+| `POST /api/items/search`                 | `{ workspaceId, query, limit }`                                                  | `{ results: [{ item, similarity }] }`                                |
+| `POST /api/items/maintenance/embeddings` | `{ mode, limit }`                                                                | `{ mode, processed, updated, hasMore }`                              |
 
 `GET /api/items/model` answers what an item can hold, which combinations are which
 kinds, and what a write does (`contracts/item-model.ts`; see
@@ -47,8 +47,13 @@ patch is left as stored, `null` clears it, and `tagIds: []` removes every tag.
 `workspaceId` must name the item's workspace when given. The save rules apply to the
 merged result: `400 content_required` when it would hold no content (text, a time
 block, or a journal day), and `400 requirement_missing` when a state lacks what it
-requires, as a status without text does. `expectedTimeModified` is the `timeModified`
-the caller last saw; when the stored item is newer, nothing is written.
+requires, as a status without text does. Each item carries its integer `revision` and nullable
+UUID `lastSaveId`. A create or update may supply a lowercase UUID `saveId` unique to that
+operation. A duplicate create returns the stored item. A PATCH that passes its preconditions
+and repeats the current `lastSaveId` also returns the stored item without advancing its revision.
+For a retry, send the original precondition and save ID. Updates and deletes may require an exact
+`expectedRevision`. `expectedTimeModified` guards the write with the `timeModified` the caller last
+saw. If either supplied precondition differs from the stored value, the response is `409 item_changed`.
 
 Given one end of a time block, the other takes the same instant. A journal day another
 entry of the workspace has is refused with `409 journal_day_taken`, and
@@ -57,7 +62,7 @@ not belong to the category is cleared, not refused. An item has one workspace, a
 relationship ids must belong to it. A new item needs no category. There is no `type`
 field. See `docs/db/item-taxonomy.md`.
 
-`ItemRecord` returns `id`, `uid`, `workspaceId`, nullable `category` and `subcategory`
+`ItemRecord` returns `id`, `uid`, `revision`, `lastSaveId`, `workspaceId`, nullable `category` and `subcategory`
 references, status and tag references, `description`, the time block, the journal day,
 due and reminder dates, and creation and modification timestamps.
 

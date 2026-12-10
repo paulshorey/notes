@@ -55,7 +55,15 @@ const labelIn = (table: string, workspace: string, label: string) =>
 
 /** Identity and ownership: present on every item, never content. */
 export const ITEM_CORE: StoredItemPart = {
-  columns: ["id", "uid", "workspace_id", "time_created", "time_modified"],
+  columns: [
+    "id",
+    "uid",
+    "workspace_id",
+    "time_created",
+    "time_modified",
+    "revision",
+    "last_save_id",
+  ],
   tables: {},
   fields: {
     // A restored item keeps its uid when no item has it. A uid that is taken, here or

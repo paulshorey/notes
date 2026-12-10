@@ -56,6 +56,8 @@ const itemFields = (id: number, day: number) => ({
   entryDate: null,
   timeDue: null,
   timeRemind: null,
+  revision: 1,
+  lastSaveId: null,
   timeCreated: "2020-01-01T00:00:00Z",
   timeModified: new Date(Date.UTC(2026, 0, day)).toISOString(),
 })

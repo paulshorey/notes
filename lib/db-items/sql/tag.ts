@@ -1,7 +1,8 @@
 import type { PoolClient } from "pg"
 import type { TagRecord } from "../contracts/items-app"
-import { getDb } from "../lib/db/postgres"
+import { getDb, isTransactionRetryable } from "../lib/db/postgres"
 import { CURRENT_ITEM_EMBEDDING_MODEL } from "../services/item-embeddings"
+import { ItemGroupConflictError } from "./item-group-errors"
 export const DEFAULT_TAG_LABEL = "important"
 export interface TagEmbeddingBackfillRow {
   id: number
@@ -99,15 +100,46 @@ export const updateTagLabelForWorkspace = async (
   )
   return r.rowCount === 1 ? getTagByIdForWorkspace(userId, workspaceId, id) : null
 }
+const deleteTagOnce = async (userId: number, workspaceId: number, id: number) => {
+  const client = await getDb().connect()
+  try {
+    await client.query("BEGIN ISOLATION LEVEL REPEATABLE READ")
+    // Lock the affected items first, in the same order as item-group writes. The
+    // tag's delete trigger can then advance their revisions while an editor that
+    // already holds an item lock can still finish writing its tag references.
+    const links = await client.query(
+      `SELECT n.id FROM public.workspace_item_v1 n
+       JOIN public.item_tag_link_v1 l ON l.item_id=n.id AND l.workspace_id=n.workspace_id
+       JOIN public.user_workspace_v1 w ON w.id=n.workspace_id
+       WHERE w.user_id=$1 AND w.id=$2 AND l.tag_id=$3
+       ORDER BY n.id FOR NO KEY UPDATE OF n`,
+      [userId, workspaceId, id],
+    )
+    const deleted = await client.query(
+      `DELETE FROM public.workspace_tag_v1 t USING public.user_workspace_v1 w
+       WHERE t.id=$3 AND t.workspace_id=$2 AND w.id=$2 AND w.user_id=$1`,
+      [userId, workspaceId, id],
+    )
+    await client.query("COMMIT")
+    return deleted.rowCount === 1 ? links.rows.length : null
+  } catch (error) {
+    await client.query("ROLLBACK")
+    throw error
+  } finally {
+    client.release()
+  }
+}
+
 export const deleteTagForWorkspace = async (userId: number, workspaceId: number, id: number) => {
-  const links = await getDb().query<{ count: number }>(
-    `SELECT COUNT(*)::int count FROM public.item_tag_link_v1 WHERE tag_id=$1`,
-    [id],
-  )
-  const r = await getDb().query(
-    `DELETE FROM public.workspace_tag_v1 t USING public.user_workspace_v1 w
- WHERE t.id=$3 AND t.workspace_id=$2 AND w.id=$2 AND w.user_id=$1`,
-    [userId, workspaceId, id],
-  )
-  return r.rowCount === 1 ? Number(links.rows[0]?.count ?? 0) : null
+  // A new link outside the transaction's snapshot causes the cascading delete
+  // to fail. A retry observes the new link and locks its item before deletion.
+  for (let attempt = 1; ; attempt++) {
+    try {
+      return await deleteTagOnce(userId, workspaceId, id)
+    } catch (error) {
+      if (!isTransactionRetryable(error)) throw error
+      if (attempt === 3)
+        throw new ItemGroupConflictError("The workspace changed. Try deleting the tag again.")
+    }
+  }
 }
