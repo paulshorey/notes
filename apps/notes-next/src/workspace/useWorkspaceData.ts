@@ -13,6 +13,7 @@ import type { ItemKindKey } from "@lib/db-items/contracts/item-kinds"
 import { useCallback, useMemo, useRef } from "react"
 import { readJson } from "@/lib/api"
 import { updateItemsCacheList, updateItemsCacheUser } from "@/lib/itemsCache"
+import { wasItemDeletionConfirmed } from "@/lib/userDeletedItems"
 import { RESULTS_COLUMN_DEFAULT_WIDTH } from "@/lib/resultsColumn"
 import {
   getMaxOpenItemsPreference,
@@ -210,6 +211,7 @@ export function useWorkspaceData(ctx: WorkspaceStateOutput & ResultsColumnLayout
   const mergeSavedItem = useCallback(
     (userId: number, item: ItemRecord) => {
       if (activeWorkspaceIdRef.current !== item.workspaceId) return
+      if (wasItemDeletionConfirmed(item.id)) return
       setItems((prev) => {
         if (prev.some((existing) => existing.id === item.id && existing.revision > item.revision))
           return prev

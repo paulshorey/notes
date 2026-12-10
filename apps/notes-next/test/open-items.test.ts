@@ -414,23 +414,22 @@ test("unsettled cleared drafts are neither reused by openNewDraft nor discarded 
   }
 })
 
-test("patchEntryForm clears deferredCreateLookup once replacement content makes a draft savable", () => {
+test("patchEntryForm preserves deferredCreateLookup across typing and undoing replacement text", () => {
   const { state: withDraft } = openNewDraft(openItems([1]), {})
   const draftKey = withDraft.activeKey!
   const deferred = patchEntry(withDraft, draftKey, { deferredCreateLookup: true })
 
-  // Non-savable metadata changes on a blank note draft preserve deferredCreateLookup.
-  const taggedOnly = patchEntryForm(deferred, draftKey, (form) => ({
-    ...form,
-    selectedTagIds: [5],
-  }))
-  assert.equal(findEntry(taggedOnly, draftKey)?.deferredCreateLookup, true)
-
-  // Typing replacement text makes the draft savable and clears deferredCreateLookup.
-  const replaced = patchEntryForm(taggedOnly, draftKey, (form) => ({
+  const typed = patchEntryForm(deferred, draftKey, (form) => ({
     ...form,
     description: "replacement text",
   }))
-  assert.equal(findEntry(replaced, draftKey)?.deferredCreateLookup, false)
-  assert.equal(findEntry(replaced, draftKey)?.form.description, "replacement text")
+  assert.equal(findEntry(typed, draftKey)?.deferredCreateLookup, true)
+  assert.equal(findEntry(typed, draftKey)?.form.description, "replacement text")
+
+  const undone = patchEntryForm(typed, draftKey, (form) => ({
+    ...form,
+    description: "",
+  }))
+  assert.equal(findEntry(undone, draftKey)?.deferredCreateLookup, true)
+  assert.equal(isEmptyDraft(findEntry(undone, draftKey)!), false)
 })

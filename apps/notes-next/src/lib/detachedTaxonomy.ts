@@ -2,7 +2,12 @@ import type { TagRecord } from "@lib/db-items"
 import { RequestError } from "@/lib/api"
 import { collectSessionFlushEntries } from "@/lib/openItemsExit"
 import { mergeStartupTags } from "@/lib/startupItems"
-import { markItemDeletedByUser, unmarkItemDeletedByUser, wasItemDeletedByUser } from "@/lib/userDeletedItems"
+import {
+  markItemDeletedByUser,
+  markItemDeletionConfirmed,
+  unmarkItemDeletedByUser,
+  wasItemDeletedByUser,
+} from "@/lib/userDeletedItems"
 import type { OpenItemEntry, OpenItemKey } from "@/stores/openItems"
 import { canSaveEntry } from "@/views/registry"
 import { isEntryDirty, type DetachedSave, type ItemSaveMode } from "@/workspace/shared"
@@ -235,9 +240,15 @@ export function runTrackedDelete(
   let deleteRequested = false
   const run = (async () => {
     try {
-      return await execute(() => {
+      const deleted = await execute(() => {
         deleteRequested = true
       })
+      if (deleted) {
+        markItemDeletionConfirmed(itemId)
+      } else if (!deleteRequested) {
+        unmarkItemDeletedByUser(itemId)
+      }
+      return deleted
     } catch (error) {
       unmarkItemDeletedByUser(itemId)
       if (isDefiniteDeleteRejection(deleteRequested, error) && deps.isSameScope()) {

@@ -16,7 +16,7 @@ import {
   collectSessionFlushEntries,
   selectKeepaliveExitItems,
 } from "@/lib/openItemsExit"
-import { wasItemDeletedByUser } from "@/lib/userDeletedItems"
+import { wasItemDeletedByUser, wasItemDeletionConfirmed } from "@/lib/userDeletedItems"
 import { itemEntryKey, type OpenItemEntry, type OpenItemKey } from "@/stores/openItems"
 import { createSaveAttempts } from "@/lib/saveAttempts"
 import { canSaveEntry, entrySaveAction } from "@/views/registry"
@@ -144,7 +144,7 @@ export function createSaveEngine({
         entry.needsReconcile ||
         saveInFlight.has(entry.key) ||
         (isEntryDirty(entry) && canSaveEntry(entry))
-      if (!deferredEmpty && !entry.conflict && !hasPendingTax && !needsWrite) continue
+      if (!entry.deferredCreateLookup && !entry.conflict && !hasPendingTax && !needsWrite) continue
       captured = true
 
       detachedSaves.set(entry.key, {
@@ -153,7 +153,7 @@ export function createSaveEngine({
         savedSignature: entry.savedSignature,
         baseRevision: entry.baseRevision,
         needsReconcile: entry.needsReconcile,
-        deferredCreateLookup: deferredEmpty,
+        deferredCreateLookup: entry.deferredCreateLookup,
         conflict: entry.conflict,
         baseTimeModified: entry.baseTimeModified,
         view: entry.view,
@@ -455,6 +455,11 @@ export function createSaveEngine({
 
       if (!currentScope()) return
       if (stored) {
+        if (wasItemDeletionConfirmed(stored.id)) {
+          pendingMissingTagNotices.delete(journalKey)
+          attempts.clear(journalKey)
+          return
+        }
         const live = currentSource()
         if (live?.itemId === stored.id && (live.baseRevision ?? 0) > stored.revision) return
         const baseline = acknowledgedForm(stored, accepted)
@@ -537,6 +542,7 @@ export function createSaveEngine({
     } catch (error) {
       if (getUser()?.id === currentUser.id && getWorkspaceId() === workspaceId) {
         if (error instanceof SaveConflict) {
+          if (wasItemDeletionConfirmed(error.item.id)) return false
           mergeSavedItem(currentUser.id, error.item)
           updateSources({ conflict: error.item })
           persistOpenItems()

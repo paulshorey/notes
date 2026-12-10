@@ -5,6 +5,7 @@ import { repairOpenEntryTaxonomy, type OpenEntryTaxonomy } from "@/lib/openItems
 import { normalizeLabel } from "@/lib/strings"
 import { closeEntry, type OpenItemEntry, type OpenItemsState } from "@/stores/openItems"
 import { isEntryDirty } from "@/workspace/shared"
+import { wasItemDeletionConfirmed } from "@/lib/userDeletedItems"
 
 export function mergeStartupItems(before: ItemRecord[], live: ItemRecord[], fresh: ItemRecord[]) {
   const original = new Map(before.map((item) => [item.id, item]))
@@ -17,6 +18,7 @@ export function mergeStartupItems(before: ItemRecord[], live: ItemRecord[], fres
     }
   }
   for (const id of original.keys()) if (!current.has(id)) merged.delete(id)
+  for (const id of merged.keys()) if (wasItemDeletionConfirmed(id)) merged.delete(id)
   return [...merged.values()]
 }
 

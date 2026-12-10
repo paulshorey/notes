@@ -65,6 +65,7 @@ import {
   runTrackedDelete,
   runTrackedTaxonomy,
 } from "@/lib/detachedTaxonomy"
+import { markItemDeletionConfirmed, unmarkItemDeletedByUser } from "@/lib/userDeletedItems"
 import {
   mergeStartupCategories,
   mergeStartupItems,
@@ -1429,6 +1430,7 @@ export function useTaxonomyActions(
    */
   const handleItemRestored = (item: ItemRecord) => {
     if (!user) return
+    unmarkItemDeletedByUser(item.id)
     const userId = user.id
     mergeSavedItem(userId, item)
     scheduleTaxonomyRefresh(userId)
@@ -1479,6 +1481,7 @@ export function useTaxonomyActions(
             signal: AbortSignal.timeout(BACKGROUND_WRITE_TIMEOUT_MS),
           })
           await readJson<{ ok: true }>(response)
+          markItemDeletionConfirmed(itemId)
           if (userRef.current?.id !== user.id || activeWorkspaceIdRef.current !== workspaceId)
             return true
           closeEntriesForItemInStore(itemId)

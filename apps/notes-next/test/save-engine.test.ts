@@ -23,8 +23,10 @@ import { stateWithDetachedSaves } from "../src/lib/openItemsExit"
 import { reconcileOpenItems, toSnapshot } from "../src/lib/openItemsStorage"
 import {
   markItemDeletedByUser,
+  markItemDeletionConfirmed,
   unmarkItemDeletedByUser,
   wasItemDeletedByUser,
+  wasItemDeletionConfirmed,
 } from "../src/lib/userDeletedItems"
 import { createSaveAttempts } from "../src/lib/saveAttempts"
 import { createSaveEngine, openItemWithDetachedSave } from "../src/lib/saveEngine"
@@ -38,6 +40,7 @@ import {
   openExistingItem,
   openNewDraft,
   patchEntry,
+  patchEntryForm,
   type OpenItemEntry,
 } from "../src/stores/openItems"
 import { useWorkspaceStore } from "../src/stores/workspaceStore"
@@ -191,6 +194,14 @@ function setup(
       patch: Partial<OpenItemEntry> | ((entry: OpenItemEntry) => Partial<OpenItemEntry>),
     ) => {
       ring = patchEntry(ring, key, patch)
+    },
+    patchEntryForm: (
+      key: string,
+      form:
+        | OpenItemEntry["form"]
+        | ((current: OpenItemEntry["form"]) => OpenItemEntry["form"]),
+    ) => {
+      ring = patchEntryForm(ring, key, form)
     },
     cached: () => cached,
     show: () => exitKeys.clear(),
@@ -2704,13 +2715,14 @@ test("typing replacement text into a cleared deferred-create draft saves on clos
   assert.equal(await h.save(), true)
   assert.equal(h.entry(draftKey)?.deferredCreateLookup, true)
 
-  // User types replacement text and closes before autosave fires.
-  h.edit("replacement text")
+  // User types replacement text via patchEntryForm and closes before autosave fires.
+  h.patchEntryForm(draftKey, (form) => ({ ...form, description: "replacement text" }))
   h.replies.push(failed()) // detached save attempt fails (offline)
   h.close()
   await new Promise((resolve) => setTimeout(resolve, 0))
 
   assert.equal(h.detachedSaves.get(draftKey)?.deferredCreateLookup, false)
+  assert.equal(h.detachedSaves.get(draftKey)?.needsReconcile, true)
   assert.equal(h.detachedSaves.get(draftKey)?.form.description, "replacement text")
 
   // Flush must still fail while offline (blocking sign-out rather than discarding the draft).
@@ -2818,5 +2830,188 @@ test("overlapping trash deletes updating workspace items functionally never rest
     useWorkspaceStore.getState().items.map((item) => item.id),
     [itemC.id],
   )
+  unmarkItemDeletedByUser(itemA.id)
+  unmarkItemDeletedByUser(itemB.id)
+  useWorkspaceStore.getState().reset()
+})
+
+test("typing and undoing replacement text through patchEntryForm keeps deferredCreateLookup for prepareGroupActionWrites", async () => {
+  let groupDialogOpen = false
+  const h = setup(original, { isGroupDialogOpen: () => groupDialogOpen })
+
+  h.newDraft()
+  const draftKey = h.active().key
+  const draftUid = h.active().uid
+
+  // Initial POST loses its reply; user clears text and lookup returns empty -> deferredCreateLookup = true.
+  h.patchEntryForm(draftKey, (form) => ({ ...form, description: "first draft" }))
+  h.replies.push(failed())
+  assert.equal(await h.save(), false)
+  const postSaveId = h.requests[0]!.body.saveId!
+
+  h.patchEntryForm(draftKey, (form) => ({ ...form, description: "" }))
+  h.replies.push(Response.json({ items: [] }))
+  assert.equal(await h.save(), true)
+  assert.equal(h.entry(draftKey)?.deferredCreateLookup, true)
+
+  // User types replacement text and undoes it back to empty before autosave runs.
+  h.patchEntryForm(draftKey, (form) => ({ ...form, description: "replacement" }))
+  h.patchEntryForm(draftKey, (form) => ({ ...form, description: "" }))
+  assert.equal(h.entry(draftKey)?.deferredCreateLookup, true)
+
+  // Closing retains the detached deferred-create marker for later reconciliation.
+  h.close()
+  assert.equal(h.detachedSaves.get(draftKey)?.deferredCreateLookup, true)
+
+  // Group preparation rechecks deferred creates and deletes the late-committed row before preview.
+  groupDialogOpen = true
+  const lateCommitted: ItemRecord = {
+    ...original,
+    id: 92,
+    uid: draftUid,
+    description: "first draft",
+    revision: 1,
+    lastSaveId: postSaveId,
+  }
+  h.replies.push(Response.json({ items: [lateCommitted] }))
+  h.replies.push(Response.json({ deleted: true }, { status: 200 }))
+  await prepareGroupActionWrites({
+    backgroundWrites: h.backgroundWrites,
+    settlePendingItemWrites: async () => {},
+    resumeDeferredCreateLookups: h.engine.resumeDeferredCreateLookups,
+    isSameScope: () => true,
+    getOpenItems: h.getOpenItems,
+    detachedSaves: h.detachedSaves,
+    saveEntry: h.engine.saveEntry,
+    persistOpenItems: () => {},
+  })
+
+  assert.equal(h.detachedSaves.size, 0)
+  const deleteRequest = h.requests.find((req) => req.method === "DELETE")
+  assert.equal(deleteRequest?.body.itemId, 92)
+  groupDialogOpen = false
+})
+
+test("confirmed trash deletion rejects a delayed save 200 and cleanup merge, while rejected delete lets edits resume", async () => {
+  const itemConfirmed: ItemRecord = {
+    ...original,
+    id: 201,
+    uid: "00000000-0000-4000-8000-000000000201",
+    description: "to trash",
+    revision: 1,
+  }
+  const itemKept: ItemRecord = {
+    ...original,
+    id: 202,
+    uid: "00000000-0000-4000-8000-000000000202",
+    description: "still live",
+    revision: 1,
+  }
+  unmarkItemDeletedByUser(itemConfirmed.id)
+  unmarkItemDeletedByUser(itemKept.id)
+
+  // Order 1: autosave PATCH is in flight, confirmed DELETE finishes first, then delayed PATCH 200 arrives.
+  const h1 = setup(itemConfirmed)
+  useWorkspaceStore.getState().reset()
+  useWorkspaceStore.getState().setItems([itemConfirmed, itemKept])
+
+  let releasePatch1!: (reply: Response) => void
+  h1.replies.push(
+    new Promise((resolve) => {
+      releasePatch1 = resolve
+    }),
+  )
+  h1.edit("edited right before trash")
+  const patchPromise1 = h1.save()
+  await new Promise((resolve) => setTimeout(resolve, 0))
+  assert.ok(releasePatch1)
+
+  const delete1 = await runTrackedDelete(
+    itemConfirmed.id,
+    {
+      backgroundWrites: h1.backgroundWrites,
+      pendingDeletes: new Map(),
+      detachedSaves: h1.detachedSaves,
+      isSameScope: () => true,
+      saveEntry: h1.engine.saveEntry,
+      onError: () => {},
+    },
+    async (markRequested) => {
+      markRequested()
+      markItemDeletionConfirmed(itemConfirmed.id)
+      useWorkspaceStore
+        .getState()
+        .setItems((prev) => prev.filter((item) => item.id !== itemConfirmed.id))
+      return true
+    },
+  )
+  assert.equal(delete1, true)
+  assert.equal(wasItemDeletionConfirmed(itemConfirmed.id), true)
+
+  // Cleanup GET starts after delete removed itemConfirmed from live items.
+  const beforeCleanup = useWorkspaceStore.getState().items
+  const staleSaved: ItemRecord = {
+    ...itemConfirmed,
+    description: "edited right before trash",
+    revision: 2,
+  }
+  releasePatch1(saved(staleSaved))
+  await patchPromise1
+
+  // Delayed PATCH 200 must not merge back into saved state or survive cleanup merge.
+  assert.notEqual(h1.cached()?.revision, 2)
+  const merged = mergeStartupItems(beforeCleanup, [staleSaved, itemKept], [staleSaved, itemKept])
+  assert.deepEqual(
+    merged.map((item) => item.id),
+    [itemKept.id],
+  )
+  unmarkItemDeletedByUser(itemConfirmed.id)
+
+  // Order 2: PATCH 200 arrives while DELETE is in flight, then DELETE is rejected -> edits resume from rev 2.
+  const h2 = setup(itemKept)
+  let releaseDelete2!: () => void
+  const deletePromise2 = runTrackedDelete(
+    itemKept.id,
+    {
+      backgroundWrites: h2.backgroundWrites,
+      pendingDeletes: new Map(),
+      detachedSaves: h2.detachedSaves,
+      isSameScope: () => true,
+      saveEntry: h2.engine.saveEntry,
+      onError: () => {},
+    },
+    async (markRequested) => {
+      markRequested()
+      await new Promise<void>((resolve) => {
+        releaseDelete2 = resolve
+      })
+      throw new RequestError("Forbidden", 403)
+    },
+  )
+  await new Promise((resolve) => setTimeout(resolve, 0))
+  assert.equal(wasItemDeletedByUser(itemKept.id), true)
+  assert.equal(wasItemDeletionConfirmed(itemKept.id), false)
+
+  // In-flight PATCH 200 still lands cleanly because deletion is not yet confirmed.
+  h2.edit("edit while delete pending")
+  const rev2: ItemRecord = { ...itemKept, description: "edit while delete pending", revision: 2 }
+  h2.replies.push(saved(rev2))
+  assert.equal(await h2.save(), true)
+  assert.equal(h2.active().baseRevision, 2)
+  assert.equal(h2.cached()?.revision, 2)
+
+  // Reject the delete; user can continue editing from revision 2 to revision 3.
+  releaseDelete2()
+  assert.equal(await deletePromise2, false)
+  assert.equal(wasItemDeletedByUser(itemKept.id), false)
+
+  h2.edit("edit after rejected delete")
+  const rev3: ItemRecord = { ...itemKept, description: "edit after rejected delete", revision: 3 }
+  h2.replies.push(saved(rev3))
+  assert.equal(await h2.save(), true)
+  assert.equal(h2.requests.at(-1)?.body.expectedRevision, 2)
+  assert.equal(h2.active().baseRevision, 3)
+  assert.equal(h2.cached()?.description, "edit after rejected delete")
+  unmarkItemDeletedByUser(itemKept.id)
   useWorkspaceStore.getState().reset()
 })
