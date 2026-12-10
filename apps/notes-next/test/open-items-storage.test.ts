@@ -115,6 +115,18 @@ test("a clean entry adopts a newer server record", () => {
   assert.equal(state.openItems[0]?.baseTimeModified, server.timeModified)
 })
 
+test("reload keeps acknowledged editor whitespace when the stored text matches", () => {
+  const item = makeItem(1, "original")
+  const raw = "  original  \n"
+  const draft = cleanEntry({ ...item, description: raw })
+  const snapshot = snapshotOf([{ ...draft, baseRevision: item.revision }])
+
+  const { state } = reconcileOpenItems(snapshot, lookupFrom([item]))
+  const entry = state.openItems[0]!
+  assert.equal(entry.form.description, raw)
+  assert.equal(entry.savedSignature, serializeItemDraft(item.id, entry.form))
+})
+
 test("a dirty entry keeps the local draft even when the server is newer", () => {
   const stored = makeItem(1, "original")
   const server = makeItem(1, "edited elsewhere", "2026-04-01T00:00:00.000Z")

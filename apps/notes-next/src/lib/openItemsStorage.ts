@@ -5,8 +5,8 @@ import { newPublicUid } from "@/lib/publicUid"
 import { ITEM_KINDS, type ItemKindKey } from "@lib/db-items/contracts/item-kinds"
 import { DEFAULT_VIEW_KIND } from "@/views/registry"
 import type { ItemRecord } from "@lib/db-items"
-import { itemToFormState, type TextCaptureFormState } from "@/types/items"
-import { serializeItemDraft } from "@/lib/itemDraft"
+import type { TextCaptureFormState } from "@/types/items"
+import { acknowledgedForm, serializeItemDraft } from "@/lib/itemDraft"
 import { itemFilingLabel, type ItemFiling } from "@/lib/itemFiling"
 import {
   createEmptyOpenItemsState,
@@ -524,7 +524,7 @@ export const reconcileOpenItems = (
       // Clean, so the server copy wins. Recompute the signature from the form
       // we just adopted, otherwise the entry loads dirty and autosaves the
       // server's own data straight back at it.
-      const form = itemToFormState(record)
+      const form = acknowledgedForm(record, base.form)
       entries.push({
         ...base,
         uid: record.uid,

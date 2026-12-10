@@ -1,7 +1,6 @@
 import type { ItemRecord } from "@lib/db-items"
-import { itemToFormState } from "@/types/items"
 import { itemFilingLabel } from "@/lib/itemFiling"
-import { serializeItemDraft } from "@/lib/itemDraft"
+import { acknowledgedForm, serializeItemDraft } from "@/lib/itemDraft"
 import { closeEntry, type OpenItemsState } from "@/stores/openItems"
 import { isEntryDirty } from "@/workspace/shared"
 
@@ -10,8 +9,8 @@ export function mergeStartupItems(before: ItemRecord[], live: ItemRecord[], fres
   const current = new Map(live.map((item) => [item.id, item]))
   const merged = new Map(fresh.map((item) => [item.id, item]))
   for (const item of live) {
-    const remote = merged.get(item.id)
-    if (remote ? item.revision > remote.revision : original.get(item.id) !== item) {
+    const comparison = merged.get(item.id) ?? original.get(item.id)
+    if (!comparison || item.revision > comparison.revision) {
       merged.set(item.id, item)
     }
   }
@@ -43,7 +42,7 @@ export function refreshOpenEntries(
     if (!record) {
       state = closeEntry(state, entry.key).state
     } else if (entry.baseRevision == null || record.revision > entry.baseRevision) {
-      const form = itemToFormState(record)
+      const form = acknowledgedForm(record, entry.form)
       state = {
         ...state,
         openItems: state.openItems.map((open) =>

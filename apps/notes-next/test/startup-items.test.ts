@@ -42,7 +42,7 @@ test("late startup keeps a local save, keystrokes, in-flight write, closed item 
   })
   live = closeEntry(live, key(4)).state
   live = openNewDraft(live, {}).state
-  const local = [item(1, 2), items[1]!, items[2]!, items[4]!, item(6, 1)]
+  const local = [item(1, 2), items[1]!, items[2]!, { ...items[4]! }, item(6, 1)]
   const merged = mergeStartupItems(items, local, [item(1, 1), item(2, 2), item(3, 2), item(4, 2)])
   assert.equal(merged.find((record) => record.id === 1)?.revision, 2)
   assert.equal(

@@ -69,7 +69,7 @@ export function FeedbackNotifications({
           saveConflictItem,
         )
       : []
-  const deleting = entry && entry.itemId !== null && !draftHoldsContent(entry.form)
+  const deleting = entry && !draftHoldsContent(entry.form)
   if (!saveConflictItem && !statusMessage && !errorMessage && !searchErrorMessage) {
     return null
   }

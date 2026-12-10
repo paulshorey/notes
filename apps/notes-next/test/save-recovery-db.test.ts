@@ -116,6 +116,7 @@ describe("recovering editor saves through the item routes", { skip: !testUrl }, 
         ring = patchEntry(ring, active().key, { form: { ...active().form, description } })
       },
       resolve: () => saver.keepEntryOverStoredItem(active().conflict!),
+      acceptStored: () => saver.acceptStoredItem(active().conflict!),
       save: () => saver.saveEntry(active().key, "autosave"),
       hide: async () => {
         exitKeys.clear()
@@ -217,6 +218,34 @@ describe("recovering editor saves through the item routes", { skip: !testUrl }, 
     assert.equal(await h.save(), true)
     assert.deepEqual(await h.stored(), [])
   })
+  for (const deleteItem of [false, true]) {
+    test(`a cleared draft with an unfamiliar revision can ${deleteItem ? "explicitly delete it" : "adopt it without a write"}`, async () => {
+      const h = await setup()
+      h.edit("first")
+      await h.hide()
+      await h.external({ description: "changed elsewhere" })
+      await h.reload()
+      h.edit("")
+
+      assert.equal(await h.save(), false)
+      assert.equal(h.active().itemId, null)
+      const conflict = h.active().conflict!
+      assert.equal(conflict.description, "changed elsewhere")
+      assert.deepEqual(h.requests.map((request) => request.method), ["POST", "POST"])
+
+      if (deleteItem) {
+        assert.equal(await h.resolve(), true)
+        assert.equal(h.requests[2]?.method, "DELETE")
+        assert.equal(h.requests[2]?.body.expectedRevision, conflict.revision)
+        assert.deepEqual(await h.stored(), [])
+      } else {
+        assert.equal(await h.acceptStored(), true)
+        assert.equal(h.requests.length, 2)
+        assert.equal(h.active().form.description, conflict.description)
+        assert.equal((await h.stored())[0]?.revision, conflict.revision)
+      }
+    })
+  }
   for (const timing of ["before lookup", "before retry"] as const) {
     test(`a genuine edit ${timing} protects a deliberate return to the same text`, async () => {
       const h = await setup()
