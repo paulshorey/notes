@@ -4,7 +4,7 @@ import type { FormEvent, ReactNode } from "react"
 import { useRef, useState } from "react"
 import { Button, Checkbox, Popup, Select, Text, TextInput } from "@gravity-ui/uikit"
 import { Notification } from "@mantine/core"
-import { ClockCounterClockwise, Plus, User, X } from "@phosphor-icons/react"
+import { ClockCounterClockwise, User, X } from "@phosphor-icons/react"
 import type { UserSummary } from "@lib/db-items"
 import { PasswordResetModal } from "@/components/account/PasswordResetModal"
 import { SAVE_STATUS_LABELS } from "@/constants/items"
@@ -137,7 +137,6 @@ interface WorkspaceActionsProps {
   isAnonymous: boolean
   pasteUrlAsMarkdown: boolean
   onPasteUrlAsMarkdownChange: (enabled: boolean) => void
-  onAddItem: () => void
   drawerToggle?: ReactNode
   onLogout: () => void
   maxOpenItems: number
@@ -166,7 +165,6 @@ export function WorkspaceActions({
   isAnonymous,
   pasteUrlAsMarkdown,
   onPasteUrlAsMarkdownChange,
-  onAddItem,
   drawerToggle,
   onLogout,
   maxOpenItems,
@@ -269,18 +267,6 @@ export function WorkspaceActions({
 
   return (
     <div className={styles.actions}>
-      <Button
-        view="flat"
-        size="m"
-        onClick={onAddItem}
-        aria-label="Add item"
-        title="Add item"
-        className={styles.actionButton}
-      >
-        <Button.Icon>
-          <Plus size={16} aria-hidden />
-        </Button.Icon>
-      </Button>
       <RecentItemsMenu
         filingLabelFor={filingLabelFor}
         onSelect={onSelectOpenItem}

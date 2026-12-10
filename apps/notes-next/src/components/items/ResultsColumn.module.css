@@ -43,13 +43,15 @@
   padding: 8px 10px 0 0;
 }
 
-.contentPicker,
+.primaryControls,
 .workspacePicker {
   flex: 0 0 auto;
   padding-inline-end: 10px;
 }
 
-.contentPicker {
+.primaryControls {
+  display: grid;
+  gap: 6px;
   padding-block: 6px;
 }
 
@@ -58,7 +60,7 @@
 }
 
 .actions button:focus-visible,
-.contentPicker button:focus-visible,
+.primaryControls button:focus-visible,
 .workspacePicker button:focus-visible {
   outline-offset: -2px;
 }
@@ -485,7 +487,7 @@
   }
 
   .actions,
-  .contentPicker,
+  .primaryControls,
   .workspacePicker,
   .accordionSection {
     padding-inline-start: 10px;
@@ -509,7 +511,7 @@
     width: 100%;
     block-size: 90%;
     overflow: hidden;
-    border-radius: 0 0 12px 12px;
+    border-radius: 12px;
     background: var(--g-color-base-float);
     transform: none;
     transition: block-size 0.4s ease;
@@ -531,25 +533,23 @@
 
   .actions {
     display: flex;
-    min-height: var(--notes-sidebar-action-height);
+    box-sizing: border-box;
+    min-height: calc(var(--notes-sidebar-action-height) + var(--notes-sidebar-top-inset));
     flex-direction: column;
     justify-content: center;
-    padding: 0 10px;
+    padding: var(--notes-sidebar-top-inset) 10px 0;
   }
 
-  .phonePickers {
-    display: grid;
+  .primaryControls {
     box-sizing: border-box;
-    flex: 0 0 auto;
     grid-template-columns: repeat(2, minmax(0, 1fr));
-    gap: 6px;
-    block-size: calc(var(--notes-sidebar-picker-row-height) + var(--notes-sidebar-top-inset));
-    padding: calc(6px + var(--notes-sidebar-top-inset)) 10px 6px;
+    block-size: var(--notes-sidebar-picker-row-height);
   }
 
-  .phonePickers > * {
-    min-width: 0;
-    padding: 0;
+  .workspacePicker {
+    box-sizing: border-box;
+    block-size: var(--notes-sidebar-workspace-row-height);
+    padding-block-end: 6px;
   }
 
   .itemResults {

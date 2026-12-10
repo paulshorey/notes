@@ -72,10 +72,10 @@
 @media (max-width: 600px) {
   .userMenu,
   .recentMenu {
-    /* Leave room for both header rows, the popup offset, and device insets. */
+    /* Leave room for the action row, popup offset, and device insets. */
     max-height: min(
       420px,
-      calc(100dvh - 104px - env(safe-area-inset-top, 0px) - env(safe-area-inset-bottom, 0px))
+      calc(100dvh - 60px - env(safe-area-inset-top, 0px) - env(safe-area-inset-bottom, 0px))
     );
     overflow-y: auto;
   }

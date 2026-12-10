@@ -73,6 +73,7 @@ interface ResultsColumnProps {
   navigationRef: RefObject<HTMLElement | null>
   onKeyDown: (event: KeyboardEvent<HTMLElement>) => void
   actions: ReactNode
+  newItemButton: ReactNode
   contentPicker: ReactNode
   workspacePicker: ReactNode
   workspaceId: number | null
@@ -116,6 +117,7 @@ export function ResultsColumn({
   navigationRef,
   onKeyDown,
   actions,
+  newItemButton,
   contentPicker,
   workspacePicker,
   workspaceId,
@@ -299,9 +301,6 @@ export function ResultsColumn({
     />
   )
 
-  const contentPickerRow = <div className={styles.contentPicker}>{contentPicker}</div>
-  const workspacePickerRow = <div className={styles.workspacePicker}>{workspacePicker}</div>
-
   return (
     <div
       className={`${styles.resultsColumnShell} ${
@@ -318,16 +317,13 @@ export function ResultsColumn({
         tabIndex={-1}
         onKeyDown={onKeyDown}
       >
-        {phoneMode && (
-          <div className={styles.phonePickers}>
-            {contentPickerRow}
-            {workspacePickerRow}
-          </div>
-        )}
         <div className={styles.actions}>{actions}</div>
-        {!phoneMode && contentPickerRow}
+        <div className={styles.primaryControls}>
+          {newItemButton}
+          {contentPicker}
+        </div>
+        <div className={styles.workspacePicker}>{workspacePicker}</div>
         <div id="notes-navigation-body" className={styles.itemResults} inert={!visible}>
-          {!phoneMode && workspacePickerRow}
           <AccordionSection
             id="categories"
             title="Categories"

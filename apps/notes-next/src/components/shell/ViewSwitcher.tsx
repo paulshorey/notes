@@ -21,8 +21,8 @@ export function ViewSwitcher({
       variant="prominent"
       value={active.kind}
       triggerClassName={triggerClassName}
-      triggerLabel="jot.new"
-      triggerAriaLabel={`jot.new ${active.kind}, content type`}
+      triggerSuffix="type"
+      triggerAriaLabel={`Current content type, ${active.kind}`}
       listboxAriaLabel="Content types"
       options={viewOptions}
       selectedIds={[active.route]}

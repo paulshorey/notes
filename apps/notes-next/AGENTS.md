@@ -213,12 +213,12 @@ between views, so the session, the open-item ring, and pending saves carry acros
 - All database access and embedding logic is in `@lib/db-items`. API routes call `itemsAppService` from `@lib/db-items/services/items-app` — no SQL or Jina calls in this package.
 - Use Zustand stores under `src/stores/` for app-wide UI state. Prefer store actions/selectors over passing state and callbacks through multiple component layers.
 
-The sidebar starts with the workspace actions, followed by the content-type picker,
-workspace picker, and navigation accordions. Above 1024px it is a visible, resizable
-right column. From 601px through 1024px it opens as a right drawer from the top-right
-button. Up to 600px the sidebar opens from the top. The content-type and workspace
-pickers share the first row, with workspace actions directly below. Both rows stay
-visible in both states, and the expanded accordions scroll below them. The hamburger
+The sidebar begins with the workspace actions, followed by the new item button,
+content-type picker, workspace picker, and navigation accordions. Above 1024px it
+is a visible, resizable right column. From 601px through 1024px it opens as a
+right drawer from the top-right button. Up to 600px it opens from the top, with the
+new item button next to the content-type picker. The actions, new item button,
+and both pickers stay visible when the phone sidebar is collapsed. The hamburger
 inside the drawer and a click on the backdrop close either overlay.
 `useSidebarDrawer` keeps the open state when switching between the two overlay
 layouts and applies their closed default when entering from desktop. Keep the

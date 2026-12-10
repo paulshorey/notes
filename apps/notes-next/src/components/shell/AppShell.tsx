@@ -4,7 +4,7 @@ import { useRouter } from "next/navigation"
 import { isKind } from "@lib/db-items/contracts/item-kinds"
 import { type KeyboardEvent, type ReactNode, useLayoutEffect, useRef } from "react"
 import { Button, Text } from "@gravity-ui/uikit"
-import { List } from "@phosphor-icons/react"
+import { List, Plus } from "@phosphor-icons/react"
 import { itemsSelectionPath, readItemsUrlSelection } from "@/lib/itemsUrlSelection"
 import { FeedbackNotifications } from "@/components/items/FeedbackNotifications"
 import { ResultsColumn } from "@/components/items/ResultsColumn"
@@ -296,10 +296,6 @@ export function AppShell({ children }: { children: ReactNode }) {
               isAnonymous={authSession?.user?.isAnonymous ?? false}
               pasteUrlAsMarkdown={pasteUrlAsMarkdown}
               onPasteUrlAsMarkdownChange={handlePasteUrlAsMarkdownChange}
-              onAddItem={() => {
-                handleCancelEdit()
-                closeIfDrawer()
-              }}
               drawerToggle={
                 drawerMode && (
                   <Button
@@ -341,6 +337,20 @@ export function AppShell({ children }: { children: ReactNode }) {
               onDismissLoginError={() => setErrorMessage(null)}
             />
           }
+          newItemButton={
+            <button
+              type="button"
+              aria-label="New item"
+              className={`${styles.sidebarPickerTrigger} ${styles.newItemButton}`}
+              onClick={() => {
+                handleCancelEdit()
+                closeIfDrawer()
+              }}
+            >
+              <Plus size={16} weight="bold" aria-hidden />
+              new
+            </button>
+          }
           contentPicker={
             <ViewSwitcher triggerClassName={styles.sidebarPickerTrigger} onChange={closeIfDrawer} />
           }
@@ -349,7 +359,6 @@ export function AppShell({ children }: { children: ReactNode }) {
               variant="prominent"
               value={workspaceLabel}
               triggerClassName={styles.sidebarPickerTrigger}
-              triggerLabel="in"
               triggerSuffix="space"
               triggerAriaLabel={`Current workspace, ${workspaceLabel}`}
               listboxAriaLabel="Workspace options"
