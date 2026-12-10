@@ -115,14 +115,7 @@ export function NotesView() {
               editorAutofocus={wantsExplicitFocus}
               editorFocusNonce={wantsExplicitFocus ? explicitFocus.nonce : 0}
               canClose={multipleOpen || !isEmptyDraft(entry)}
-              onCloseEntry={() => {
-                const isClosingLast = openItems.length <= 1
-                handleCloseOpenItem(entry.key)
-                if (isClosingLast) {
-                  const nextKey = useItemsAppStore.getState().activeKey
-                  setExplicitFocus((current) => ({ key: nextKey, nonce: current.nonce + 1 }))
-                }
-              }}
+              onCloseEntry={() => handleCloseOpenItem(entry.key)}
             />
           </div>
         )

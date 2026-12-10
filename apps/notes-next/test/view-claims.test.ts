@@ -154,6 +154,20 @@ test("every open or activation is an open request, even for the active entry", (
   reset()
 })
 
+test("closing the sole open entry counts as an open request so both Recent and corner X focus the fresh draft", () => {
+  reset()
+  store().openExistingItem(item(1))
+  const before = store().openRequestCount
+
+  store().closeEntry("note:1")
+
+  assert.equal(store().openItems.length, 1)
+  assert.equal(store().openItems[0]?.itemId, null)
+  assert.equal(store().openItems[0]?.autofocus, true)
+  assert.equal(store().openRequestCount, before + 1)
+  reset()
+})
+
 test("focusEntry activates in place without counting as an open request or discarding an empty draft", () => {
   reset()
   store().openExistingItem(item(1))

@@ -72,6 +72,7 @@ import type { ItemListsOutput } from "./useItemLists"
 
 /** Browsers refuse a keepalive request whose body is 64 KiB or more; this leaves room. */
 const KEEPALIVE_BODY_LIMIT = 60 * 1024
+const BACKGROUND_WRITE_TIMEOUT_MS = 30_000
 
 export function useTaxonomyActions(
   ctx: WorkspaceStateOutput &
@@ -204,6 +205,7 @@ export function useTaxonomyActions(
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ userId: user.id, workspaceId: activeWorkspaceId, label }),
+        signal: AbortSignal.timeout(BACKGROUND_WRITE_TIMEOUT_MS),
       })
       const data = await readJson<import("@lib/db-items").StatusResponse>(response)
       if (useWorkspaceStore.getState().activeWorkspaceId !== activeWorkspaceId) return null
@@ -375,6 +377,7 @@ export function useTaxonomyActions(
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ userId: user.id, workspaceId, label }),
+        signal: AbortSignal.timeout(BACKGROUND_WRITE_TIMEOUT_MS),
       })
       const data = await readJson<CreateTagResponse>(response)
       if (!isSameTaxonomyScope(user.id, workspaceId)) return null
@@ -506,6 +509,7 @@ export function useTaxonomyActions(
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ userId: user.id, workspaceId, label }),
+        signal: AbortSignal.timeout(BACKGROUND_WRITE_TIMEOUT_MS),
       })
       const data = await readJson<CreateCategoryResponse>(response)
       if (
@@ -601,6 +605,7 @@ export function useTaxonomyActions(
           categoryId: category.id,
           label,
         }),
+        signal: AbortSignal.timeout(BACKGROUND_WRITE_TIMEOUT_MS),
       })
       const data = await readJson<CreateCategoryResponse>(response)
       if (!data.subcategory) throw new Error("The subcategory was not created.")
@@ -1382,7 +1387,7 @@ export function useTaxonomyActions(
     clearMessages()
     setDeletingItemId(itemId)
     try {
-      return await runTrackedDelete(
+      const deleted = await runTrackedDelete(
         itemId,
         {
           backgroundWrites: backgroundWritesRef.current,
@@ -1402,6 +1407,7 @@ export function useTaxonomyActions(
             method: "DELETE",
             headers: { "Content-Type": "application/json" },
             body: JSON.stringify({ userId: user.id, itemId, workspaceId }),
+            signal: AbortSignal.timeout(BACKGROUND_WRITE_TIMEOUT_MS),
           })
           await readJson<{ ok: true }>(response)
           if (userRef.current?.id !== user.id || activeWorkspaceIdRef.current !== workspaceId)
@@ -1419,12 +1425,15 @@ export function useTaxonomyActions(
           setSearchResults((previous) => previous.filter(({ item }) => item.id !== itemId))
           persistOpenItemsRef.current()
           setStatusMessage("Item moved to the trash.")
-          await refreshAfterWorkspaceCleanup(user.id, workspaceId).catch((error) =>
-            setErrorMessage(`The item was deleted. ${getErrorMessage(error)}`),
-          )
           return true
         },
       )
+      if (deleted && userRef.current?.id === user.id && activeWorkspaceIdRef.current === workspaceId) {
+        await refreshAfterWorkspaceCleanup(user.id, workspaceId).catch((error) =>
+          setErrorMessage(`The item was deleted. ${getErrorMessage(error)}`),
+        )
+      }
+      return deleted
     } finally {
       setDeletingItemId(null)
     }

@@ -1603,6 +1603,61 @@ test("overlapping deletes on stacked cards deduplicate same-item DELETE and prev
   unmarkItemDeletedByUser(itemB.id)
 })
 
+test("a stalled post-delete refresh and a timed-out tracked write do not wedge subsequent session flushes", async () => {
+  unmarkItemDeletedByUser(original.id)
+  const h = setup()
+
+  // Simulate DELETE acknowledging while post-delete bootstrap refresh stalls indefinitely.
+  let neverResolvesRefresh: Promise<void> | null = null
+  const deleted = await runTrackedDelete(
+    original.id,
+    {
+      backgroundWrites: h.backgroundWrites,
+      detachedSaves: h.detachedSaves,
+      isSameScope: () => true,
+      saveEntry: h.engine.saveEntry,
+      onError: () => {},
+    },
+    async (markRequested) => {
+      markRequested()
+      return true
+    },
+  )
+  assert.equal(deleted, true)
+  if (deleted) {
+    neverResolvesRefresh = new Promise<void>(() => {})
+  }
+  assert.ok(neverResolvesRefresh)
+  assert.equal(h.backgroundWrites.size, 0, "post-delete refresh runs outside backgroundWrites")
+  assert.equal(await h.engine.flushAllPendingSaves(), true)
+
+  // A timed-out tracked taxonomy request rejects, clears backgroundWrites, and lets the next flush succeed.
+  unmarkItemDeletedByUser(original.id)
+  const item = h.active()
+  const deps = {
+    getOpenItems: h.getOpenItems,
+    detachedSaves: h.detachedSaves,
+    pendingTaxonomyByUid: h.pendingTaxonomyByUid,
+    directWrites: h.backgroundWrites,
+    isSameScope: () => true,
+    patchEntry: h.patchEntry,
+    persistOpenItems: () => {},
+    saveEntry: h.engine.saveEntry,
+  }
+  const timedOut = runTrackedTaxonomy(deps, item.key, item.uid, async () => {
+    try {
+      await Promise.reject(new DOMException("The operation was aborted due to timeout", "TimeoutError"))
+      return true
+    } catch {
+      return false
+    }
+  })
+  assert.equal(await h.engine.flushAllPendingSaves(), false)
+  assert.equal(await timedOut, false)
+  assert.equal(h.backgroundWrites.size, 0)
+  assert.equal(await h.engine.flushAllPendingSaves(), true)
+})
+
 test("selecting a note created in the current session from sidebar search targets its draft key for revealText", async () => {
   const h = setup(null)
   const draftKey = h.active().key

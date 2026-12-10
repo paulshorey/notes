@@ -273,8 +273,14 @@ export const useItemsAppStore = create<ItemsAppStore>((set, get) => {
     commitRingWithClaim(state)
   },
   closeEntry: (key) => {
+    const prevOpenCount = get().openItems.length
     const { state, removed } = closeEntryIn(openItemsSlice(get()), key, get().maxOpenItems)
-    commitRingWithClaim(state)
+    const replacedLastWithDraft =
+      removed.length > 0 &&
+      prevOpenCount === 1 &&
+      state.openItems.length === 1 &&
+      state.activeKey !== key
+    commitRingWithClaim(state, { opened: replacedLastWithDraft })
     return removed
   },
   closeEntriesForItem: (itemId) => {
