@@ -62,7 +62,7 @@ import {
   prepareGroupActionWrites,
   pruneDeletedTagsFromDetachedSaves,
   recoverPrunedTagIds,
-  retainSelectedRecoverableTags,
+  resolveTagValuesForEntry,
   runTrackedDelete,
   runTrackedTaxonomy,
 } from "@/lib/detachedTaxonomy"
@@ -166,28 +166,21 @@ export function useTaxonomyActions(
     nextValues: string[],
     targetKey: OpenItemKey | null = activeKey,
   ) => {
-    const cleanedValues: string[] = []
-    const seen = new Set<string>()
-
-    for (const rawValue of nextValues) {
-      const value = normalizeLabel(rawValue)
-      const normalized = normalizeLabel(value)
-      if (normalized === "" || seen.has(normalized)) {
-        continue
-      }
-      seen.add(normalized)
-      cleanedValues.push(value)
-    }
-
-    const nextSelectedTagIds = cleanedValues.flatMap((value) => {
-      const matchingTag = tags.find((tag) => normalizeLabel(tag.label) === normalizeLabel(value))
-      return matchingTag ? [matchingTag.id] : []
-    })
-    const nextPendingLabels = cleanedValues.filter(
-      (value) => !tags.some((tag) => normalizeLabel(tag.label) === normalizeLabel(value)),
-    )
-
     if (targetKey === null) return
+    const currentEntry = useItemsAppStore
+      .getState()
+      .openItems.find((entry) => entry.key === targetKey)
+    const userId = user?.id
+    const workspaceId = activeWorkspaceId
+    const { selectedTagIds: nextSelectedTagIds, pendingTagLabels: nextPendingLabels } =
+      resolveTagValuesForEntry(
+        nextValues,
+        tags,
+        currentEntry?.form.selectedTagIds ?? [],
+        userId != null && workspaceId != null
+          ? (id) => tagRecoveryRef.current.getRecoverableLabel(id, userId, workspaceId)
+          : undefined,
+      )
 
     patchEntry(targetKey, (entry) => ({
       form: { ...entry.form, selectedTagIds: nextSelectedTagIds },
@@ -965,13 +958,7 @@ export function useTaxonomyActions(
           : data.items
       const nextTags =
         data.activeWorkspaceId === workspaceId
-          ? retainSelectedRecoverableTags(
-              mergeStartupTags(beforeTags, useWorkspaceStore.getState().tags, data.tags),
-              store.openItems,
-              tagRecoveryRef.current,
-              userId,
-              workspaceId,
-            )
+          ? mergeStartupTags(beforeTags, useWorkspaceStore.getState().tags, data.tags)
           : data.tags
       if (!nextTags.some(({ id }) => id === store.selectedTagId)) store.setSelectedTagId(null)
       setWorkspaces(data.workspaces)
@@ -1031,7 +1018,6 @@ export function useTaxonomyActions(
       setTags,
       setUserPreferences,
       setWorkspaces,
-      tagRecoveryRef,
       userRef,
     ],
   )

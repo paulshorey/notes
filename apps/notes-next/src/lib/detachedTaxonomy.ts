@@ -275,8 +275,9 @@ interface TagLineage {
   label: string
   currentId: number
   aliasIds: Set<number>
+  createdSeq: number
   recoverable: boolean
-  pendingDelete: Promise<boolean> | null
+  pendingDeletes: Set<Promise<boolean>>
   deleted: boolean
 }
 
@@ -289,6 +290,7 @@ interface TagLineage {
  */
 export function createTagRecoveryTracker() {
   const byId = new Map<number, TagLineage>()
+  let nextSeq = 1
 
   const getForScope = (id: number, userId: number, workspaceId: number) => {
     const lineage = byId.get(id)
@@ -311,8 +313,9 @@ export function createTagRecoveryTracker() {
         label: tag.label,
         currentId: tag.id,
         aliasIds: new Set([tag.id]),
+        createdSeq: nextSeq++,
         recoverable: true,
-        pendingDelete: null,
+        pendingDeletes: new Set(),
         deleted: false,
       }
       byId.set(tag.id, lineage)
@@ -327,16 +330,13 @@ export function createTagRecoveryTracker() {
           lineage.aliasIds.add(id)
           byId.set(id, lineage)
         }
+        lineage.createdSeq = Math.max(lineage.createdSeq, existing.createdSeq)
         if (existing.deleted) {
           lineage.deleted = true
           lineage.recoverable = false
         }
-        if (existing.pendingDelete) {
-          const prev = lineage.pendingDelete
-          const next = existing.pendingDelete
-          lineage.pendingDelete = prev
-            ? Promise.all([prev, next]).then(([a, b]) => a || b)
-            : next
+        for (const pending of existing.pendingDeletes) {
+          lineage.pendingDeletes.add(pending)
         }
       }
       lineage.aliasIds.add(newTag.id)
@@ -369,8 +369,9 @@ export function createTagRecoveryTracker() {
           label: tag.label,
           currentId: tag.id,
           aliasIds: new Set([tag.id]),
+          createdSeq: nextSeq++,
           recoverable: false,
-          pendingDelete: null,
+          pendingDeletes: new Set(),
           deleted: false,
         }
         byId.set(tag.id, lineage)
@@ -401,11 +402,11 @@ export function createTagRecoveryTracker() {
           return false
         }
       })()
-      tracked.pendingDelete = run
+      tracked.pendingDeletes.add(run)
       const deleted = await run
       const target = currentLineage()
-      if (tracked.pendingDelete === run) tracked.pendingDelete = null
-      if (target.pendingDelete === run) target.pendingDelete = null
+      tracked.pendingDeletes.delete(run)
+      target.pendingDeletes.delete(run)
       if (threw) throw caughtError
       return { deleted, aliasIds: new Set(target.aliasIds) }
     },
@@ -414,13 +415,27 @@ export function createTagRecoveryTracker() {
       return getForScope(id, userId, workspaceId)
     },
 
-    findLineagesByLabel(userId: number, workspaceId: number, label: string): TagLineage[] {
+    getRecoverableLabel(id: number, userId: number, workspaceId: number): string | null {
+      const lineage = getForScope(id, userId, workspaceId)
+      if (!lineage || !lineage.recoverable || lineage.deleted || lineage.pendingDeletes.size > 0) {
+        return null
+      }
+      return lineage.label
+    },
+
+    findLineagesByLabel(
+      userId: number,
+      workspaceId: number,
+      label: string,
+      minCreatedSeq = 0,
+    ): TagLineage[] {
       const normalized = normalizeLabel(label)
       const seen = new Set<TagLineage>()
       for (const lineage of byId.values()) {
         if (
           lineage.userId === userId &&
           lineage.workspaceId === workspaceId &&
+          lineage.createdSeq >= minCreatedSeq &&
           normalizeLabel(lineage.label) === normalized
         ) {
           seen.add(lineage)
@@ -431,7 +446,7 @@ export function createTagRecoveryTracker() {
 
     isHiddenFromPicker(tag: Pick<TagRecord, "id" | "label">, userId: number, workspaceId: number) {
       const lineage = getForScope(tag.id, userId, workspaceId)
-      return Boolean(lineage && (lineage.deleted || lineage.pendingDelete !== null))
+      return Boolean(lineage && (lineage.deleted || lineage.pendingDeletes.size > 0))
     },
 
     recoverableIdsForScope(userId: number, workspaceId: number): Set<number> {
@@ -442,7 +457,7 @@ export function createTagRecoveryTracker() {
           lineage.workspaceId === workspaceId &&
           lineage.recoverable &&
           !lineage.deleted &&
-          lineage.pendingDelete === null
+          lineage.pendingDeletes.size === 0
         ) {
           ids.add(id)
         }
@@ -512,11 +527,17 @@ export async function recoverPrunedTagIds(
   if (tagIds.length === 0) return null
   const uniqueIds = [...new Set(tagIds)]
 
+  const awaitLineageDeletes = async (lineage: TagLineage | null | undefined) => {
+    while (lineage && lineage.pendingDeletes.size > 0) {
+      await Promise.allSettled([...lineage.pendingDeletes])
+    }
+  }
+
   const awaitPendingDeletes = async () => {
     const pending: Promise<boolean>[] = []
     for (const id of uniqueIds) {
       const lineage = deps.tracker.getLineage(id, deps.userId, deps.workspaceId)
-      if (lineage?.pendingDelete) pending.push(lineage.pendingDelete)
+      if (lineage) pending.push(...lineage.pendingDeletes)
     }
     if (pending.length > 0) await Promise.allSettled(pending)
   }
@@ -546,10 +567,8 @@ export async function recoverPrunedTagIds(
   for (const id of uniqueIds) {
     if (liveById.has(id)) continue
     const lineage = deps.tracker.getLineage(id, deps.userId, deps.workspaceId)
-    if (lineage?.pendingDelete) {
-      await lineage.pendingDelete.catch(() => false)
-      if (!deps.isSameScope()) return null
-    }
+    await awaitLineageDeletes(lineage)
+    if (!deps.isSameScope()) return null
     if (!lineage || lineage.deleted) {
       removedIds.add(id)
       continue
@@ -565,14 +584,16 @@ export async function recoverPrunedTagIds(
       continue
     }
     const normalized = normalizeLabel(lineage.label)
+    // Only consider same-label lineages created at or after this lineage so an
+    // older deleted tag cannot cancel a newer tag deliberately recreated with
+    // the same label.
     const sameLabelLineages = deps.tracker.findLineagesByLabel(
       deps.userId,
       deps.workspaceId,
       lineage.label,
+      lineage.createdSeq,
     )
-    const labelPendingDeletes = sameLabelLineages
-      .map((entry) => entry.pendingDelete)
-      .filter((promise): promise is Promise<boolean> => promise !== null)
+    const labelPendingDeletes = sameLabelLineages.flatMap((entry) => [...entry.pendingDeletes])
     if (labelPendingDeletes.length > 0) {
       await Promise.allSettled(labelPendingDeletes)
       if (!deps.isSameScope()) return null
@@ -587,10 +608,8 @@ export async function recoverPrunedTagIds(
     if (!recreated) continue
     deps.tracker.recordRecovery(id, recreated)
     const mergedLineage = deps.tracker.getLineage(id, deps.userId, deps.workspaceId)
-    if (mergedLineage?.pendingDelete) {
-      await mergedLineage.pendingDelete.catch(() => false)
-      if (!deps.isSameScope()) return null
-    }
+    await awaitLineageDeletes(mergedLineage)
+    if (!deps.isSameScope()) return null
     if (mergedLineage?.deleted) {
       removedIds.add(id)
       continue
@@ -610,10 +629,8 @@ export async function recoverPrunedTagIds(
     const lineage =
       deps.tracker.getLineage(finalId, deps.userId, deps.workspaceId) ??
       deps.tracker.getLineage(id, deps.userId, deps.workspaceId)
-    if (lineage?.pendingDelete) {
-      await lineage.pendingDelete.catch(() => false)
-      if (!deps.isSameScope()) return null
-    }
+    await awaitLineageDeletes(lineage)
+    if (!deps.isSameScope()) return null
     if (lineage?.deleted) {
       replacements.delete(id)
       removedIds.add(id)
@@ -624,41 +641,56 @@ export async function recoverPrunedTagIds(
 }
 
 /**
- * Keep locally created recoverable tags that are still selected on open cards
- * present in the shared picker vocabulary with their real label after a
- * workspace cleanup refresh, so adding another tag never submits a fallback
- * `Tag #<id>` placeholder string as a new tag label.
+ * Resolve picker tag label values back into selected tag IDs and pending new
+ * labels for a single card, preserving any recoverable tag ID already selected
+ * on that card by its real label without injecting synthetic records into the
+ * shared workspace tag store.
  */
-export function retainSelectedRecoverableTags(
-  tags: TagRecord[],
-  openItems: readonly OpenItemEntry[],
-  tracker: TagRecoveryTracker,
-  userId: number,
-  workspaceId: number,
-): TagRecord[] {
-  const byId = new Set(tags.map((tag) => tag.id))
-  const extra: TagRecord[] = []
-  for (const entry of openItems) {
-    for (const id of entry.form.selectedTagIds) {
-      if (byId.has(id)) continue
-      const lineage = tracker.getLineage(id, userId, workspaceId)
-      if (!lineage || !lineage.recoverable || lineage.deleted || lineage.pendingDelete !== null) {
-        continue
+export function resolveTagValuesForEntry(
+  nextValues: string[],
+  liveTags: readonly TagRecord[],
+  currentSelectedTagIds: readonly number[],
+  resolveRecoverableLabel?: (id: number) => string | null,
+): { selectedTagIds: number[]; pendingTagLabels: string[] } {
+  const cleanedValues: string[] = []
+  const seen = new Set<string>()
+  for (const rawValue of nextValues) {
+    const value = normalizeLabel(rawValue)
+    if (value === "" || seen.has(value)) continue
+    seen.add(value)
+    cleanedValues.push(value)
+  }
+
+  const recoverableByNormalized = new Map<string, number>()
+  if (resolveRecoverableLabel) {
+    for (const id of currentSelectedTagIds) {
+      const label = resolveRecoverableLabel(id)
+      if (!label) continue
+      const normalized = normalizeLabel(label)
+      if (normalized && !recoverableByNormalized.has(normalized)) {
+        recoverableByNormalized.set(normalized, id)
       }
-      byId.add(id)
-      extra.push({
-        id,
-        workspaceId,
-        label: lineage.label,
-        itemCount: 0,
-        lastUsedAt: null,
-      })
     }
   }
-  if (extra.length === 0) return tags
-  return [...tags, ...extra].sort((a, b) =>
-    a.label.localeCompare(b.label, undefined, { sensitivity: "base" }),
-  )
+
+  const selectedTagIds: number[] = []
+  const pendingTagLabels: string[] = []
+  for (const value of cleanedValues) {
+    const matchingLive = liveTags.find((tag) => normalizeLabel(tag.label) === value)
+    if (matchingLive) {
+      if (!selectedTagIds.includes(matchingLive.id)) selectedTagIds.push(matchingLive.id)
+      continue
+    }
+    const matchingRecoverableId = recoverableByNormalized.get(value)
+    if (matchingRecoverableId !== undefined) {
+      if (!selectedTagIds.includes(matchingRecoverableId)) {
+        selectedTagIds.push(matchingRecoverableId)
+      }
+      continue
+    }
+    pendingTagLabels.push(value)
+  }
+  return { selectedTagIds, pendingTagLabels }
 }
 
 /**

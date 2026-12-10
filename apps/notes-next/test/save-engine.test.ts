@@ -10,7 +10,7 @@ import {
   pruneDeletedTagsFromDetachedSaves,
   recoverPrunedTagIds,
   releasePendingTaxonomy,
-  retainSelectedRecoverableTags,
+  resolveTagValuesForEntry,
   runTrackedDelete,
   runTrackedTaxonomy,
   type TagRecoveryResult,
@@ -3075,7 +3075,7 @@ test("merging a discovered replacement ID preserves its in-flight explicit DELET
   assert.deepEqual(h.cached()?.tags, [])
 })
 
-test("retainSelectedRecoverableTags keeps a pruned recoverable tag's real label in picker vocabulary so adding a second tag never submits Tag #42", () => {
+test("resolveTagValuesForEntry keeps a pruned recoverable tag's real label on the card without leaking it into shared live tags", () => {
   const tracker = createTagRecoveryTracker()
   const createdTag: TagRecord = {
     id: 42,
@@ -3090,22 +3090,183 @@ test("retainSelectedRecoverableTags keeps a pruned recoverable tag's real label 
     form: { ...entry.form, selectedTagIds: [42] },
   }))
 
-  // Cleanup refresh dropped unused 42 from server tags while open card A still selects 42.
-  const merged = mergeStartupTags([createdTag], [createdTag], [])
-  const pickerTags = retainSelectedRecoverableTags(
-    merged,
-    h.getOpenItems(),
-    tracker,
+  // Cleanup refresh removes pruned 42 from the shared live tag list (sidebar stays authoritative).
+  const liveTags: TagRecord[] = mergeStartupTags([createdTag], [createdTag], [])
+  assert.equal(liveTags.length, 0)
+
+  // Card picker still renders "urgent" via tracker.getRecoverableLabel rather than "Tag #42".
+  const resolveLabel = (id: number) => tracker.getRecoverableLabel(id, 1, original.workspaceId)
+  const displayedLabels = h
+    .active()
+    .form.selectedTagIds.map((id) => liveTags.find((tag) => tag.id === id)?.label ?? resolveLabel(id) ?? `Tag #${id}`)
+  assert.deepEqual(displayedLabels, ["urgent"])
+
+  // Adding a second tag "work" preserves 42 in selectedTagIds and only creates "work" (never "Tag #42").
+  const resolved = resolveTagValuesForEntry(
+    [...displayedLabels, "work"],
+    liveTags,
+    h.active().form.selectedTagIds,
+    resolveLabel,
+  )
+  assert.deepEqual(resolved.selectedTagIds, [42])
+  assert.deepEqual(resolved.pendingTagLabels, ["work"])
+})
+
+test("deleting a tag label earlier does not cancel recovery of a newer tag deliberately recreated with the same label", async () => {
+  const tracker = createTagRecoveryTracker()
+  tracker.recordCreated(1, original.workspaceId, { id: 42, label: "urgent" })
+  const { deleted } = await tracker.runDelete(
     1,
     original.workspaceId,
+    { id: 42, label: "urgent" },
+    async () => true,
   )
-  assert.deepEqual(
-    pickerTags.map((tag) => ({ id: tag.id, label: tag.label })),
-    [{ id: 42, label: "urgent" }],
+  assert.equal(deleted, true)
+
+  // User later deliberately recreates "urgent" as ID 99 on a card, then Trash prunes unattached 99.
+  tracker.recordCreated(1, original.workspaceId, { id: 99, label: "urgent" })
+  let liveTags: TagRecord[] = []
+  const h = setup(original, {
+    recoverPrunedTagIds: (tagIds) =>
+      recoverPrunedTagIds(tagIds, {
+        userId: 1,
+        workspaceId: original.workspaceId,
+        tracker,
+        isSameScope: () => true,
+        getTags: () => liveTags,
+        fetchLiveTags: async () => [],
+        setTags: (next) => {
+          liveTags = next
+        },
+        createTag: async (label) => {
+          const recreated: TagRecord = {
+            id: 105,
+            workspaceId: original.workspaceId,
+            label,
+            itemCount: 0,
+            lastUsedAt: null,
+          }
+          liveTags = [recreated]
+          return recreated
+        },
+      }),
+  })
+
+  h.patchEntry(h.active().key, (entry) => ({
+    form: { ...entry.form, description: "keep recreated urgent", selectedTagIds: [99] },
+  }))
+  h.replies.push(
+    Response.json(
+      { error: "One or more tag ids were not found for this workspace." },
+      { status: 400 },
+    ),
   )
-  // Adding a second tag "work" resolves 42 by its real label "urgent" instead of a "Tag #42" fallback.
-  const selectedLabels = h
-    .active()
-    .form.selectedTagIds.map((id) => pickerTags.find((tag) => tag.id === id)?.label ?? `Tag #${id}`)
-  assert.deepEqual(selectedLabels, ["urgent"])
+  h.replies.push(
+    saved({
+      ...original,
+      description: "keep recreated urgent",
+      revision: 2,
+      tags: [{ id: 105, label: "urgent" }],
+    }),
+  )
+  h.close()
+  assert.equal(await h.engine.flushAllPendingSaves(), true)
+  assert.equal(h.detachedSaves.size, 0)
+  assert.deepEqual(h.requests[1]?.body.item.tagIds, [105])
+  assert.deepEqual(h.cached()?.tags, [{ id: 105, label: "urgent" }])
+})
+
+test("two merged pending tag deletes that both reject clear pending state so the tag stays visible and saves succeed", async () => {
+  const tracker = createTagRecoveryTracker()
+  const tag42: TagRecord = {
+    id: 42,
+    workspaceId: original.workspaceId,
+    label: "urgent",
+    itemCount: 1,
+    lastUsedAt: null,
+  }
+  const tag99: TagRecord = {
+    id: 99,
+    workspaceId: original.workspaceId,
+    label: "urgent",
+    itemCount: 1,
+    lastUsedAt: null,
+  }
+  tracker.recordCreated(1, original.workspaceId, tag42)
+  tracker.recordCreated(1, original.workspaceId, tag99)
+
+  let reject42!: (error: Error) => void
+  let reject99!: (error: Error) => void
+  const delete42 = tracker.runDelete(
+    1,
+    original.workspaceId,
+    tag42,
+    () =>
+      new Promise<boolean>((_, reject) => {
+        reject42 = reject
+      }),
+  )
+  const delete99 = tracker.runDelete(
+    1,
+    original.workspaceId,
+    tag99,
+    () =>
+      new Promise<boolean>((_, reject) => {
+        reject99 = reject
+      }),
+  )
+
+  // Merge 99 into 42 while both deletes are still pending, then reject both with 409.
+  tracker.recordRecovery(42, tag99)
+  reject42(new RequestError("Conflict", 409))
+  reject99(new RequestError("Conflict", 409))
+  await assert.rejects(delete42, { status: 409 })
+  await assert.rejects(delete99, { status: 409 })
+
+  assert.equal(
+    tracker.isHiddenFromPicker(tag99, 1, original.workspaceId),
+    false,
+    "settled rejected deletes must not leave the merged lineage permanently pending",
+  )
+  assert.ok(tracker.recoverableIdsForScope(1, original.workspaceId).has(99))
+
+  // Subsequent recovery and closed-note save succeeds with live tag 99.
+  let sharedTags: TagRecord[] = [tag99]
+  const h = setup(original, {
+    recoverPrunedTagIds: (tagIds) =>
+      recoverPrunedTagIds(tagIds, {
+        userId: 1,
+        workspaceId: original.workspaceId,
+        tracker,
+        isSameScope: () => true,
+        getTags: () => sharedTags,
+        fetchLiveTags: async () => [tag99],
+        setTags: (next) => {
+          sharedTags = next
+        },
+        createTag: async () => {
+          throw new Error("should reuse live tag 99")
+        },
+      }),
+  })
+  h.patchEntry(h.active().key, (entry) => ({
+    form: { ...entry.form, selectedTagIds: [42] },
+  }))
+  h.replies.push(
+    Response.json(
+      { error: "One or more tag ids were not found for this workspace." },
+      { status: 400 },
+    ),
+  )
+  h.replies.push(
+    saved({
+      ...original,
+      revision: 2,
+      tags: [{ id: 99, label: "urgent" }],
+    }),
+  )
+  h.close()
+  assert.equal(await h.engine.flushAllPendingSaves(), true)
+  assert.equal(h.detachedSaves.size, 0)
+  assert.deepEqual(h.requests[1]?.body.item.tagIds, [99])
 })

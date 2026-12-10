@@ -171,3 +171,19 @@ test("cleanup refresh preserves in-flight pendingTagLabels on a clean open card 
   assert.deepEqual(state.openItems[0]?.pendingTagLabels, ["Urgent"])
   assert.deepEqual(state.openItems[0]?.form.selectedTagIds, [5])
 })
+
+test("cleanup refresh preserves a whitespace-only edit and editorSessionId on an equivalent clean card", () => {
+  const noteA = { ...item(1, 1), description: "original" }
+  let state = openExistingItem(createEmptyOpenItemsState(), noteA).state
+  const key = state.openItems[0]!.key
+  const sessionBefore = state.openItems[0]!.editorSessionId
+  // Whitespace-only difference stays clean (same trimmed signature as saved).
+  state = patchEntry(state, key, (entry) => ({
+    form: { ...entry.form, description: "original  \n" },
+  }))
+
+  const patch = remapOpenEntryAfterRefresh(state.openItems[0]!, [noteA], [], [], [])
+  state = patchEntry(state, key, patch)
+  assert.equal(state.openItems[0]?.form.description, "original  \n")
+  assert.equal(state.openItems[0]?.editorSessionId, sessionBefore)
+})

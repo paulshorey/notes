@@ -4,7 +4,6 @@ import { acknowledgedForm, serializeItemDraft } from "@/lib/itemDraft"
 import { repairOpenEntryTaxonomy, type OpenEntryTaxonomy } from "@/lib/openItemsStorage"
 import { normalizeLabel } from "@/lib/strings"
 import { closeEntry, type OpenItemEntry, type OpenItemsState } from "@/stores/openItems"
-import { itemToFormState } from "@/types/items"
 import { isEntryDirty } from "@/workspace/shared"
 
 export function mergeStartupItems(before: ItemRecord[], live: ItemRecord[], fresh: ItemRecord[]) {
@@ -109,7 +108,7 @@ export function remapOpenEntryAfterRefresh(
     return {}
   }
   if (serverItem && !isEntryDirty(entry)) {
-    const form = itemToFormState(serverItem)
+    const form = acknowledgedForm(serverItem, entry.form)
     const serverTagLabels = new Set(serverItem.tags.map((tag) => normalizeLabel(tag.label)))
     const pendingTagLabels = entry.pendingTagLabels.filter(
       (label) => !serverTagLabels.has(normalizeLabel(label)),

@@ -10,6 +10,7 @@ export interface ItemPickerProps {
   userPresent: boolean
   categories: CategoryRecord[]
   tags: TagRecord[]
+  resolveTagLabel?: (id: number) => string | null
   pendingTagLabels: string[]
   createCategoryPending: boolean
   createTagPending: boolean
@@ -25,6 +26,7 @@ export function useItemPickers({
   userPresent,
   categories,
   tags,
+  resolveTagLabel,
   pendingTagLabels,
   createCategoryPending,
   createTagPending,
@@ -42,7 +44,9 @@ export function useItemPickers({
   const selectedSubcategoryLabel = selectedSubcategory?.label ?? ""
   const selectedTagLabels = useMemo(() => {
     const next = [
-      ...form.selectedTagIds.map((id) => tags.find((tag) => tag.id === id)?.label ?? `Tag #${id}`),
+      ...form.selectedTagIds.map(
+        (id) => tags.find((tag) => tag.id === id)?.label ?? resolveTagLabel?.(id) ?? `Tag #${id}`,
+      ),
       ...pendingTagLabels,
     ]
     const seen = new Set<string>()
@@ -54,7 +58,7 @@ export function useItemPickers({
       seen.add(normalized)
       return true
     })
-  }, [form.selectedTagIds, pendingTagLabels, tags])
+  }, [form.selectedTagIds, pendingTagLabels, resolveTagLabel, tags])
 
   const selectedTagLabelSet = useMemo(() => {
     return new Set(selectedTagLabels.map((label) => normalizeLabel(label)))
