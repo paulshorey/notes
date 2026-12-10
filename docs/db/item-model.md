@@ -69,8 +69,9 @@ nothing and answers `200` with the stored item instead of `201`.
 
 The two rules are applied to the item the patch would leave, not to the patch. A patch
 that names only `statusId` is valid on an item that has text and refused on one that
-has none. `expectedRevision` names the revision the caller last saw; a stale one
-writes nothing and answers `409` with the stored item.
+has none. `expectedRevision` names the revision the caller last saw. `expectedTimeModified`
+checks its modification time. A stale precondition writes nothing and answers `409`
+with the stored item.
 
 **Delete** (`DELETE /api/items`) sends the whole item to the trash for 30 days. It also
 removes each category, subcategory, and tag that no item uses any more. Statuses are

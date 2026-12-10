@@ -1,4 +1,4 @@
-import { getDb } from "../../lib/db/postgres"
+import { getDb, isTransactionRetryable } from "../../lib/db/postgres"
 import type { PoolClient } from "pg"
 import { lockUserWorkspaces } from "../workspace"
 import { pruneEmptyWorkspaceTaxonomy } from "../workspace-cleanup"
@@ -23,12 +23,6 @@ export const deleteItemsForUserWithClient = async (
   return result.rows.map((row) => row.id).sort((a, b) => a - b)
 }
 
-const isSerializationFailure = (error: unknown) =>
-  typeof error === "object" &&
-  error !== null &&
-  "code" in error &&
-  (error.code === "40001" || error.code === "40P01")
-
 /** Two deletions in one account wait on each other; the one that lost starts again. */
 const DELETE_ATTEMPTS = 3
 
@@ -49,7 +43,7 @@ export const deleteItemForUser = async (
         expectedRevision,
       )
     } catch (error) {
-      if (!isSerializationFailure(error)) throw error
+      if (!isTransactionRetryable(error)) throw error
       if (attempt === DELETE_ATTEMPTS)
         throw new ItemGroupConflictError("The workspace changed. Try deleting the item again.")
     }

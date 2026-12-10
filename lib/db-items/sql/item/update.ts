@@ -15,7 +15,7 @@ export const ITEM_CHANGED_ERROR = "The saved item changed since this edit began.
 export const ITEM_IN_OTHER_WORKSPACE_ERROR =
   "This item is in a different workspace. Open it there to edit it."
 
-/** An update named a modification time the stored item no longer has. */
+/** A write named a version the stored item no longer has. */
 export class ItemChangedError extends Error {
   constructor(readonly item: ItemRecord) {
     super(ITEM_CHANGED_ERROR)
@@ -35,6 +35,7 @@ interface StoredRow {
   time_end: Date | null
   entry_date: string | null
   revision: number
+  last_save_id: string | null
   time_modified: Date
 }
 
@@ -48,7 +49,7 @@ const given = <Value>(value: Value | undefined, stored: Value): Value =>
  * write all see the same stored item.
  *
  * Returns the updated item, or null when the user has no such item. Throws
- * `ItemChangedError` when `expectedTimeModified` names an older version, and the save
+ * `ItemChangedError` when a precondition names an older version, and the save
  * rules' errors when the result would hold no content or a state without what it
  * requires. Changed text clears the embedding, which is written again afterwards.
  */
@@ -67,7 +68,8 @@ export const updateItemForUser = async (
     await client.query("BEGIN")
     const { rows } = await client.query<StoredRow>(
       `SELECT n.workspace_id,n.status_id,n.description,n.time_due,n.time_remind,n.category_id,
-        n.subcategory_id,n.time_start,n.time_end,n.entry_date::text AS entry_date,n.time_modified,n.revision
+        n.subcategory_id,n.time_start,n.time_end,n.entry_date::text AS entry_date,
+        n.time_modified,n.revision,n.last_save_id
        FROM public.workspace_item_v1 n JOIN public.user_workspace_v1 w ON w.id=n.workspace_id
        WHERE n.id=$1 AND w.user_id=$2 FOR UPDATE OF n`,
       [itemId, userId],
@@ -88,6 +90,11 @@ export const updateItemForUser = async (
       await client.query("ROLLBACK")
       if (!current) return null
       throw new ItemChangedError(current)
+    }
+    if (saveId !== undefined && saveId === stored.last_save_id) {
+      const current = await selectItemById(client, itemId, userId)
+      await client.query("COMMIT")
+      return current
     }
 
     const workspaceId = stored.workspace_id

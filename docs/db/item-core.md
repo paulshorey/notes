@@ -149,10 +149,11 @@ belongs to that category.
 
 ## Concurrent edits
 
-Every item carries an integer `revision`. A create or update may name a UUID
-`saveId`; the stored `lastSaveId` identifies the operation that produced the
-current revision. A repeated create returns the existing pair. Other editable
-writes advance the revision and clear the save ID. Embedding maintenance preserves both.
+Every item carries an integer `revision`. A create or update may name a lowercase UUID
+`saveId` unique to that operation. The stored `lastSaveId` identifies the save that produced
+the current revision. A repeated create returns the existing pair. An update that passes
+its preconditions and repeats the current `lastSaveId` returns the stored item. An edit
+without a save ID advances the revision and clears `lastSaveId`. Embedding maintenance preserves both.
 Updates and individual deletes can supply `expectedRevision` or `expectedTimeModified`.
 The service checks each supplied precondition under the row lock and answers a stale
 write with `409 item_changed` and the current item.

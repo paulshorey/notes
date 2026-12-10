@@ -8,6 +8,12 @@ const databaseGlobal = globalThis as ItemsDatabaseGlobal
 const DEFAULT_POOL_MAX = 1
 const DEFAULT_IDLE_TIMEOUT_MS = 0
 
+export const isTransactionRetryable = (error: unknown) =>
+  typeof error === "object" &&
+  error !== null &&
+  "code" in error &&
+  (error.code === "40001" || error.code === "40P01")
+
 export const getDb = () => {
   if (!databaseGlobal.__itemsDatabasePool) {
     const connectionString = process.env.DB_ITEMS_URL ?? process.env.DB_NOTES_URL
