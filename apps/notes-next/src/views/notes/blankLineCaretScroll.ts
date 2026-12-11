@@ -4,7 +4,6 @@ const MIN_KEYBOARD_HEIGHT = 100
 const TAP_SLOP = 12
 const KEYBOARD_OPEN_WINDOW = 1800
 const SCROLL_SETTLE_DELAY = 100
-const CARET_MARGIN = 8
 
 export function keepBlankLineCaretVisible(stack: HTMLDivElement) {
   const viewport = window.visualViewport
@@ -78,13 +77,12 @@ export function keepBlankLineCaretVisible(stack: HTMLDivElement) {
     if (bottom <= top) return
 
     // Native keyboard scrolling can move in the wrong direction when the
-    // collapsed DOM range on a blank line has no rectangle. Use the line
-    // geometry once the viewport and the browser's scrolling have settled.
-    if (caret.bottom > bottom) {
-      stack.scrollBy({ top: caret.bottom - bottom + CARET_MARGIN, behavior: "instant" })
-    } else if (caret.top < top) {
-      stack.scrollBy({ top: caret.top - top - CARET_MARGIN, behavior: "instant" })
-    }
+    // blank line's DOM range has no rectangle. When correcting an obscured
+    // caret, center it in the visible stack to leave room for nearby lines.
+    if (caret.top >= top && caret.bottom <= bottom) return
+    const caretCenter = (caret.top + caret.bottom) / 2
+    const visibleCenter = (top + bottom) / 2
+    stack.scrollBy({ top: caretCenter - visibleCenter, behavior: "instant" })
   }
 
   const settle = () => {

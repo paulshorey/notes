@@ -79,7 +79,7 @@ function setup(t: TestContext, doc = "first\n\nlast") {
   return { stack, viewport, caret, view, scrolls, pointer, openKeyboard, cleanup }
 }
 
-test("a blank-line tap corrects the stack once after the keyboard and native scroll settle", (t) => {
+test("a blank-line tap centers an obscured caret once after the keyboard and native scroll settle", (t) => {
   const { stack, caret, scrolls, pointer, openKeyboard } = setup(t)
   pointer("pointerdown")
   openKeyboard()
@@ -89,11 +89,20 @@ test("a blank-line tap corrects the stack once after the keyboard and native scr
   t.mock.timers.tick(99)
   assert.deepEqual(scrolls, [])
   t.mock.timers.tick(1)
-  assert.deepEqual(scrolls, [{ top: 61, behavior: "instant" }])
+  assert.deepEqual(scrolls, [{ top: 254, behavior: "instant" }])
 
   stack.dispatchEvent(new Event("scroll"))
   t.mock.timers.tick(100)
   assert.equal(scrolls.length, 1)
+})
+
+test("a blank-line tap also centers a caret above the visible stack", (t) => {
+  const { caret, scrolls, pointer, openKeyboard } = setup(t)
+  pointer("pointerdown")
+  Object.assign(caret, { top: 20, bottom: 48 })
+  openKeyboard()
+  t.mock.timers.tick(100)
+  assert.deepEqual(scrolls, [{ top: -251, behavior: "instant" }])
 })
 
 for (const { name, doc, pointerType, obscured } of [
