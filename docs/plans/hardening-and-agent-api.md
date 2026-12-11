@@ -153,14 +153,16 @@ Apply these as rules of the redesign, not as a separate refactor.
    - On visitor claim, increment `credential_version` in the same transaction that
      installs the credentials. Keep the same user ID and owned items. After the
      claim commits, the browser signs in with the new credentials. If sign-in
-     fails or is throttled, the account and workspace are already saved. Offer
-     sign-in with the new credentials after an interrupted claim. Verify that
-     sign-in retry opens the original workspace after a throttled sign-in or a
-     lost claim response. Verify that a cookie from before claim loses access
-     after commit and a rejected claim leaves its visitor session usable. Check
-     that a claimed source fails the merge guard, and that a completed merge into
-     a different account still invalidates the visitor cookie by deleting the
-     visitor account.
+     fails or is throttled, the account and workspace are already saved. After a
+     lost claim response, check whether the original visitor session is still
+     valid. Let the visitor retry a claim that did not commit, and offer sign-in
+     with the new credentials after a committed claim. Verify both lost-response
+     outcomes, including reload after commit and a throttled post-claim sign-in
+     followed by a successful retry into the original workspace. Verify that a
+     cookie from before claim loses access after commit, and a rejected claim
+     leaves its visitor session usable. Check that a claimed source fails the
+     merge guard, and that a completed merge into a different account still
+     invalidates the visitor cookie by deleting the visitor account.
    - Keep the existing revocations on successful password reset. Increment the
      credential version, revoke API tokens and outstanding reset codes, and
      require the user to sign in again. In the reset transaction, also clear earlier
@@ -182,10 +184,13 @@ Apply these as rules of the redesign, not as a separate refactor.
    verification and token issuance overlap.
 5. **Strengthen password storage and selection.** Require at least 15 characters
    for new password-only credentials, support at least 64 characters, and screen
-   new or reset passwords against common and compromised values. Audit legacy
-   plaintext rows with a count-only check and retire plaintext compatibility after
-   resolving any remaining rows. Benchmark scrypt under concurrent sign-ins before
-   tuning its cost. [NIST password verifier guidance](https://pages.nist.gov/800-63-4/sp800-63b/authenticators/#passwordver)
+   new or reset passwords against common and compromised values. Enforce the
+   same maximum length for claim and reset passwords before hashing, starting
+   from the existing reset limit of 1,024 characters. Include claim and reset
+   hashing when bounding concurrent password work. Audit legacy plaintext rows
+   with a count-only check and retire plaintext compatibility after resolving any
+   remaining rows. Benchmark scrypt under concurrent sign-ins before tuning its
+   cost. [NIST password verifier guidance](https://pages.nist.gov/800-63-4/sp800-63b/authenticators/#passwordver)
 6. **Add passkeys and strengthen recovery.** Offer phishing-resistant sign-in and protect
    sensitive account changes with recent authentication. Add recovery through
    verified contact details or saved recovery codes so users can recover without
