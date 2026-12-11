@@ -155,6 +155,7 @@ export function AppShell({ children }: { children: ReactNode }) {
   }
 
   const toggleLabel = resultsListVisible ? "Hide notes list" : "Show notes list"
+  const reserveSidebarInset = !phoneMode && (drawerMode || !resultsListVisible)
 
   const closeDrawer = () => {
     drawerFocusTarget.current = "opener"
@@ -233,7 +234,7 @@ export function AppShell({ children }: { children: ReactNode }) {
         inert={backupOperation !== null || workspaceMoveOpen}
       >
         <div
-          className={`${styles.editorColumn} ${!phoneMode && !resultsListVisible ? styles.editorColumnWithOpener : ""}`}
+          className={`${styles.editorColumn} ${reserveSidebarInset ? styles.editorColumnWithSidebarInset : ""}`}
           inert={drawerMode && resultsListVisible}
         >
           {children}

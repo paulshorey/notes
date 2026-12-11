@@ -83,7 +83,7 @@
   flex: 0 0 auto;
 }
 
-.editorColumnWithOpener {
+.editorColumnWithSidebarInset {
   --notes-navigation-inset: 48px;
   --notes-editor-padding-end: var(--notes-navigation-inset);
 }
