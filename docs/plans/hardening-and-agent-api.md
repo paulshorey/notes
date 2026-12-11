@@ -128,15 +128,18 @@ Apply these as rules of the redesign, not as a separate refactor.
      failure. A successful sign-in clears earlier failures for that account. Keep
      source counters and newer concurrent failures intact. Tune in dev using failed
      sign-ins, throttled requests, and recovery completions. Account cooldowns
-     also affect users who know their password. Before rollout, test sustained
-     targeted failures and confirm account recovery gives the owner a way back in.
-   - Use comparable verification work for eligible unknown accounts and neutral
-     failure responses for unknown identifiers, wrong passwords, and account
-     cooldowns. Check that response timing does not expose account or alias
-     matches. Use `429` and `Retry-After` when the token endpoint exposes a
-     source limit, and a generic retry message for browser sign-in. If the limiter
-     is unavailable, surface a retryable service error and preserve previously
-     issued sessions. Keep account recovery reachable behind its own limits.
+     also affect users who know their password. Test sustained targeted failures
+     in dev. If they can keep owners locked out, tune the policy or offer a verified
+     alternate way to regain access before broad rollout.
+   - Run comparable verification work for admitted attempts with unknown identifiers.
+     Use the same status and generic failure message for unknown identifiers,
+     wrong passwords, and account cooldowns. Delay account-level denials that skip
+     hashing to a common response-time floor, with a bound on the wait. Measure
+     timing across those cases and check for account or alias signals. Use `429`
+     and `Retry-After` when the token endpoint exposes a source limit, and a generic
+     retry message for browser sign-in. If the limiter is unavailable, surface a
+     retryable service error and preserve previously issued sessions. Keep account
+     recovery reachable behind its own limits.
      [OWASP login throttling and response guidance](https://cheatsheetseries.owasp.org/cheatsheets/Authentication_Cheat_Sheet.html#protect-against-automated-attacks)
    - Keep the credential version from the same lookup as the password hash.
      Bind the browser cookie to that version and keep the version check at API
@@ -150,12 +153,14 @@ Apply these as rules of the redesign, not as a separate refactor.
    - On visitor claim, increment `credential_version` in the same transaction that
      installs the credentials. Keep the same user ID and owned items. After the
      claim commits, the browser signs in with the new credentials. If sign-in
-     fails or is throttled, the account and workspace are already saved and the
-     user can retry sign-in with those credentials. Verify that a cookie from
-     before claim loses access, the new session can open the existing workspace,
-     and a rejected claim leaves the visitor session usable. Check that a claimed
-     source fails the merge guard, and that a completed merge into a different
-     account still invalidates the visitor cookie by deleting the visitor account.
+     fails or is throttled, the account and workspace are already saved. Offer
+     sign-in with the new credentials after an interrupted claim. Verify that
+     sign-in retry opens the original workspace after a throttled sign-in or a
+     lost claim response. Verify that a cookie from before claim loses access
+     after commit and a rejected claim leaves its visitor session usable. Check
+     that a claimed source fails the merge guard, and that a completed merge into
+     a different account still invalidates the visitor cookie by deleting the
+     visitor account.
    - Keep the existing revocations on successful password reset. Increment the
      credential version, revoke API tokens and outstanding reset codes, and
      require the user to sign in again. In the reset transaction, also clear earlier
