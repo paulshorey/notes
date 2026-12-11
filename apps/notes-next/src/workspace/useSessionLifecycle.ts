@@ -513,6 +513,13 @@ export function useSessionLifecycle(
         const result = await signIn("anonymous", { redirect: false })
         if (!active) return
 
+        if (result?.code === "session_exists") {
+          // Auth.js rechecks the current session after the sign-in response.
+          // If that check still fails, Retry runs it again without replacing the cookie.
+          setStartupErrorMessage("Your existing session could not be loaded. Retry to restore it.")
+          return
+        }
+
         const returnedError = result?.error
         const redirectError = (() => {
           if (!result?.url) return null

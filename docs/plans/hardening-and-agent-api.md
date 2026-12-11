@@ -108,7 +108,7 @@ Each is its own task.
 - The client code that handles `workspaceRemoved: true` from a group action, which
   the server no longer answers.
 - The `notesUserId` read in `src/lib/sessionIdentity.ts`, once every session cookie
-  has been reissued. A cookie lasts 30 days.
+  has been reissued. See [web session lifetimes](../auth/login-signup.md#auth-stack-nextauth--authjs).
 - `apps/notes-next/stubs/fs.cjs` and its `turbopack.resolveAlias` entry, if a build
   passes without them.
 - The "Open work" table in `docs/auth/login-signup.md`, checked row by row against the
