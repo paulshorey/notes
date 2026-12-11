@@ -374,6 +374,7 @@ export function ItemGroupActionModal({
             ) : (
               <Select
                 size="m"
+                view="clear"
                 width="max"
                 placeholder="Choose where it goes"
                 disabled={pending}

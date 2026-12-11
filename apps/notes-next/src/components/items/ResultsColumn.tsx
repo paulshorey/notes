@@ -84,6 +84,7 @@ interface ResultsColumnProps {
   drawerToggle: ReactNode
   newItemButton: ReactNode
   contentPicker: ReactNode
+  workspacePicker: ReactNode
   workspaceId: number | null
   tags: TagRecord[]
   itemsLoading: boolean
@@ -128,6 +129,7 @@ export function ResultsColumn({
   drawerToggle,
   newItemButton,
   contentPicker,
+  workspacePicker,
   workspaceId,
   tags,
   itemsLoading,
@@ -330,8 +332,11 @@ export function ResultsColumn({
         onKeyDown={onKeyDown}
       >
         <div className={styles.primaryControls}>
-          {newItemButton}
-          {contentPicker}
+          <div className={styles.primaryControlsGroup}>
+            {newItemButton}
+            {contentPicker}
+            {workspacePicker}
+          </div>
           {drawerToggle}
         </div>
         <div id="notes-navigation-body" className={styles.itemResults} inert={!visible}>
@@ -340,7 +345,6 @@ export function ResultsColumn({
             <FilterablePicker
               variant="prominent"
               value={browseSection.label}
-              triggerClassName={styles.browseTrigger}
               triggerAriaLabel={`Browse section, ${browseSection.label}`}
               listboxAriaLabel="Browse sections"
               options={[...BROWSE_SECTIONS]}

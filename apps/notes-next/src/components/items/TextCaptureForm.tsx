@@ -134,9 +134,11 @@ export function TextCaptureForm({
     subcategoryPicker,
     tagPicker,
   } = pickers
-  const addItemLabel = selectedCategoryLabel
-    ? `Add new note in current category ${[selectedCategoryLabel, selectedSubcategoryLabel].filter(Boolean).join(" › ")}`
-    : "Add new note"
+  const showFiling = inToolbar("filing")
+  const addItemLabel =
+    showFiling && selectedCategoryLabel
+      ? `Add new note in current category ${[selectedCategoryLabel, selectedSubcategoryLabel].filter(Boolean).join(" › ")}`
+      : "Add new note"
   const newItemHasUserInput =
     form.description !== "" ||
     form.selectedCategoryId !== null ||
@@ -161,7 +163,6 @@ export function TextCaptureForm({
 
   return (
     <section className={`${styles.formColumn} ${autoHeight ? styles.formColumnAutoHeight : ""}`}>
-      <SaveStatusIndicator status={saveStatus} />
       {/* Notes save in the background, so there is no submit action. Enter in a
           date field would otherwise implicitly submit and reload the page. */}
       <form
@@ -169,6 +170,7 @@ export function TextCaptureForm({
         onSubmit={(event) => event.preventDefault()}
       >
         <div className={styles.formActions}>
+          <SaveStatusIndicator status={saveStatus} />
           {showCancelButton && (
             <Button
               view="flat"
@@ -198,30 +200,20 @@ export function TextCaptureForm({
         />
 
         <div className={styles.formToolbar}>
-          <button
-            type="button"
-            className={`${styles.addItemButton} ${styles.addUncategorizedItemButton}`}
-            onClick={onAddItem}
-            aria-label="Add new uncategorized note"
-            title="Add new uncategorized note"
-          >
-            <Plus size={16} weight="bold" aria-hidden />
-          </button>
-          {inToolbar("filing") && (
-            <div className={styles.categoryControls}>
-              <button
-                type="button"
-                className={`${styles.addItemButton} ${styles.categoryAddButton}`}
-                onClick={onAddItemInCategory}
-                aria-label={addItemLabel}
-                title={addItemLabel}
-              >
-                <Plus size={16} weight="bold" aria-hidden />
-              </button>
+          <div className={styles.categoryControls}>
+            <button
+              type="button"
+              className={styles.addItemButton}
+              onClick={showFiling ? onAddItemInCategory : onAddItem}
+              aria-label={addItemLabel}
+              title={addItemLabel}
+            >
+              <Plus size={16} weight="bold" aria-hidden />
+            </button>
+            {showFiling && (
               <FilterablePicker
                 variant="inline"
                 value={selectedCategoryLabel}
-                triggerClassName={styles.categoryPickerTrigger}
                 triggerIcon={
                   <FolderOpen size={17} weight="regular" className={styles.propertyPickerIcon} />
                 }
@@ -230,9 +222,9 @@ export function TextCaptureForm({
                 }}
                 {...categoryPicker}
               />
-            </div>
-          )}
-          {inToolbar("filing") && selectedSubcategoryLabel && (
+            )}
+          </div>
+          {showFiling && selectedSubcategoryLabel && (
             <FilterablePicker
               variant="inline"
               value={selectedSubcategoryLabel}

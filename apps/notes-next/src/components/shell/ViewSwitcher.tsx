@@ -6,13 +6,7 @@ import { ITEM_VIEWS, viewForPath } from "@/views/registry"
 
 const viewOptions = ITEM_VIEWS.map(({ route, kind }) => ({ id: route, label: kind }))
 
-export function ViewSwitcher({
-  triggerClassName,
-  onChange,
-}: {
-  triggerClassName?: string
-  onChange: () => void
-}) {
+export function ViewSwitcher({ onChange }: { onChange: () => void }) {
   const active = viewForPath(usePathname())
   const router = useRouter()
 
@@ -20,7 +14,6 @@ export function ViewSwitcher({
     <FilterablePicker
       variant="prominent"
       value={active.kind}
-      triggerClassName={triggerClassName}
       triggerAriaLabel={`Current content type, ${active.kind}`}
       listboxAriaLabel="Content types"
       options={viewOptions}

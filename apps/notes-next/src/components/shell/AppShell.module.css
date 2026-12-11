@@ -40,26 +40,15 @@
   overflow: hidden;
 }
 
-.content button.outlinedSidebarControl {
-  --picker-padding-inline: 6px;
-  display: flex;
-  width: 100%;
-  max-width: none;
-  justify-content: flex-start;
-  border: 1px solid var(--g-color-line-generic-hover);
-  border-radius: var(--notes-sidebar-radius);
-}
-
-.content button.outlinedSidebarControl:focus-visible {
-  outline-offset: -2px;
-}
-
 .content button.newItemButton {
+  display: flex;
   height: 32px;
+  flex: none;
   align-items: center;
   gap: 3px;
-  padding: 0 6px;
-  border-color: currentColor;
+  padding: 0 5px 0 0;
+  border: 0;
+  border-radius: var(--notes-sidebar-radius);
   background: transparent;
   color: var(--g-color-text-link);
   cursor: pointer;
@@ -74,6 +63,7 @@
 
 .content button.newItemButton:focus-visible {
   outline: 2px solid var(--g-color-line-focus);
+  outline-offset: -2px;
 }
 
 .resizeHandle {
@@ -90,11 +80,27 @@
 .content .sidebarToggle {
   --g-button-background-color: transparent;
   --g-button-background-color-hover: transparent;
-  display: none;
   flex: 0 0 auto;
 }
 
-.content .showSidebar,
+.editorColumnWithOpener {
+  --notes-navigation-inset: 48px;
+  --notes-editor-padding-end: var(--notes-navigation-inset);
+}
+
+.content .showSidebar {
+  --g-button-border-radius: var(--notes-sidebar-radius);
+  position: absolute;
+  z-index: 10;
+  inset-block-start: 4px;
+  inset-inline-end: 8px;
+  display: inline-flex;
+}
+
+.showSidebarIcon {
+  transform: translateY(4px);
+}
+
 .resultsOverlay {
   display: none;
 }
@@ -105,26 +111,7 @@
   }
 
   .editorColumn {
-    --notes-navigation-inset: 48px;
     min-width: 0;
-  }
-
-  .content .showSidebar {
-    --g-button-border-radius: var(--notes-sidebar-radius);
-    position: absolute;
-    z-index: 10;
-    inset-block-start: 4px;
-    inset-inline-end: 8px;
-    display: inline-flex;
-  }
-
-  .showSidebarIcon {
-    /* Lower the icon while keeping the button clear of the editor controls. */
-    transform: translateY(4px);
-  }
-
-  .content .sidebarToggle {
-    display: inline-flex;
   }
 
   .resultsOverlay {
@@ -160,7 +147,6 @@
   }
 
   .editorColumn {
-    --notes-navigation-inset: initial;
     margin-block-start: var(--notes-sidebar-peek-height);
     margin-block-end: env(safe-area-inset-bottom, 0px);
   }
