@@ -71,7 +71,9 @@ workspace with no categories and the `backlog` status and `important` tag.
 
 Configuration lives in `apps/notes-next/src/auth.ts` with shared pages in
 `auth.config.ts`. The web app uses **JWT sessions** (no server-side session
-store).
+store). Local development and hosted testing (`NOTES_TEST_SESSIONS=true`)
+use a seven-day idle session lifetime. Production uses the Auth.js default
+of 30 days. A successful `/api/auth/session` refresh renews the cookie.
 
 ### Providers
 
@@ -114,7 +116,10 @@ work; on successful login the password is rehashed in place.
 void signIn("anonymous", { redirect: false })
 ```
 
-The `anonymous` credentials provider calls `createAnonymousUser()` which:
+The `anonymous` credentials provider checks for an existing session cookie
+before creating a visitor. If the cookie still identifies a session after
+a client refresh failure, the provider preserves it and the client retries
+session restoration. Otherwise the provider calls `createAnonymousUser()` which:
 
 1. Inserts `user_v1` with `username = 'anon-' + randomUUID()` and
    `is_anonymous = true`

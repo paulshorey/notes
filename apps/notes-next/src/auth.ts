@@ -1,4 +1,4 @@
-import NextAuth from "next-auth"
+import NextAuth, { CredentialsSignin } from "next-auth"
 import Credentials from "next-auth/providers/credentials"
 import { readItemsUserId } from "./lib/sessionIdentity"
 import {
@@ -8,9 +8,16 @@ import {
 } from "@lib/db-items/sql/user"
 import { authConfig } from "./auth.config"
 
+class ExistingSessionError extends CredentialsSignin {
+  code = "session_exists"
+}
+
+const testingSessions =
+  process.env.NODE_ENV === "development" || process.env.NOTES_TEST_SESSIONS === "true"
+
 export const { auth, handlers, signIn, signOut } = NextAuth({
   ...authConfig,
-  session: { strategy: "jwt" },
+  session: { strategy: "jwt", ...(testingSessions ? { maxAge: 7 * 24 * 60 * 60 } : {}) },
   providers: [
     Credentials({
       id: "credentials",
@@ -48,6 +55,10 @@ export const { auth, handlers, signIn, signOut } = NextAuth({
       name: "Anonymous",
       credentials: {},
       authorize: async () => {
+        // A failed client-side session refresh can trigger visitor sign-in while a
+        // valid cookie is still present. Keep that cookie, including during DB outages.
+        if ((await auth())?.user?.itemsUserId) throw new ExistingSessionError()
+
         const user = await createAnonymousUser()
         return {
           id: String(user.id),

@@ -26,6 +26,7 @@ export default defineRailway((ctx) => {
     env: {
       AUTH_SECRET: preserve(),
       AUTH_TRUST_HOST: preserve(),
+      ...(!production ? { NOTES_TEST_SESSIONS: "true" } : {}),
       DB_NOTES_URL: preserve(),
       JINA_API_KEY: preserve(),
       OPENAI_API_KEY: preserve(),
