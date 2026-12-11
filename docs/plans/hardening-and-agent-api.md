@@ -63,9 +63,11 @@ fields, and both depend on the client writing through one tested path.
 6. **Describe the API as data.** Generate an OpenAPI document from
    `contracts/items-app.ts` next to `item-model.json`, and serve it at
    `GET /api/openapi.json`.
-7. **Tokens.** `user_api_token_v1` gains a name, an expiry, and a last-used time.
+7. **Tokens.** `user_api_token_v1` gains a name and an expiry. Issue tokens with
+   a bounded lifetime and reject expired tokens during authentication.
    `POST /api/auth/token` accepts a name and a lifetime, and `GET /api/auth/token`
-   lists the user's tokens without their secrets.
+   lists the user's tokens with their expiry and last-used time. Let users revoke
+   each token independently and list tokens without their secrets.
 
 ## 4. Trash and restore
 
@@ -91,12 +93,88 @@ Apply these as rules of the redesign, not as a separate refactor.
 
 ## 6. Operations and security
 
-Each is its own task.
+### Authentication
+
+1. **Patch the authentication stack and its runtime dependencies.** Update
+   Next.js, Sharp, and Auth.js to patched releases. Run dependency advisories in
+   CI, and verify sign-in, visitor claim, password reset, and bearer access before
+   promoting the patched build.
+2. **Throttle password attempts in both sign-in paths.** Put one admission check
+   around credential verification in `@lib/db-items`. Browser credentials sign-in
+   and `POST /api/auth/token` use the same counters. Bound request size before
+   parsing, then validate identifier and password lengths before hashing.
+   - Use PostgreSQL for atomic, expiring counters shared across app instances.
+     Apply a source budget before account lookup to bound the cost of attempts across
+     many accounts. Resolve the account using the existing lookup, then key its
+     budget by user ID so username, email, and phone draw from the same allowance.
+     Use a keyed digest of the normalized identifier for unmatched lookups. Reserve
+     the attempt before running scrypt and release database locks before hashing.
+     Concurrent requests must share the allowance. Bound concurrent hashing so a
+     login surge leaves capacity for other requests. Delete expired counters in
+     bounded batches.
+   - Verify which proxy supplies the source address on the deployed custom and
+     Railway domains. Use only addresses supplied by a trusted ingress, with a
+     shared fallback limit where the source cannot be attributed. Keep raw source
+     addresses and identifiers out of limiter storage and logs. [Cloudflare’s
+     visitor IP header guidance](https://developers.cloudflare.com/fundamentals/reference/http-headers/#trust-visitor-ip-headers)
+   - Pilot a source budget of 60 submissions per rolling 10 minutes and an account
+     cooldown after five failures. Start at 30 seconds, double on each subsequent
+     admitted failure, and cap at 15 minutes. Requests already in cooldown leave its
+     expiry intact. Expire account counters 30 minutes after the last admitted
+     failure. A successful sign-in clears earlier failures for that account. Keep
+     source counters and newer concurrent failures intact. Tune in dev using failed
+     sign-ins, throttled requests, and recovery completions.
+   - Use comparable verification work for eligible unknown accounts and neutral
+     responses for unknown identifiers and wrong passwords. Show a generic retry
+     message when throttled. Use `429` and `Retry-After` when exposing a limit based
+     on the request source. If the limiter is unavailable, return a retryable service
+     error and preserve previously issued sessions. Keep account recovery reachable
+     behind its own limits. [OWASP login throttling and response guidance](https://cheatsheetseries.owasp.org/cheatsheets/Authentication_Cheat_Sheet.html#protect-against-automated-attacks)
+   - Verify that aliases and both endpoints share one account allowance, concurrency
+     cannot exceed it, source limits cover attempts across accounts, and blocked
+     requests skip password hashing. Test cooldown expiry, an unaffected account,
+     a successful retry, unknown identifiers, and a limiter outage.
+3. **Revoke earlier visitor sessions at account creation.**
+   - On visitor claim, increment `credential_version` in the same transaction that
+     installs the credentials. Keep the same user ID and owned items. Issue the new
+     signed-in session after credentials verification. Verify that a cookie from
+     before claim loses access and the new session can open the existing workspace.
+     When a visitor signs in to an existing account, verify that a completed merge
+     still invalidates the visitor cookie by deleting the visitor account.
+   - Preserve existing reset behavior. A successful password reset increments the
+     credential version and revokes API tokens and outstanding reset codes. The
+     user signs in again. Starting a reset leaves existing access in place.
+     [OWASP session renewal](https://cheatsheetseries.owasp.org/cheatsheets/Session_Management_Cheat_Sheet.html#renew-the-session-id-after-any-privilege-level-change)
+     and [password reset guidance](https://cheatsheetseries.owasp.org/cheatsheets/Forgot_Password_Cheat_Sheet.html#user-resets-password)
+4. **Give users control over active sessions.** Add server-side revocation of the
+   current browser session on ordinary sign-out, using a stable per-session
+   identifier across cookie refreshes. Offer **Sign out everywhere** for all
+   browser sessions and token management for API access. Reuse account-wide
+   revocation for password changes and recovery after suspected compromise.
+   Require recent authentication before changes to credentials, verified recovery
+   details, or MFA. Revoke earlier web sessions when those changes take effect and
+   issue a fresh session only after reauthentication. Verify that credentials checked
+   before a version change cannot grant access afterward, including when password
+   verification and token issuance overlap.
+5. **Strengthen password storage and selection.** Require at least 15 characters
+   for new password-only credentials, support at least 64 characters, and screen
+   new or reset passwords against common and compromised values. Audit legacy
+   plaintext rows with a count-only check and retire plaintext compatibility after
+   resolving any remaining rows. Benchmark scrypt under concurrent sign-ins before
+   tuning its cost. [NIST password verifier guidance](https://pages.nist.gov/800-63-4/sp800-63b/authenticators/#passwordver)
+6. **Add passkeys and strengthen recovery.** Offer phishing-resistant sign-in and protect
+   sensitive account changes with recent authentication. Verify recovery factors
+   before use, give recovery requests and redemption separate rate limits,
+   and notify users after a reset or recovery-factor change. Record security events
+   for login, throttling, recovery, and revocation with bounded retention. Keep
+   passwords, tokens, reset codes, and raw identifiers out of event logs.
+   [NIST authenticator guidance](https://pages.nist.gov/800-63-4/sp800-63b/authenticators/)
+
+### Other operations
 
 - `POST /api/embeddings/debug` requires a session.
-- Rate limits on anonymous sign-in, credential sign-in, token issue, search, and
-  embedding maintenance.
-- A size limit on JSON request bodies, and a length limit on passwords before hashing.
+- Rate limits on anonymous sign-in, search, and embedding maintenance.
+- Size limits on other JSON request bodies.
 - Response headers: a content security policy, `frame-ancestors`, HSTS, `nosniff`.
 - Error reporting for the `console.error` calls in the route handlers.
 - `PG_POOL_MAX` above one, with the "concurrent" tests run on a pool that allows it.
