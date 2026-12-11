@@ -10,6 +10,7 @@ import {
   resolveInitialScrollTarget,
   scrollCardIntoView,
 } from "./noteStackScroll"
+import { keepBlankLineCaretVisible } from "./blankLineCaretScroll"
 import styles from "./NotesView.module.css"
 
 const isCloseButtonEvent = (target: EventTarget | null) =>
@@ -31,6 +32,12 @@ export function NotesView() {
     key: OpenItemKey | null
     nonce: number
   }>(() => ({ key: activeKey, nonce: openRequestCount }))
+
+  const hasOpenItems = openItems.length > 0
+
+  useEffect(() => {
+    if (stackRef.current) return keepBlankLineCaretVisible(stackRef.current)
+  }, [hasOpenItems])
 
   useEffect(() => {
     if (scrolledWorkspaceIdRef.current === activeWorkspaceId || openItems.length === 0) return
@@ -79,7 +86,7 @@ export function NotesView() {
     if (key !== activeKey) focusEntryInStore(key)
   }
 
-  if (openItems.length === 0) {
+  if (!hasOpenItems) {
     return (
       <div className={styles.stack}>
         <div className={styles.card}>
