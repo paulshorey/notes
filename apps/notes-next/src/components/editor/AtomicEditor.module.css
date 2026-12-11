@@ -10,7 +10,7 @@
   min-height: 0;
   overflow: hidden;
   padding-left: 0.75rem;
-  padding-right: 0.5rem;
+  padding-inline-end: var(--notes-editor-padding-end, 0.5rem);
 
   --atomic-editor-font: var(--g-font-family-sans, Inter, system-ui, sans-serif);
   --atomic-editor-font-mono: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;

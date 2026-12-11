@@ -220,13 +220,13 @@ between views, so the session, the open-item ring, and pending saves carry acros
 - All database access and embedding logic is in `@lib/db-items`. API routes call `itemsAppService` from `@lib/db-items/services/items-app` — no SQL or Jina calls in this package.
 - Use Zustand stores under `src/stores/` for app-wide UI state. Prefer store actions/selectors over passing state and callbacks through multiple component layers.
 
-The sidebar header places the jot.new button, content-type picker, and drawer
-toggle in one row. The workspace picker and the Recent and Account actions
-share the next row. A divider separates these controls from the picker for
-categories, statuses, tags, and search. Above 1024px the sidebar is a visible,
-resizable right column. From 601px
-through 1024px it opens as a right drawer from the top-right button. Up to 600px
-it opens from the top and the collapsed sheet shows only the header row. The
+The sidebar header groups the jot.new button, content-type picker, and workspace
+picker on the left, with the sidebar toggle on the right. Recent and Account
+actions share the next row. A divider separates them from the picker for
+categories, statuses, tags, and search. Above 1024px the sidebar opens by
+default as a resizable right column and can be collapsed. From 601px through
+1024px it opens as a right drawer from the top-right button. Up to 600px it
+opens from the top and the collapsed sheet shows only the header row. The
 hamburger inside the drawer and a click on the backdrop close either overlay.
 `useSidebarDrawer` keeps the open state when switching between the two overlay
 layouts and applies their closed default when entering from desktop. Keep the
@@ -236,7 +236,7 @@ media queries in `src/constants/items.ts` aligned with the navigation CSS module
 
 The root layout reads Auth.js once and seeds `SessionProvider`, so returning users do not need a client-side session round trip before startup. `useSessionLifecycle` then calls `GET /api/bootstrap`, which authenticates once and loads the session, notes, categories, and tags in parallel. Keep this as the single cold-start data path; separate startup requests add auth and database work and can race one another.
 
-Every note belongs to exactly one active workspace, is filed in at most one category and one subcategory of that category, has multiple tags, and may have one status. Category/subcategory/status/tag ids must come from that same workspace. New notes start unfiled unless an action explicitly specifies a category. The uncategorized add button and an empty category trigger show only their icons. The category dropdown includes a display-only `uncategorized` option that clears the category and its subcategory. The subcategory picker lists the chosen category's subcategories and is disabled until a category is selected. The category picker shows children indented under each parent. Choosing a child sets both IDs, choosing a parent files directly in it, and typing a new category name creates a top-level category. `src/lib/itemFiling.ts` holds the shared rules: `existingFiling` keeps only the part of a selection that still exists. The category add action and selector form a visual split button. The sidebar groups notes with no category under the display-only `uncategorized` label; this is never a category record. All real categories, including the last one, can be deleted. Reserve the normalized category name `uncategorized` through `@lib/db-items/contracts/category-name` in both UI and service writes. Switching workspaces flushes dirty entries before loading the destination; failed saves keep the current workspace active.
+Every note belongs to exactly one active workspace, is filed in at most one category and one subcategory of that category, has multiple tags, and may have one status. Category/subcategory/status/tag ids must come from that same workspace. New notes start unfiled unless an action explicitly specifies a category. The editor add button starts a note in the current filing when filing controls appear in the toolbar. Otherwise, it starts an unfiled item. The button and an empty category trigger show only their icons. The category dropdown includes a display-only `uncategorized` option that clears the category and its subcategory. The subcategory picker lists the chosen category's subcategories and is disabled until a category is selected. The category picker shows children indented under each parent. Choosing a child sets both IDs, choosing a parent files directly in it, and typing a new category name creates a top-level category. `src/lib/itemFiling.ts` holds the shared rules: `existingFiling` keeps only the part of a selection that still exists. The sidebar groups notes with no category under the display-only `uncategorized` label; this is never a category record. All real categories, including the last one, can be deleted. Reserve the normalized category name `uncategorized` through `@lib/db-items/contracts/category-name` in both UI and service writes. Switching workspaces flushes dirty entries before loading the destination; failed saves keep the current workspace active.
 
 `src/lib/itemGroups.ts` builds one sidebar list containing real categories and the
 computed `uncategorized` group. A category group lists the notes filed directly in

@@ -2,9 +2,14 @@
   display: flex;
   flex: 0 0 auto;
   align-items: center;
-  justify-content: space-between;
+  justify-content: end;
   gap: 4px;
-  margin: 4px 0 0.8rem;
+}
+
+@media (width > 600px) {
+  .actions {
+    margin: -10px 6px 0 0;
+  }
 }
 
 .actionButton {
@@ -86,10 +91,6 @@
 }
 
 @media (max-width: 600px) {
-  .actions {
-    margin-top: calc(-1 * var(--notes-sidebar-row-overlap));
-  }
-
   .actionButton {
     --g-button-height: 44px;
     --g-button-focus-outline-offset: -2px;
