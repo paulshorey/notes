@@ -5,7 +5,7 @@ const TAP_SLOP = 12
 const KEYBOARD_OPEN_WINDOW = 1800
 const SCROLL_SETTLE_DELAY = 100
 
-export function keepBlankLineCaretVisible(stack: HTMLDivElement) {
+export function keepTappedCaretVisible(stack: HTMLDivElement) {
   const viewport = window.visualViewport
   if (!viewport) return
 
@@ -13,7 +13,7 @@ export function keepBlankLineCaretVisible(stack: HTMLDivElement) {
     view: EditorView
     document: EditorView["state"]["doc"]
     line: HTMLElement
-    position: number
+    lineStart: number
     x: number
     y: number
     viewportHeight: number
@@ -37,13 +37,12 @@ export function keepBlankLineCaretVisible(stack: HTMLDivElement) {
     const view = EditorView.findFromDOM(line.closest(".cm-editor") ?? line)
     if (!view?.contentDOM.contains(line)) return
     const doc = view.state.doc
-    const position = view.posAtDOM(line)
-    if (doc.lineAt(position).length !== 0) return
+    const lineStart = doc.lineAt(view.posAtDOM(line)).from
     tap = {
       view,
       document: doc,
       line,
-      position,
+      lineStart,
       x: event.clientX,
       y: event.clientY,
       viewportHeight: viewport.height,
@@ -58,17 +57,26 @@ export function keepBlankLineCaretVisible(stack: HTMLDivElement) {
 
   const reveal = () => {
     const target = tap
-    cancel()
     if (!target || target.viewportHeight - viewport.height < MIN_KEYBOARD_HEIGHT) return
-    if (target.scale !== viewport.scale) return
-    const { view, position, line } = target
-    if (!view.hasFocus || !stack.contains(view.dom) || view.state.doc !== target.document) return
+    const { view, lineStart, line } = target
+    if (!view.hasFocus || !stack.contains(view.dom) || view.state.doc !== target.document) {
+      cancel()
+      return
+    }
     const selection = view.state.selection.main
-    if (!selection.empty || selection.head !== position) return
+    const selectedLine = view.state.doc.lineAt(selection.head)
+    if (!selection.empty || selectedLine.from !== lineStart) {
+      cancel()
+      return
+    }
+    // Blank lines can lack a caret rectangle. Wrapped text needs the
+    // caret position within the line to identify the selected visual row.
     const caret =
-      view.contentDOM.contains(line) && view.posAtDOM(line) === position
+      selectedLine.length === 0 &&
+      view.contentDOM.contains(line) &&
+      view.posAtDOM(line) === lineStart
         ? line.getBoundingClientRect()
-        : view.coordsAtPos(position)
+        : view.coordsAtPos(selection.head, selection.assoc || 1)
     if (!caret || caret.bottom <= caret.top) return
 
     const stackTop = stack.getBoundingClientRect().top + stack.clientTop
@@ -76,10 +84,10 @@ export function keepBlankLineCaretVisible(stack: HTMLDivElement) {
     const bottom = Math.min(stackTop + stack.clientHeight, viewport.offsetTop + viewport.height)
     if (bottom <= top) return
 
-    // Native keyboard scrolling can move in the wrong direction when the
-    // blank line's DOM range has no rectangle. When correcting an obscured
-    // caret, center it in the visible stack to leave room for nearby lines.
+    // Native scrolling can resume after the resize. Keep checking scroll
+    // events during this tap's window until a correction is needed.
     if (caret.top >= top && caret.bottom <= bottom) return
+    cancel()
     const caretCenter = (caret.top + caret.bottom) / 2
     const visibleCenter = (top + bottom) / 2
     stack.scrollBy({ top: caretCenter - visibleCenter, behavior: "instant" })
@@ -101,6 +109,7 @@ export function keepBlankLineCaretVisible(stack: HTMLDivElement) {
   document.addEventListener("pointercancel", cancel, true)
   stack.addEventListener("wheel", cancel, { passive: true })
   stack.addEventListener("scroll", settle, { passive: true })
+  window.addEventListener("scroll", settle, { passive: true })
   viewport.addEventListener("resize", settle)
   viewport.addEventListener("scroll", settle)
   return () => {
@@ -110,6 +119,7 @@ export function keepBlankLineCaretVisible(stack: HTMLDivElement) {
     document.removeEventListener("pointercancel", cancel, true)
     stack.removeEventListener("wheel", cancel)
     stack.removeEventListener("scroll", settle)
+    window.removeEventListener("scroll", settle)
     viewport.removeEventListener("resize", settle)
     viewport.removeEventListener("scroll", settle)
   }
