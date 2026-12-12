@@ -81,12 +81,15 @@ export function keepTappedCaretVisible(stack: HTMLDivElement) {
 
     const stackTop = stack.getBoundingClientRect().top + stack.clientTop
     const top = Math.max(stackTop, viewport.offsetTop)
-    const bottom = Math.min(stackTop + stack.clientHeight, viewport.offsetTop + viewport.height)
+    const keyboardTop = viewport.offsetTop + viewport.height
+    const bottom = Math.min(stackTop + stack.clientHeight, keyboardTop)
     if (bottom <= top) return
 
-    // Native scrolling can resume after the resize. Keep checking scroll
-    // events during this tap's window until a correction is needed.
-    if (caret.top >= top && caret.bottom <= bottom) return
+    // Native scrolling can leave a text caret at the keyboard edge, with
+    // no room for the next row. Allow a line of space below the caret.
+    const clearance = selectedLine.length === 0 ? 0 : view.defaultLineHeight
+    const safeBottom = Math.min(bottom, keyboardTop - clearance)
+    if (caret.top >= top && caret.bottom <= safeBottom) return
     cancel()
     const caretCenter = (caret.top + caret.bottom) / 2
     const visibleCenter = (top + bottom) / 2

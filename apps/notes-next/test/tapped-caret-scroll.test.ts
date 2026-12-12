@@ -8,7 +8,7 @@ function setup(t: TestContext, doc = "first\n\nlast") {
   t.mock.timers.enable({ apis: ["setTimeout"] })
   const page = new EventTarget()
   const viewport = Object.assign(new EventTarget(), { height: 800, offsetTop: 0, scale: 1 })
-  const caret = { top: 450, bottom: 478 }
+  const caret = { top: 420, bottom: 448 }
   const lineBounds = { top: 450, bottom: 478 }
   const coordinates: [number, -1 | 1][] = []
   const editor = {}
@@ -31,6 +31,7 @@ function setup(t: TestContext, doc = "first\n\nlast") {
     state: EditorState.create({ doc, selection: { anchor: 6 } }),
     hasFocus: true,
     posAtDOM: () => 6,
+    defaultLineHeight: 28,
     coordsAtPos: (position: number, side: -1 | 1) => {
       coordinates.push([position, side])
       return caret
@@ -162,6 +163,25 @@ test("a visible caret stays in place when a wrapped line extends past the keyboa
   const { lineBounds, scrolls, pointer, openKeyboard } = setup(t, "first\nsome wrapped text")
   pointer("pointerdown")
   Object.assign(lineBounds, { top: 350, bottom: 558 })
+  openKeyboard()
+  t.mock.timers.tick(100)
+  assert.deepEqual(scrolls, [])
+})
+
+test("a text caret within one line of the keyboard is centered", (t) => {
+  const { caret, scrolls, pointer, openKeyboard } = setup(t, "first\ntext")
+  pointer("pointerdown")
+  Object.assign(caret, { top: 475, bottom: 495 })
+  openKeyboard()
+  t.mock.timers.tick(100)
+  assert.deepEqual(scrolls, [{ top: 200, behavior: "instant" }])
+})
+
+test("text does not move when the stack ends before the keyboard clearance", (t) => {
+  const { stack, caret, scrolls, pointer, openKeyboard } = setup(t, "first\ntext")
+  stack.clientHeight = 365
+  pointer("pointerdown")
+  Object.assign(caret, { top: 410, bottom: 430 })
   openKeyboard()
   t.mock.timers.tick(100)
   assert.deepEqual(scrolls, [])
