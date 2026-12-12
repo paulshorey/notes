@@ -10,7 +10,7 @@ import {
   resolveInitialScrollTarget,
   scrollCardIntoView,
 } from "./noteStackScroll"
-import { keepBlankLineCaretVisible } from "./blankLineCaretScroll"
+import { keepTappedCaretVisible } from "./tappedCaretScroll"
 import styles from "./NotesView.module.css"
 
 const isCloseButtonEvent = (target: EventTarget | null) =>
@@ -36,7 +36,7 @@ export function NotesView() {
   const hasOpenItems = openItems.length > 0
 
   useEffect(() => {
-    if (stackRef.current) return keepBlankLineCaretVisible(stackRef.current)
+    if (stackRef.current) return keepTappedCaretVisible(stackRef.current)
   }, [hasOpenItems])
 
   useEffect(() => {
