@@ -3,7 +3,8 @@ import { EditorView } from "@codemirror/view"
 const MIN_KEYBOARD_HEIGHT = 100
 const TAP_SLOP = 12
 const KEYBOARD_OPEN_WINDOW = 1800
-const SCROLL_SETTLE_DELAY = 100
+const BLANK_LINE_SETTLE_DELAY = 100
+const TEXT_LINE_SETTLE_DELAY = 200
 
 export function keepTappedCaretVisible(stack: HTMLDivElement) {
   const viewport = window.visualViewport
@@ -18,6 +19,7 @@ export function keepTappedCaretVisible(stack: HTMLDivElement) {
     y: number
     viewportHeight: number
     scale: number
+    settleDelay: number
   } | null = null
   let settleTimer: number | undefined
   let expiryTimer: number | undefined
@@ -37,16 +39,17 @@ export function keepTappedCaretVisible(stack: HTMLDivElement) {
     const view = EditorView.findFromDOM(line.closest(".cm-editor") ?? line)
     if (!view?.contentDOM.contains(line)) return
     const doc = view.state.doc
-    const lineStart = doc.lineAt(view.posAtDOM(line)).from
+    const tappedLine = doc.lineAt(view.posAtDOM(line))
     tap = {
       view,
       document: doc,
       line,
-      lineStart,
+      lineStart: tappedLine.from,
       x: event.clientX,
       y: event.clientY,
       viewportHeight: viewport.height,
       scale: viewport.scale,
+      settleDelay: tappedLine.length === 0 ? BLANK_LINE_SETTLE_DELAY : TEXT_LINE_SETTLE_DELAY,
     }
     expiryTimer = window.setTimeout(cancel, KEYBOARD_OPEN_WINDOW)
   }
@@ -81,12 +84,15 @@ export function keepTappedCaretVisible(stack: HTMLDivElement) {
 
     const stackTop = stack.getBoundingClientRect().top + stack.clientTop
     const top = Math.max(stackTop, viewport.offsetTop)
-    const bottom = Math.min(stackTop + stack.clientHeight, viewport.offsetTop + viewport.height)
+    const keyboardTop = viewport.offsetTop + viewport.height
+    const bottom = Math.min(stackTop + stack.clientHeight, keyboardTop)
     if (bottom <= top) return
 
-    // Native scrolling can resume after the resize. Keep checking scroll
-    // events during this tap's window until a correction is needed.
-    if (caret.top >= top && caret.bottom <= bottom) return
+    // Native scrolling can leave a text caret at the keyboard edge, with
+    // no room for the next row. Allow a line of space below the caret.
+    const clearance = selectedLine.length === 0 ? 0 : view.defaultLineHeight
+    const safeBottom = Math.min(bottom, keyboardTop - clearance)
+    if (caret.top >= top && caret.bottom <= safeBottom) return
     cancel()
     const caretCenter = (caret.top + caret.bottom) / 2
     const visibleCenter = (top + bottom) / 2
@@ -101,7 +107,8 @@ export function keepTappedCaretVisible(stack: HTMLDivElement) {
     }
     if (tap.viewportHeight - viewport.height < MIN_KEYBOARD_HEIGHT) return
     window.clearTimeout(settleTimer)
-    settleTimer = window.setTimeout(reveal, SCROLL_SETTLE_DELAY)
+    // Visual viewport panning to text can start after the keyboard resize.
+    settleTimer = window.setTimeout(reveal, tap.settleDelay)
   }
 
   document.addEventListener("pointerdown", rememberTap, true)
