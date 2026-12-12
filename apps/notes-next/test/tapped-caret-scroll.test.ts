@@ -127,13 +127,12 @@ test("a blank-line tap also centers a caret above the visible stack", (t) => {
   assert.deepEqual(scrolls, [{ top: -251, behavior: "instant" }])
 })
 
-for (const { name, doc, pointerType, obscured } of [
+for (const { name, pointerType, obscured } of [
   { name: "visible blank line", obscured: false },
-  { name: "visible text line", doc: "first\ntext", obscured: false },
   { name: "mouse click", pointerType: "mouse", obscured: true },
 ]) {
   test(`a ${name} gets no correction when the keyboard opens`, (t) => {
-    const { lineBounds, scrolls, pointer, openKeyboard } = setup(t, doc)
+    const { lineBounds, scrolls, pointer, openKeyboard } = setup(t)
     pointer("pointerdown", { pointerType })
     if (obscured) Object.assign(lineBounds, { top: 525, bottom: 553 })
     openKeyboard()
@@ -159,6 +158,15 @@ test("an obscured text caret uses its wrapped row and selection position", (t) =
   assert.deepEqual(scrolls, [{ top: 249, behavior: "instant" }])
 })
 
+test("a visible caret stays in place when a wrapped line extends past the keyboard", (t) => {
+  const { lineBounds, scrolls, pointer, openKeyboard } = setup(t, "first\nsome wrapped text")
+  pointer("pointerdown")
+  Object.assign(lineBounds, { top: 350, bottom: 558 })
+  openKeyboard()
+  t.mock.timers.tick(100)
+  assert.deepEqual(scrolls, [])
+})
+
 test("a late page scroll can obscure a text caret that was visible after keyboard resize", (t) => {
   const { caret, pageWindow, scrolls, pointer, openKeyboard } = setup(t, "first\ntext")
   pointer("pointerdown")
@@ -172,8 +180,24 @@ test("a late page scroll can obscure a text caret that was visible after keyboar
   assert.deepEqual(scrolls, [{ top: 254, behavior: "instant" }])
 })
 
+test("an obscured text caret can recover after its coordinates become available", (t) => {
+  const { caret, stack, scrolls, pointer, openKeyboard } = setup(t, "first\ntext")
+  pointer("pointerdown")
+  Object.assign(caret, { top: 525, bottom: 525 })
+  openKeyboard()
+  t.mock.timers.tick(100)
+  assert.deepEqual(scrolls, [])
+
+  caret.bottom = 553
+  stack.dispatchEvent(new Event("scroll"))
+  t.mock.timers.tick(100)
+  assert.deepEqual(scrolls, [{ top: 254, behavior: "instant" }])
+})
+
 const cancellations: Record<string, (fixture: ReturnType<typeof setup>, t: TestContext) => void> = {
   drag: ({ pointer }) => pointer("pointermove", { clientY: 470 }),
+  "pointer cancellation": ({ pointer }) => pointer("pointercancel"),
+  wheel: ({ stack }) => stack.dispatchEvent(new Event("wheel")),
   zoom: ({ viewport }) => {
     viewport.scale = 1.1
     viewport.dispatchEvent(new Event("resize"))
@@ -204,12 +228,16 @@ test("a selection that moved before the correction does not revive the old tap",
 })
 
 for (const [reason, cancel] of Object.entries(cancellations)) {
-  test(`a blank-line tap gets no correction after ${reason}`, (t) => {
-    const fixture = setup(t)
+  test(`a late scroll gets no correction after ${reason}`, (t) => {
+    const fixture = setup(t, "first\ntext")
     fixture.pointer("pointerdown")
-    Object.assign(fixture.lineBounds, { top: 525, bottom: 553 })
-    cancel(fixture, t)
     fixture.openKeyboard()
+    t.mock.timers.tick(100)
+    assert.deepEqual(fixture.scrolls, [])
+
+    cancel(fixture, t)
+    Object.assign(fixture.caret, { top: 525, bottom: 553 })
+    fixture.pageWindow.dispatchEvent(new Event("scroll"))
     t.mock.timers.tick(100)
     assert.deepEqual(fixture.scrolls, [])
   })
