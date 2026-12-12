@@ -201,6 +201,26 @@ test("text does not move when the stack ends before the keyboard clearance", (t)
   assert.deepEqual(scrolls, [])
 })
 
+test("text within the keyboard clearance is centered when the stack ends just above it", (t) => {
+  const { stack, caret, scrolls, pointer, openKeyboard } = setup(t, "first\ntext")
+  stack.clientHeight = 420
+  pointer("pointerdown")
+  Object.assign(caret, { top: 465, bottom: 485 })
+  openKeyboard()
+  t.mock.timers.tick(200)
+  assert.deepEqual(scrolls, [{ top: 195, behavior: "instant" }])
+})
+
+test("text clear of the keyboard stays in place when the stack ends just above it", (t) => {
+  const { stack, caret, scrolls, pointer, openKeyboard } = setup(t, "first\ntext")
+  stack.clientHeight = 420
+  pointer("pointerdown")
+  Object.assign(caret, { top: 440, bottom: 468 })
+  openKeyboard()
+  t.mock.timers.tick(200)
+  assert.deepEqual(scrolls, [])
+})
+
 test("a late page scroll can obscure a text caret that was visible after keyboard resize", (t) => {
   const { caret, pageWindow, scrolls, pointer, openKeyboard } = setup(t, "first\ntext")
   pointer("pointerdown")
@@ -238,8 +258,7 @@ const cancellations: Record<string, (fixture: ReturnType<typeof setup>, t: TestC
   },
   "document edit": ({ view }) => {
     view.state = view.state.update({
-      changes: { from: 0, insert: "a" },
-      selection: { anchor: 6 },
+      changes: { from: view.state.doc.length, insert: "a" },
     }).state
   },
   expiry: (_, t) => t.mock.timers.tick(1800),
