@@ -154,7 +154,7 @@ test("an obscured text caret uses its wrapped row and selection position", (t) =
   Object.assign(lineBounds, { top: 350, bottom: 558 })
   Object.assign(caret, { top: 520, bottom: 548 })
   openKeyboard()
-  t.mock.timers.tick(100)
+  t.mock.timers.tick(200)
   assert.deepEqual(coordinates, [[18, -1]])
   assert.deepEqual(scrolls, [{ top: 249, behavior: "instant" }])
 })
@@ -164,7 +164,7 @@ test("a visible caret stays in place when a wrapped line extends past the keyboa
   pointer("pointerdown")
   Object.assign(lineBounds, { top: 350, bottom: 558 })
   openKeyboard()
-  t.mock.timers.tick(100)
+  t.mock.timers.tick(200)
   assert.deepEqual(scrolls, [])
 })
 
@@ -173,8 +173,22 @@ test("a text caret within one line of the keyboard is centered", (t) => {
   pointer("pointerdown")
   Object.assign(caret, { top: 475, bottom: 495 })
   openKeyboard()
-  t.mock.timers.tick(100)
+  t.mock.timers.tick(200)
   assert.deepEqual(scrolls, [{ top: 200, behavior: "instant" }])
+})
+
+test("text recovery gives a delayed viewport pan time to reveal the caret", (t) => {
+  const { caret, viewport, scrolls, pointer, openKeyboard } = setup(t, "first\ntext")
+  pointer("pointerdown")
+  Object.assign(caret, { top: 475, bottom: 495 })
+  openKeyboard()
+  t.mock.timers.tick(140)
+  assert.deepEqual(scrolls, [])
+
+  viewport.offsetTop = 100
+  viewport.dispatchEvent(new Event("scroll"))
+  t.mock.timers.tick(200)
+  assert.deepEqual(scrolls, [])
 })
 
 test("text does not move when the stack ends before the keyboard clearance", (t) => {
@@ -183,7 +197,7 @@ test("text does not move when the stack ends before the keyboard clearance", (t)
   pointer("pointerdown")
   Object.assign(caret, { top: 410, bottom: 430 })
   openKeyboard()
-  t.mock.timers.tick(100)
+  t.mock.timers.tick(200)
   assert.deepEqual(scrolls, [])
 })
 
@@ -191,12 +205,12 @@ test("a late page scroll can obscure a text caret that was visible after keyboar
   const { caret, pageWindow, scrolls, pointer, openKeyboard } = setup(t, "first\ntext")
   pointer("pointerdown")
   openKeyboard()
-  t.mock.timers.tick(100)
+  t.mock.timers.tick(200)
   assert.deepEqual(scrolls, [])
 
   Object.assign(caret, { top: 525, bottom: 553 })
   pageWindow.dispatchEvent(new Event("scroll"))
-  t.mock.timers.tick(100)
+  t.mock.timers.tick(200)
   assert.deepEqual(scrolls, [{ top: 254, behavior: "instant" }])
 })
 
@@ -205,12 +219,12 @@ test("an obscured text caret can recover after its coordinates become available"
   pointer("pointerdown")
   Object.assign(caret, { top: 525, bottom: 525 })
   openKeyboard()
-  t.mock.timers.tick(100)
+  t.mock.timers.tick(200)
   assert.deepEqual(scrolls, [])
 
   caret.bottom = 553
   stack.dispatchEvent(new Event("scroll"))
-  t.mock.timers.tick(100)
+  t.mock.timers.tick(200)
   assert.deepEqual(scrolls, [{ top: 254, behavior: "instant" }])
 })
 
@@ -252,13 +266,13 @@ for (const [reason, cancel] of Object.entries(cancellations)) {
     const fixture = setup(t, "first\ntext")
     fixture.pointer("pointerdown")
     fixture.openKeyboard()
-    t.mock.timers.tick(100)
+    t.mock.timers.tick(200)
     assert.deepEqual(fixture.scrolls, [])
 
     cancel(fixture, t)
     Object.assign(fixture.caret, { top: 525, bottom: 553 })
     fixture.pageWindow.dispatchEvent(new Event("scroll"))
-    t.mock.timers.tick(100)
+    t.mock.timers.tick(200)
     assert.deepEqual(fixture.scrolls, [])
   })
 }

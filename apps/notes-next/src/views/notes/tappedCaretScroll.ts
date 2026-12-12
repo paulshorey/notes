@@ -3,7 +3,8 @@ import { EditorView } from "@codemirror/view"
 const MIN_KEYBOARD_HEIGHT = 100
 const TAP_SLOP = 12
 const KEYBOARD_OPEN_WINDOW = 1800
-const SCROLL_SETTLE_DELAY = 100
+const BLANK_LINE_SETTLE_DELAY = 100
+const TEXT_LINE_SETTLE_DELAY = 200
 
 export function keepTappedCaretVisible(stack: HTMLDivElement) {
   const viewport = window.visualViewport
@@ -18,6 +19,7 @@ export function keepTappedCaretVisible(stack: HTMLDivElement) {
     y: number
     viewportHeight: number
     scale: number
+    settleDelay: number
   } | null = null
   let settleTimer: number | undefined
   let expiryTimer: number | undefined
@@ -37,16 +39,17 @@ export function keepTappedCaretVisible(stack: HTMLDivElement) {
     const view = EditorView.findFromDOM(line.closest(".cm-editor") ?? line)
     if (!view?.contentDOM.contains(line)) return
     const doc = view.state.doc
-    const lineStart = doc.lineAt(view.posAtDOM(line)).from
+    const tappedLine = doc.lineAt(view.posAtDOM(line))
     tap = {
       view,
       document: doc,
       line,
-      lineStart,
+      lineStart: tappedLine.from,
       x: event.clientX,
       y: event.clientY,
       viewportHeight: viewport.height,
       scale: viewport.scale,
+      settleDelay: tappedLine.length === 0 ? BLANK_LINE_SETTLE_DELAY : TEXT_LINE_SETTLE_DELAY,
     }
     expiryTimer = window.setTimeout(cancel, KEYBOARD_OPEN_WINDOW)
   }
@@ -104,7 +107,8 @@ export function keepTappedCaretVisible(stack: HTMLDivElement) {
     }
     if (tap.viewportHeight - viewport.height < MIN_KEYBOARD_HEIGHT) return
     window.clearTimeout(settleTimer)
-    settleTimer = window.setTimeout(reveal, SCROLL_SETTLE_DELAY)
+    // Visual viewport panning to text can start after the keyboard resize.
+    settleTimer = window.setTimeout(reveal, tap.settleDelay)
   }
 
   document.addEventListener("pointerdown", rememberTap, true)
