@@ -246,6 +246,24 @@ test("a new touch stops a correction already in motion", (t) => {
   assert.equal(scrolls.length, 1)
 })
 
+test("closing the keyboard stops an in-motion correction and clears the tap", (t) => {
+  const { advanceFrame, lineBounds, stack, viewport, scrolls, pointer, openKeyboard } = setup(t)
+  pointer("pointerdown")
+  Object.assign(lineBounds, { top: 525, bottom: 553 })
+  openKeyboard()
+  t.mock.timers.tick(100)
+  advanceFrame(45)
+  assert.ok(stack.scrollTop > 0 && stack.scrollTop < 254)
+
+  viewport.height = 800
+  viewport.dispatchEvent(new Event("resize"))
+  assert.equal(stack.style.scrollPaddingBottom, "")
+  openKeyboard()
+  t.mock.timers.tick(100)
+  advanceFrame(180)
+  assert.equal(scrolls.length, 1)
+})
+
 test("a late keyboard opening can finish centering after the tap window", (t) => {
   const { advanceFrame, lineBounds, stack, pointer, openKeyboard } = setup(t)
   pointer("pointerdown")
@@ -285,9 +303,10 @@ test("independent scrolling can restart a late correction from the new scroll po
   assert.equal(stack.style.scrollPaddingBottom, "")
 })
 
-test("an independent scroll during centering keeps the browser’s visible placement", (t) => {
+test("an independent scroll during late centering keeps the browser’s visible placement", (t) => {
   const { advanceFrame, lineBounds, stack, scrolls, pointer, openKeyboard } = setup(t)
   pointer("pointerdown")
+  t.mock.timers.tick(1690)
   Object.assign(lineBounds, { top: 525, bottom: 553 })
   openKeyboard()
   t.mock.timers.tick(100)
@@ -297,9 +316,14 @@ test("an independent scroll during centering keeps the browser’s visible place
   stack.dispatchEvent(new Event("scroll"))
   advanceFrame(30)
   t.mock.timers.tick(100)
+  assert.equal(stack.scrollTop, 240)
+  assert.equal(stack.style.scrollPaddingBottom, "")
+
+  Object.assign(lineBounds, { top: 525, bottom: 553 })
+  stack.dispatchEvent(new Event("scroll"))
+  t.mock.timers.tick(100)
   advanceFrame(180)
   assert.equal(scrolls.length, 1)
-  assert.equal(stack.scrollTop, 240)
 })
 
 test("a blank-line tap also centers a caret above the visible stack", (t) => {
