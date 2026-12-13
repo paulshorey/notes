@@ -25,6 +25,7 @@ export function keepTappedCaretVisible(stack: HTMLDivElement) {
   let settleTimer: number | undefined
   let expiryTimer: number | undefined
   let recoveryFrame: number | undefined
+  let recovering = false
   let originalScrollPaddingBottom: string | undefined
 
   const stopRecovery = () => {
@@ -41,7 +42,9 @@ export function keepTappedCaretVisible(stack: HTMLDivElement) {
   const cancel = () => {
     window.clearTimeout(settleTimer)
     window.clearTimeout(expiryTimer)
+    expiryTimer = undefined
     stopRecovery()
+    recovering = false
     clearKeyboardPadding()
     tap = null
   }
@@ -68,9 +71,9 @@ export function keepTappedCaretVisible(stack: HTMLDivElement) {
       settleDelay: tappedLine.length === 0 ? BLANK_LINE_SETTLE_DELAY : TEXT_LINE_SETTLE_DELAY,
     }
     expiryTimer = window.setTimeout(() => {
-      // A correction that started within the tap window gets time for its final frame.
-      if (recoveryFrame !== undefined) expiryTimer = window.setTimeout(cancel, RECOVERY_DURATION_MS)
-      else cancel()
+      expiryTimer = undefined
+      // A correction already in progress owns the tap until placement settles.
+      if (!recovering) cancel()
     }, KEYBOARD_OPEN_WINDOW)
   }
 
@@ -124,10 +127,11 @@ export function keepTappedCaretVisible(stack: HTMLDivElement) {
 
     // Long native smooth scrolls can leave an obscured caret hidden for most of a second.
     // Ease out over a short, fixed interval even when the distance is large.
+    recovering = true
     const start = stack.scrollTop
     const startedAt = window.performance.now()
     let expectedTop = start
-    const advance = (now: number) => {
+    const advance = () => {
       if (
         !view.hasFocus ||
         view.state.doc !== target.document ||
@@ -139,16 +143,26 @@ export function keepTappedCaretVisible(stack: HTMLDivElement) {
       if (Math.abs(stack.scrollTop - expectedTop) > 1) {
         // The browser moved the stack independently. Check its final placement.
         stopRecovery()
-        settleTimer = window.setTimeout(reveal, target.settleDelay)
+        scheduleReveal(target.settleDelay)
         return
       }
-      const progress = Math.min(1, Math.max(0, (now - startedAt) / RECOVERY_DURATION_MS))
+      const progress = Math.min(1, (window.performance.now() - startedAt) / RECOVERY_DURATION_MS)
       stack.scrollTo({ top: start + distance * (1 - (1 - progress) ** 3), behavior: "instant" })
       expectedTop = stack.scrollTop
       if (progress < 1) recoveryFrame = window.requestAnimationFrame(advance)
       else cancel()
     }
     recoveryFrame = window.requestAnimationFrame(advance)
+  }
+
+  const scheduleReveal = (delay: number) => {
+    settleTimer = window.setTimeout(() => {
+      reveal()
+      if (recovering && recoveryFrame === undefined) {
+        recovering = false
+        if (expiryTimer === undefined) cancel()
+      }
+    }, delay)
   }
 
   const settle = (event: Event) => {
@@ -160,7 +174,8 @@ export function keepTappedCaretVisible(stack: HTMLDivElement) {
     }
     window.clearTimeout(settleTimer)
     if (tap.viewportHeight - viewport.height < MIN_KEYBOARD_HEIGHT) {
-      clearKeyboardPadding()
+      if (recovering) cancel()
+      else clearKeyboardPadding()
       return
     }
     if (event.currentTarget !== stack) {
@@ -176,7 +191,7 @@ export function keepTappedCaretVisible(stack: HTMLDivElement) {
       }
     }
     // Visual viewport panning to text can start after the keyboard resize.
-    settleTimer = window.setTimeout(reveal, tap.settleDelay)
+    scheduleReveal(tap.settleDelay)
   }
 
   document.addEventListener("pointerdown", rememberTap, true)
