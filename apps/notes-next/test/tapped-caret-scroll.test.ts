@@ -127,6 +127,59 @@ test("a stack resized above the keyboard needs no native scroll padding", (t) =>
   assert.equal(stack.style.scrollPaddingBottom, "")
 })
 
+test("keyboard scroll padding follows viewport panning and a subsequent layout resize", (t) => {
+  const { stack, viewport, pageWindow, pointer, openKeyboard } = setup(t)
+  pointer("pointerdown")
+  openKeyboard()
+  assert.equal(stack.style.scrollPaddingBottom, "290px")
+
+  viewport.offsetTop = 100
+  viewport.dispatchEvent(new Event("scroll"))
+  assert.equal(stack.style.scrollPaddingBottom, "210px")
+
+  stack.getBoundingClientRect = () => ({ top: 10 })
+  pageWindow.dispatchEvent(new Event("scroll"))
+  assert.equal(stack.style.scrollPaddingBottom, "150px")
+
+  stack.clientHeight = 420
+  pageWindow.dispatchEvent(new Event("resize"))
+  assert.equal(stack.style.scrollPaddingBottom, "")
+})
+
+test("cancellation restores inline scroll padding that the keyboard overrode", (t) => {
+  const { stack, pointer, openKeyboard } = setup(t)
+  stack.style.scrollPaddingBottom = "12px"
+  pointer("pointerdown")
+  pointer("pointercancel")
+  assert.equal(stack.style.scrollPaddingBottom, "12px")
+
+  pointer("pointerdown")
+  openKeyboard()
+  assert.equal(stack.style.scrollPaddingBottom, "290px")
+  pointer("pointercancel")
+  assert.equal(stack.style.scrollPaddingBottom, "12px")
+})
+
+test("closing the keyboard cancels a scheduled correction before another resize", (t) => {
+  const { stack, viewport, caret, scrolls, pointer, openKeyboard } = setup(t, "first\ntext")
+  pointer("pointerdown")
+  Object.assign(caret, { top: 475, bottom: 495 })
+  openKeyboard()
+  t.mock.timers.tick(100)
+
+  viewport.height = 800
+  viewport.dispatchEvent(new Event("resize"))
+  assert.equal(stack.style.scrollPaddingBottom, "")
+
+  // The viewport can shrink again before the browser delivers the next resize.
+  viewport.height = 480
+  t.mock.timers.tick(100)
+  assert.deepEqual(scrolls, [])
+  viewport.dispatchEvent(new Event("resize"))
+  t.mock.timers.tick(200)
+  assert.deepEqual(scrolls, [{ top: 200, behavior: "smooth" }])
+})
+
 test("a fallback correction respects reduced motion and releases keyboard scroll padding", (t) => {
   const { stack, pageWindow, caret, scrolls, pointer, openKeyboard } = setup(t, "first\ntext")
   pageWindow.matchMedia = () => ({ matches: true })
@@ -329,5 +382,6 @@ for (const [reason, cancel] of Object.entries(cancellations)) {
     fixture.pageWindow.dispatchEvent(new Event("scroll"))
     t.mock.timers.tick(200)
     assert.deepEqual(fixture.scrolls, [])
+    assert.equal(fixture.stack.style.scrollPaddingBottom, "")
   })
 }

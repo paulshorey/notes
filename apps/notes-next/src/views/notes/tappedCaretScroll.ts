@@ -23,11 +23,18 @@ export function keepTappedCaretVisible(stack: HTMLDivElement) {
   } | null = null
   let settleTimer: number | undefined
   let expiryTimer: number | undefined
+  let originalScrollPaddingBottom: string | undefined
+
+  const clearKeyboardPadding = () => {
+    if (originalScrollPaddingBottom === undefined) return
+    stack.style.scrollPaddingBottom = originalScrollPaddingBottom
+    originalScrollPaddingBottom = undefined
+  }
 
   const cancel = () => {
     window.clearTimeout(settleTimer)
     window.clearTimeout(expiryTimer)
-    if (tap) stack.style.scrollPaddingBottom = ""
+    clearKeyboardPadding()
     tap = null
   }
 
@@ -97,7 +104,8 @@ export function keepTappedCaretVisible(stack: HTMLDivElement) {
     cancel()
     const caretCenter = (caret.top + caret.bottom) / 2
     const visibleCenter = (top + bottom) / 2
-    // Ease an edge adjustment. Recover a distant caret immediately.
+    // Ease a partially visible caret or text less than one row below the visible area.
+    // Fully hidden blank lines and distant carets recover immediately.
     const atEdge = caret.bottom > top && caret.top < bottom + clearance
     const ease = atEdge && !window.matchMedia("(prefers-reduced-motion: reduce)").matches
     stack.scrollBy({
@@ -112,18 +120,23 @@ export function keepTappedCaretVisible(stack: HTMLDivElement) {
       cancel()
       return
     }
+    window.clearTimeout(settleTimer)
     if (tap.viewportHeight - viewport.height < MIN_KEYBOARD_HEIGHT) {
-      stack.style.scrollPaddingBottom = ""
+      clearKeyboardPadding()
       return
     }
-    if (event.type === "resize") {
-      // Give native focus scrolling the part of the stack that the keyboard covers.
-      // If the layout itself shrank, the scrollport is already the right size.
+    if (event.currentTarget !== stack) {
+      // Focus scrolling uses the current keyboard overlap. Scrolling within
+      // the stack changes the caret position without moving the scrollport.
       const stackBottom = stack.getBoundingClientRect().top + stack.clientTop + stack.clientHeight
       const covered = stackBottom - (viewport.offsetTop + viewport.height)
-      stack.style.scrollPaddingBottom = covered > 0 ? `${covered}px` : ""
+      if (covered > 0) {
+        originalScrollPaddingBottom ??= stack.style.scrollPaddingBottom
+        stack.style.scrollPaddingBottom = `${covered}px`
+      } else {
+        clearKeyboardPadding()
+      }
     }
-    window.clearTimeout(settleTimer)
     // Visual viewport panning to text can start after the keyboard resize.
     settleTimer = window.setTimeout(reveal, tap.settleDelay)
   }
@@ -133,6 +146,7 @@ export function keepTappedCaretVisible(stack: HTMLDivElement) {
   document.addEventListener("pointercancel", cancel, true)
   stack.addEventListener("wheel", cancel, { passive: true })
   stack.addEventListener("scroll", settle, { passive: true })
+  window.addEventListener("resize", settle)
   window.addEventListener("scroll", settle, { passive: true })
   viewport.addEventListener("resize", settle)
   viewport.addEventListener("scroll", settle)
@@ -143,6 +157,7 @@ export function keepTappedCaretVisible(stack: HTMLDivElement) {
     document.removeEventListener("pointercancel", cancel, true)
     stack.removeEventListener("wheel", cancel)
     stack.removeEventListener("scroll", settle)
+    window.removeEventListener("resize", settle)
     window.removeEventListener("scroll", settle)
     viewport.removeEventListener("resize", settle)
     viewport.removeEventListener("scroll", settle)
