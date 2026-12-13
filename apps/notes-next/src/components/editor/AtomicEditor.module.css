@@ -70,6 +70,10 @@
   height: auto;
 }
 
+.autoHeight :global(.atomic-cm-editor .cm-content) {
+  padding-inline-start: 0.75rem;
+}
+
 .autoHeight :global(.cm-editor) {
   height: auto;
 }
