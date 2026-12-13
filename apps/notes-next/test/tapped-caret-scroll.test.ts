@@ -5,7 +5,7 @@ import { EditorView } from "@codemirror/view"
 import { keepTappedCaretVisible } from "../src/views/notes/tappedCaretScroll"
 
 function setup(t: TestContext, doc = "first\n\nlast") {
-  t.mock.timers.enable({ apis: ["setTimeout"] })
+  t.mock.timers.enable({ apis: ["Date", "setTimeout"] })
   const page = new EventTarget()
   const viewport = Object.assign(new EventTarget(), { height: 800, offsetTop: 0, scale: 1 })
   const caret = { top: 420, bottom: 448 }
@@ -40,8 +40,22 @@ function setup(t: TestContext, doc = "first\n\nlast") {
   t.mock.method(EditorView, "findFromDOM", (node: unknown) => (node === editor ? view : null))
 
   const scrolls: ScrollToOptions[] = []
+  let frameId = 0
+  const frames = new Map<number, FrameRequestCallback>()
+  const advanceFrame = (elapsed: number) => {
+    t.mock.timers.tick(elapsed)
+    for (const [id, callback] of [...frames]) {
+      frames.delete(id)
+      callback(Date.now())
+    }
+  }
   const stack = Object.assign(new EventTarget(), {
     style: { scrollPaddingBottom: "" },
+    scrollTop: 0,
+    scrollTo(options: ScrollToOptions) {
+      this.scrollTop = options.top ?? this.scrollTop
+      scrolls.push(options)
+    },
     clientTop: 0,
     clientHeight: 720,
     getBoundingClientRect: () => ({ top: 70 }),
@@ -54,6 +68,12 @@ function setup(t: TestContext, doc = "first\n\nlast") {
     Element: TestLine,
     window: Object.assign(new EventTarget(), {
       visualViewport: viewport,
+      performance: { now: () => Date.now() },
+      requestAnimationFrame: (callback: FrameRequestCallback) => {
+        frames.set(++frameId, callback)
+        return frameId
+      },
+      cancelAnimationFrame: (id: number) => frames.delete(id),
       setTimeout,
       clearTimeout,
       matchMedia: () => ({ matches: false }),
@@ -100,6 +120,7 @@ function setup(t: TestContext, doc = "first\n\nlast") {
     pointer,
     openKeyboard,
     cleanup,
+    advanceFrame,
     pageWindow: browserGlobals.window,
   }
 }
@@ -192,7 +213,7 @@ test("a fallback correction respects reduced motion and releases keyboard scroll
 })
 
 test("a blank-line tap centers an obscured caret once after the keyboard and native scroll settle", (t) => {
-  const { stack, lineBounds, scrolls, pointer, openKeyboard } = setup(t)
+  const { advanceFrame, stack, lineBounds, scrolls, pointer, openKeyboard } = setup(t)
   pointer("pointerdown")
   openKeyboard()
   t.mock.timers.tick(60)
@@ -201,19 +222,117 @@ test("a blank-line tap centers an obscured caret once after the keyboard and nat
   t.mock.timers.tick(99)
   assert.deepEqual(scrolls, [])
   t.mock.timers.tick(1)
-  assert.deepEqual(scrolls, [{ top: 254, behavior: "instant" }])
+  advanceFrame(60)
+  assert.ok(stack.scrollTop > 0 && stack.scrollTop < 254)
+  stack.dispatchEvent(new Event("scroll"))
+  advanceFrame(120)
+  assert.deepEqual(scrolls.at(-1), { top: 254, behavior: "instant" })
 
   stack.dispatchEvent(new Event("scroll"))
   t.mock.timers.tick(100)
+  assert.equal(scrolls.length, 2)
+})
+
+test("a new touch stops a correction already in motion", (t) => {
+  const { advanceFrame, lineBounds, stack, scrolls, pointer, openKeyboard } = setup(t)
+  pointer("pointerdown")
+  Object.assign(lineBounds, { top: 525, bottom: 553 })
+  openKeyboard()
+  t.mock.timers.tick(100)
+  advanceFrame(45)
+  assert.ok(stack.scrollTop > 0 && stack.scrollTop < 254)
+  pointer("pointerdown")
+  advanceFrame(180)
+  assert.equal(scrolls.length, 1)
+})
+
+test("closing the keyboard stops an in-motion correction and clears the tap", (t) => {
+  const { advanceFrame, lineBounds, stack, viewport, scrolls, pointer, openKeyboard } = setup(t)
+  pointer("pointerdown")
+  Object.assign(lineBounds, { top: 525, bottom: 553 })
+  openKeyboard()
+  t.mock.timers.tick(100)
+  advanceFrame(45)
+  assert.ok(stack.scrollTop > 0 && stack.scrollTop < 254)
+
+  viewport.height = 800
+  viewport.dispatchEvent(new Event("resize"))
+  assert.equal(stack.style.scrollPaddingBottom, "")
+  openKeyboard()
+  t.mock.timers.tick(100)
+  advanceFrame(180)
+  assert.equal(scrolls.length, 1)
+})
+
+test("a late keyboard opening can finish centering after the tap window", (t) => {
+  const { advanceFrame, lineBounds, stack, pointer, openKeyboard } = setup(t)
+  pointer("pointerdown")
+  t.mock.timers.tick(1690)
+  Object.assign(lineBounds, { top: 525, bottom: 553 })
+  openKeyboard()
+  t.mock.timers.tick(100)
+  t.mock.timers.tick(10)
+  advanceFrame(23)
+  advanceFrame(132)
+  assert.ok(stack.scrollTop < 254)
+  advanceFrame(33)
+  assert.equal(stack.scrollTop, 254)
+  assert.equal(stack.style.scrollPaddingBottom, "")
+})
+
+test("independent scrolling can restart a late correction from the new scroll position", (t) => {
+  const { advanceFrame, lineBounds, stack, pointer, openKeyboard } = setup(t)
+  pointer("pointerdown")
+  t.mock.timers.tick(1690)
+  Object.assign(lineBounds, { top: 525, bottom: 553 })
+  openKeyboard()
+  t.mock.timers.tick(100)
+  advanceFrame(33)
+
+  stack.scrollTop = 10
+  Object.assign(lineBounds, { top: 515, bottom: 543 })
+  stack.dispatchEvent(new Event("scroll"))
+  advanceFrame(33)
+  assert.equal(stack.scrollTop, 10)
+  t.mock.timers.tick(100)
+
+  advanceFrame(33)
+  assert.ok(stack.scrollTop > 10 && stack.scrollTop < 254)
+  advanceFrame(147)
+  assert.equal(stack.scrollTop, 254)
+  assert.equal(stack.style.scrollPaddingBottom, "")
+})
+
+test("an independent scroll during late centering keeps the browser’s visible placement", (t) => {
+  const { advanceFrame, lineBounds, stack, scrolls, pointer, openKeyboard } = setup(t)
+  pointer("pointerdown")
+  t.mock.timers.tick(1690)
+  Object.assign(lineBounds, { top: 525, bottom: 553 })
+  openKeyboard()
+  t.mock.timers.tick(100)
+  advanceFrame(45)
+  stack.scrollTop = 240
+  Object.assign(lineBounds, { top: 285, bottom: 313 })
+  stack.dispatchEvent(new Event("scroll"))
+  advanceFrame(30)
+  t.mock.timers.tick(100)
+  assert.equal(stack.scrollTop, 240)
+  assert.equal(stack.style.scrollPaddingBottom, "")
+
+  Object.assign(lineBounds, { top: 525, bottom: 553 })
+  stack.dispatchEvent(new Event("scroll"))
+  t.mock.timers.tick(100)
+  advanceFrame(180)
   assert.equal(scrolls.length, 1)
 })
 
 test("a blank-line tap also centers a caret above the visible stack", (t) => {
-  const { lineBounds, scrolls, pointer, openKeyboard } = setup(t)
+  const { advanceFrame, lineBounds, scrolls, pointer, openKeyboard } = setup(t)
   pointer("pointerdown")
   Object.assign(lineBounds, { top: 20, bottom: 48 })
   openKeyboard()
   t.mock.timers.tick(100)
+  advanceFrame(180)
   assert.deepEqual(scrolls, [{ top: -251, behavior: "instant" }])
 })
 
@@ -311,7 +430,10 @@ test("text clear of the keyboard stays in place when the stack ends just above i
 })
 
 test("a late page scroll can obscure a text caret that was visible after keyboard resize", (t) => {
-  const { caret, pageWindow, scrolls, pointer, openKeyboard } = setup(t, "first\ntext")
+  const { advanceFrame, caret, pageWindow, scrolls, pointer, openKeyboard } = setup(
+    t,
+    "first\ntext",
+  )
   pointer("pointerdown")
   openKeyboard()
   t.mock.timers.tick(200)
@@ -320,11 +442,12 @@ test("a late page scroll can obscure a text caret that was visible after keyboar
   Object.assign(caret, { top: 540, bottom: 568 })
   pageWindow.dispatchEvent(new Event("scroll"))
   t.mock.timers.tick(200)
+  advanceFrame(180)
   assert.deepEqual(scrolls, [{ top: 269, behavior: "instant" }])
 })
 
 test("an obscured text caret can recover after its coordinates become available", (t) => {
-  const { caret, stack, scrolls, pointer, openKeyboard } = setup(t, "first\ntext")
+  const { advanceFrame, caret, stack, scrolls, pointer, openKeyboard } = setup(t, "first\ntext")
   pointer("pointerdown")
   Object.assign(caret, { top: 540, bottom: 540 })
   openKeyboard()
@@ -334,6 +457,7 @@ test("an obscured text caret can recover after its coordinates become available"
   caret.bottom = 568
   stack.dispatchEvent(new Event("scroll"))
   t.mock.timers.tick(200)
+  advanceFrame(180)
   assert.deepEqual(scrolls, [{ top: 269, behavior: "instant" }])
 })
 
