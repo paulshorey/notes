@@ -144,7 +144,7 @@
 }
 
 .formAutoHeight .formToolbar {
-  padding-block: 0;
+  padding-block-start: 0;
 }
 
 .categoryControls {
