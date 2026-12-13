@@ -27,6 +27,7 @@ export function keepTappedCaretVisible(stack: HTMLDivElement) {
   const cancel = () => {
     window.clearTimeout(settleTimer)
     window.clearTimeout(expiryTimer)
+    if (tap) stack.style.scrollPaddingBottom = ""
     tap = null
   }
 
@@ -96,16 +97,32 @@ export function keepTappedCaretVisible(stack: HTMLDivElement) {
     cancel()
     const caretCenter = (caret.top + caret.bottom) / 2
     const visibleCenter = (top + bottom) / 2
-    stack.scrollBy({ top: caretCenter - visibleCenter, behavior: "instant" })
+    // Ease an edge adjustment. Recover a distant caret immediately.
+    const atEdge = caret.bottom > top && caret.top < bottom + clearance
+    const ease = atEdge && !window.matchMedia("(prefers-reduced-motion: reduce)").matches
+    stack.scrollBy({
+      top: caretCenter - visibleCenter,
+      behavior: ease ? "smooth" : "instant",
+    })
   }
 
-  const settle = () => {
+  const settle = (event: Event) => {
     if (!tap) return
     if (viewport.scale !== tap.scale) {
       cancel()
       return
     }
-    if (tap.viewportHeight - viewport.height < MIN_KEYBOARD_HEIGHT) return
+    if (tap.viewportHeight - viewport.height < MIN_KEYBOARD_HEIGHT) {
+      stack.style.scrollPaddingBottom = ""
+      return
+    }
+    if (event.type === "resize") {
+      // Give native focus scrolling the part of the stack that the keyboard covers.
+      // If the layout itself shrank, the scrollport is already the right size.
+      const stackBottom = stack.getBoundingClientRect().top + stack.clientTop + stack.clientHeight
+      const covered = stackBottom - (viewport.offsetTop + viewport.height)
+      stack.style.scrollPaddingBottom = covered > 0 ? `${covered}px` : ""
+    }
     window.clearTimeout(settleTimer)
     // Visual viewport panning to text can start after the keyboard resize.
     settleTimer = window.setTimeout(reveal, tap.settleDelay)

@@ -41,6 +41,7 @@ function setup(t: TestContext, doc = "first\n\nlast") {
 
   const scrolls: ScrollToOptions[] = []
   const stack = Object.assign(new EventTarget(), {
+    style: { scrollPaddingBottom: "" },
     clientTop: 0,
     clientHeight: 720,
     getBoundingClientRect: () => ({ top: 70 }),
@@ -55,6 +56,7 @@ function setup(t: TestContext, doc = "first\n\nlast") {
       visualViewport: viewport,
       setTimeout,
       clearTimeout,
+      matchMedia: () => ({ matches: false }),
     }),
   }
   const restoreGlobals = Object.entries(browserGlobals).map(([key, value]) => {
@@ -101,6 +103,40 @@ function setup(t: TestContext, doc = "first\n\nlast") {
     pageWindow: browserGlobals.window,
   }
 }
+
+test("keyboard resize gives native reveal the covered part of the scrollport before any correction", (t) => {
+  const { stack, viewport, scrolls, pointer, openKeyboard } = setup(t, "first\ntext")
+  pointer("pointerdown")
+  openKeyboard()
+  assert.equal(stack.style.scrollPaddingBottom, "290px")
+  assert.deepEqual(scrolls, [])
+
+  // The browser placed the caret within the visible area on its first scroll.
+  t.mock.timers.tick(200)
+  assert.deepEqual(scrolls, [])
+  viewport.height = 800
+  viewport.dispatchEvent(new Event("resize"))
+  assert.equal(stack.style.scrollPaddingBottom, "")
+})
+
+test("a stack resized above the keyboard needs no native scroll padding", (t) => {
+  const { stack, pointer, openKeyboard } = setup(t)
+  stack.clientHeight = 420
+  pointer("pointerdown")
+  openKeyboard()
+  assert.equal(stack.style.scrollPaddingBottom, "")
+})
+
+test("a fallback correction respects reduced motion and releases keyboard scroll padding", (t) => {
+  const { stack, pageWindow, caret, scrolls, pointer, openKeyboard } = setup(t, "first\ntext")
+  pageWindow.matchMedia = () => ({ matches: true })
+  pointer("pointerdown")
+  Object.assign(caret, { top: 475, bottom: 495 })
+  openKeyboard()
+  t.mock.timers.tick(200)
+  assert.deepEqual(scrolls, [{ top: 200, behavior: "instant" }])
+  assert.equal(stack.style.scrollPaddingBottom, "")
+})
 
 test("a blank-line tap centers an obscured caret once after the keyboard and native scroll settle", (t) => {
   const { stack, lineBounds, scrolls, pointer, openKeyboard } = setup(t)
@@ -156,7 +192,7 @@ test("an obscured text caret uses its wrapped row and selection position", (t) =
   openKeyboard()
   t.mock.timers.tick(200)
   assert.deepEqual(coordinates, [[18, -1]])
-  assert.deepEqual(scrolls, [{ top: 249, behavior: "instant" }])
+  assert.deepEqual(scrolls, [{ top: 249, behavior: "smooth" }])
 })
 
 test("a visible caret stays in place when a wrapped line extends past the keyboard", (t) => {
@@ -174,7 +210,7 @@ test("a text caret within one line of the keyboard is centered", (t) => {
   Object.assign(caret, { top: 475, bottom: 495 })
   openKeyboard()
   t.mock.timers.tick(200)
-  assert.deepEqual(scrolls, [{ top: 200, behavior: "instant" }])
+  assert.deepEqual(scrolls, [{ top: 200, behavior: "smooth" }])
 })
 
 test("text recovery gives a delayed viewport pan time to reveal the caret", (t) => {
@@ -208,7 +244,7 @@ test("text within the keyboard clearance is centered when the stack ends just ab
   Object.assign(caret, { top: 465, bottom: 485 })
   openKeyboard()
   t.mock.timers.tick(200)
-  assert.deepEqual(scrolls, [{ top: 195, behavior: "instant" }])
+  assert.deepEqual(scrolls, [{ top: 195, behavior: "smooth" }])
 })
 
 test("text clear of the keyboard stays in place when the stack ends just above it", (t) => {
@@ -228,24 +264,24 @@ test("a late page scroll can obscure a text caret that was visible after keyboar
   t.mock.timers.tick(200)
   assert.deepEqual(scrolls, [])
 
-  Object.assign(caret, { top: 525, bottom: 553 })
+  Object.assign(caret, { top: 540, bottom: 568 })
   pageWindow.dispatchEvent(new Event("scroll"))
   t.mock.timers.tick(200)
-  assert.deepEqual(scrolls, [{ top: 254, behavior: "instant" }])
+  assert.deepEqual(scrolls, [{ top: 269, behavior: "instant" }])
 })
 
 test("an obscured text caret can recover after its coordinates become available", (t) => {
   const { caret, stack, scrolls, pointer, openKeyboard } = setup(t, "first\ntext")
   pointer("pointerdown")
-  Object.assign(caret, { top: 525, bottom: 525 })
+  Object.assign(caret, { top: 540, bottom: 540 })
   openKeyboard()
   t.mock.timers.tick(200)
   assert.deepEqual(scrolls, [])
 
-  caret.bottom = 553
+  caret.bottom = 568
   stack.dispatchEvent(new Event("scroll"))
   t.mock.timers.tick(200)
-  assert.deepEqual(scrolls, [{ top: 254, behavior: "instant" }])
+  assert.deepEqual(scrolls, [{ top: 269, behavior: "instant" }])
 })
 
 const cancellations: Record<string, (fixture: ReturnType<typeof setup>, t: TestContext) => void> = {
