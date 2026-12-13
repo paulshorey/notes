@@ -28,7 +28,7 @@
   position: absolute;
 }
 
-.saveIndicator[data-status] {
+.form:not(.formAutoHeight) .saveIndicator[data-status] {
   background: var(--g-color-base-float);
 }
 
@@ -55,20 +55,35 @@
   overflow: visible;
 }
 
-.form:has(.formSideButton, .saveIndicator[data-status]) {
+.form:not(.formAutoHeight):has(.formSideButton, .saveIndicator[data-status]) {
   --notes-editor-padding-end: calc(var(--notes-navigation-inset, 0.95rem) + 48px);
 }
 
 .formActions {
-  position: absolute;
   z-index: 2;
-  top: 0;
-  right: 0;
   display: flex;
   min-height: 24px;
   align-items: center;
   gap: 4px;
   margin-inline-end: var(--notes-navigation-inset, 0.95rem);
+}
+
+.form:not(.formAutoHeight) .formActions {
+  position: absolute;
+  top: 0;
+  right: 0;
+}
+
+.formAutoHeight .formActions {
+  position: relative;
+  flex: 0 0 auto;
+  justify-content: flex-end;
+  gap: 6px;
+}
+
+.formAutoHeight .formActions > :is(.saveIndicator[data-status], .formSideButton) {
+  position: relative;
+  top: 0.5rem;
 }
 
 .formSideButton {
@@ -126,6 +141,10 @@
   gap: 8px;
   padding: 8px 8px 14px 14px;
   text-align: right;
+}
+
+.formAutoHeight .formToolbar {
+  padding-block-start: 0;
 }
 
 .categoryControls {

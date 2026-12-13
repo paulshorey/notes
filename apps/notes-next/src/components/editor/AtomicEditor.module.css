@@ -62,6 +62,7 @@
 .autoHeight {
   flex: 0 0 auto;
   overflow: visible;
+  padding-inline: 0;
 }
 
 .autoHeight :global(.atomic-cm-editor) {

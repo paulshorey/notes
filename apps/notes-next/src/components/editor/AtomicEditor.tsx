@@ -17,8 +17,7 @@ const AUTO_HEIGHT_THEME = Prec.high(
       overflow: "visible",
     },
     ".cm-content": {
-      paddingBottom: "0.75rem",
-      minHeight: "3.5em",
+      paddingBottom: "0",
     },
   }),
 )
