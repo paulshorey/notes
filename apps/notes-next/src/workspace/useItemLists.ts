@@ -1,9 +1,9 @@
 "use client"
 
-import { type ItemRecord, type SearchResponse } from "@lib/db-items"
-import { ITEMS_APP_SEARCH_MAX_RESULTS } from "@lib/db-items/item-search-constants"
-import { useCallback, useEffect, useMemo } from "react"
-import { getErrorMessage, readJson } from "@/lib/api"
+import type { ItemRecord } from "@lib/db-items"
+import { useCallback, useLayoutEffect, useMemo, useReducer } from "react"
+import { readJson } from "@/lib/api"
+import { requestItemSearch } from "@/lib/itemSearch"
 import { updateItemsCacheList } from "@/lib/itemsCache"
 import {
   type DisplayItemItem,
@@ -31,7 +31,6 @@ export function useItemLists(
     loadTags,
     notesViewHiddenKinds,
     remapEntriesAfterCategoryChange,
-    runSearch,
     searchMode,
     searchResults,
     selectedTagId,
@@ -45,63 +44,45 @@ export function useItemLists(
     user,
   } = ctx
 
-  useEffect(() => {
-    if (!user) {
+  // A refresh can finish after the query changed. Only invalidate the search here.
+  // The effect always reads the current query, user and workspace.
+  const [searchVersion, refreshSearch] = useReducer((version: number) => version + 1, 0)
+  const userId = user?.id
+  useLayoutEffect(() => {
+    setSearchErrorMessage(null)
+    if (userId === undefined || activeWorkspaceId === null || !trimmedSearchQuery) {
       setSearchResults([])
-      setSearchErrorMessage(null)
       setSearchLoading(false)
       return
     }
 
-    if (!trimmedSearchQuery) {
-      setSearchResults([])
-      setSearchErrorMessage(null)
-      setSearchLoading(false)
-      return
-    }
-
+    // Hide previous matches before painting the new query, including during debounce.
+    setSearchLoading(true)
     const controller = new AbortController()
     const timeoutId = window.setTimeout(() => {
-      setSearchLoading(true)
-      setSearchErrorMessage(null)
-
-      void fetch("/api/items/search", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          userId: user.id,
-          workspaceId: activeWorkspaceId,
-          query: trimmedSearchQuery,
-          limit: ITEMS_APP_SEARCH_MAX_RESULTS,
-        }),
-        signal: controller.signal,
-      })
-        .then((response) => readJson<SearchResponse>(response))
-        .then((data) => {
-          setSearchResults(data.results)
-        })
-        .catch((error: unknown) => {
-          if (controller.signal.aborted) return
-          setSearchResults([])
-          setSearchErrorMessage(getErrorMessage(error))
-        })
-        .finally(() => {
-          if (!controller.signal.aborted) setSearchLoading(false)
-        })
+      void requestItemSearch(
+        { userId, workspaceId: activeWorkspaceId, query: trimmedSearchQuery },
+        controller.signal,
+        (results, error) => {
+          setSearchResults(results)
+          setSearchErrorMessage(error)
+          setSearchLoading(false)
+        },
+      )
     }, 250)
-
     return () => {
-      controller.abort()
       window.clearTimeout(timeoutId)
+      controller.abort()
     }
   }, [
     activeWorkspaceId,
     items.length,
+    searchVersion,
     setSearchErrorMessage,
     setSearchLoading,
     setSearchResults,
     trimmedSearchQuery,
-    user,
+    userId,
   ])
 
   const matchesSelectedTag = useCallback(
@@ -216,9 +197,7 @@ export function useItemLists(
         statusData.statuses,
         latestTags,
       )
-      if (trimmedSearchQuery) {
-        await runSearch(userId, trimmedSearchQuery, ITEMS_APP_SEARCH_MAX_RESULTS)
-      }
+      refreshSearch()
       return { latestItems, latestCategories, latestTags }
     },
     [
@@ -228,16 +207,9 @@ export function useItemLists(
       loadTags,
       setStatuses,
       remapEntriesAfterCategoryChange,
-      trimmedSearchQuery,
-      runSearch,
+      refreshSearch,
     ],
   )
-
-  /**
-   * Persist one entry. Saves for different entries run concurrently; saves for
-   * the same entry stay serialized, so a note can never race itself into two
-   * rows.
-   */
 
   return {
     viewItems,
@@ -251,6 +223,7 @@ export function useItemLists(
     noStatusItems,
     selectedTag,
     refreshResults,
+    refreshSearch,
   }
 }
 
