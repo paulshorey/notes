@@ -260,7 +260,7 @@ test("a failed full read waits for its siblings, clears loading and skips remapp
   for (const index of [0, 2, 3]) replies[index]!({ ...lists, items: [item(1)] })
   await pending
   assert.deepEqual(loading, [true, false])
-  assert.deepEqual(remapped, [])
+  assert.equal(remapped.length, 0)
 
   const retry = refresh()
   replies.slice(4).forEach((reply) => reply({ ...lists, items: [item(1)] }))
