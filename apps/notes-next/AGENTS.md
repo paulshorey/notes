@@ -131,7 +131,10 @@ between views, so the session, the open-item ring, and pending saves carry acros
   without a time block from the timeline's sidebar opens the note editor.
   Every view edits through `ItemEditor`. The `note` view stacks every entry in the
   open-item ring vertically in one scrollable column. A lone editor fills the column.
-  Stacked editors size to their content. The note editor keeps a writable final line
+  Stacked editors size to their content. Note editors use native contenteditable
+  input on Android so the browser manages selection and caret scrolling together.
+  At normal zoom the stack uses bottom scroll padding for the portion obscured
+  by the keyboard. The note editor keeps a writable final line
   outside the saved text, with toolbar controls floating over its right edge. Each
   editor has its own save indicator and close button. Newly opened or added
   entries appear at the top; clicking or selecting an already-open entry keeps cards in
