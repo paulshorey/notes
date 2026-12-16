@@ -11,8 +11,8 @@ function setup(t: TestContext, doc = "first\n\nlast") {
   const caret = { top: 420, bottom: 448 }
   const lineBounds = { top: 450, bottom: 478 }
   const coordinates: [number, -1 | 1][] = []
-  const reveals: ScrollIntoViewOptions[] = []
-  const card = { scrollIntoView: (options: ScrollIntoViewOptions) => reveals.push(options) }
+  const cardBounds = { top: 70, bottom: 486 }
+  const card = { getBoundingClientRect: () => cardBounds }
   const editor = { closest: (selector: string) => (selector === "[data-entry-key]" ? card : null) }
   class TestLine {
     closest(selector: string): TestLine | typeof editor | null {
@@ -59,6 +59,8 @@ function setup(t: TestContext, doc = "first\n\nlast") {
     style: { scrollPaddingBottom: "" },
     clientTop: 0,
     clientHeight: 720,
+    scrollHeight: 720,
+    scrollTop: 0,
     getBoundingClientRect: () => ({ top: 70 }),
     contains: (node: unknown) => node === line || node === editor,
     scrollBy: (options: ScrollToOptions) => scrolls.push(options),
@@ -110,10 +112,10 @@ function setup(t: TestContext, doc = "first\n\nlast") {
     caret,
     lineBounds,
     coordinates,
+    cardBounds,
     view,
     scrolls,
     innerScrolls,
-    reveals,
     pointer,
     openKeyboard,
     cleanup,
@@ -279,14 +281,54 @@ test("a tap hidden by the toolbar scrolls the text inside a capped editor", (t) 
 })
 
 test("a partially visible long note reveals its card without moving text that fits inside it", (t) => {
-  const { view, pointer, caret, openKeyboard, reveals, innerScrolls } = setup(t, "first\ntext")
+  const { view, pointer, caret, cardBounds, stack, openKeyboard, scrolls, innerScrolls } = setup(
+    t,
+    "first\ntext",
+  )
   view.scrollDOM.scrollHeight = 1200
   view.scrollDOM.getBoundingClientRect = () => ({ top: 244, bottom: 604 })
+  Object.assign(cardBounds, { top: 220, bottom: 640 })
+  stack.clientHeight = 430
+  stack.scrollHeight = 640
   pointer("pointerdown")
   Object.assign(caret, { top: 550, bottom: 578 })
   openKeyboard()
   t.mock.timers.tick(200)
-  assert.deepEqual(reveals, [{ block: "nearest", behavior: "instant" }])
+  assert.deepEqual(scrolls, [{ top: 140, behavior: "instant" }])
+  assert.deepEqual(innerScrolls, [])
+})
+
+test("a keyboard covering a capped scroller moves the caret within the visible part", (t) => {
+  const { view, pointer, viewport, scrolls, innerScrolls } = setup(t, "first\ntext")
+  view.scrollDOM.scrollHeight = 1200
+  pointer("pointerdown")
+  Object.assign(viewport, { height: 360, offsetTop: 20 })
+  viewport.dispatchEvent(new Event("resize"))
+  t.mock.timers.tick(200)
+  assert.deepEqual(scrolls, [])
+  assert.deepEqual(innerScrolls, [{ top: 211, behavior: "instant" }])
+})
+
+test("a visible capped scroller moves a caret that has no room above the keyboard", (t) => {
+  const { view, pointer, caret, openKeyboard, scrolls, innerScrolls } = setup(t, "first\ntext")
+  view.scrollDOM.scrollHeight = 1200
+  view.scrollDOM.getBoundingClientRect = () => ({ top: 94, bottom: 486 })
+  pointer("pointerdown")
+  Object.assign(caret, { top: 455, bottom: 483 })
+  openKeyboard()
+  t.mock.timers.tick(200)
+  assert.deepEqual(scrolls, [])
+  assert.deepEqual(innerScrolls, [{ top: 186, behavior: "smooth" }])
+})
+
+test("a one-pixel height difference does not make the note internally scrollable", (t) => {
+  const { view, pointer, caret, openKeyboard, scrolls, innerScrolls } = setup(t, "first\ntext")
+  view.scrollDOM.scrollHeight = view.scrollDOM.clientHeight + 1
+  pointer("pointerdown")
+  Object.assign(caret, { top: 455, bottom: 483 })
+  openKeyboard()
+  t.mock.timers.tick(200)
+  assert.deepEqual(scrolls, [{ top: 184, behavior: "smooth" }])
   assert.deepEqual(innerScrolls, [])
 })
 

@@ -24,17 +24,24 @@ const AUTO_HEIGHT_THEME = Prec.high(
 // Include any space already reserved for it when deciding whether it still fits.
 const noteOverflow = ViewPlugin.define(
   (view) => {
-    const measure = () =>
-      view.requestMeasure({
-        read: ({ scrollDOM }) =>
-          scrollDOM.scrollHeight >
-          scrollDOM.clientHeight + parseFloat(getComputedStyle(scrollDOM).marginBottom),
-        write: (overflow) => view.dom.toggleAttribute("data-note-overflow", overflow),
-      })
-    measure()
+    const request = {
+      read() {
+        const { scrollDOM } = view
+        const reserved = Number.parseFloat(getComputedStyle(scrollDOM).marginBottom) || 0
+        // CSSOM rounds scroll and client heights independently to whole pixels.
+        return scrollDOM.scrollHeight - scrollDOM.clientHeight > reserved + 1
+      },
+      write(overflow: boolean) {
+        view.dom.toggleAttribute("data-note-overflow", overflow)
+      },
+    }
+    view.requestMeasure(request)
     return {
       update(update) {
-        if (update.geometryChanged) measure()
+        if (update.geometryChanged) view.requestMeasure(request)
+      },
+      destroy() {
+        view.dom.removeAttribute("data-note-overflow")
       },
     }
   },
