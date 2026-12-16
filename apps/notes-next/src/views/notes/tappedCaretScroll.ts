@@ -6,6 +6,38 @@ const KEYBOARD_OPEN_WINDOW = 1800
 const BLANK_LINE_SETTLE_DELAY = 100
 const TEXT_LINE_SETTLE_DELAY = 200
 
+type EditContextElement = HTMLElement & {
+  editContext?: { updateSelectionBounds: (bounds: DOMRect) => void } | null
+}
+
+function measureCollapsedSelection(editor: HTMLElement, range: Range) {
+  const view = EditorView.findFromDOM(editor)
+  if (view?.contentDOM !== editor) return
+  const position = view.posAtDOM(range.startContainer, range.startOffset)
+  const caret = range.cloneRange()
+  let emptyLine: Element | null = null
+
+  // Native element boundaries have no rectangle. Map back to the text
+  // boundary in CodeMirror so the caret stays on the selected wrapped row.
+  for (const side of [1, -1] as const) {
+    const { node, offset } = view.domAtPos(position, side)
+    caret.setStart(node, offset)
+    caret.collapse(true)
+    const bounds = caret.getBoundingClientRect()
+    if (bounds.height > 0) return bounds
+    if (node instanceof Element && node.matches(".cm-line") && !node.textContent) {
+      emptyLine = node
+    }
+  }
+
+  // Empty lines have no text boundary. Report a caret at the line's start.
+  if (emptyLine) {
+    const bounds = emptyLine.getBoundingClientRect()
+    const x = window.getComputedStyle(emptyLine).direction === "rtl" ? bounds.right : bounds.left
+    return new DOMRect(x, bounds.top, 0, bounds.height)
+  }
+}
+
 export function keepTappedCaretVisible(stack: HTMLDivElement) {
   const viewport = window.visualViewport
   if (!viewport) return
@@ -36,6 +68,25 @@ export function keepTappedCaretVisible(stack: HTMLDivElement) {
     window.clearTimeout(expiryTimer)
     clearKeyboardPadding()
     tap = null
+  }
+
+  // Android can scroll to the previous EditContext bounds as soon as CodeMirror
+  // updates the selection offsets. Publish the native range in capture phase,
+  // before CodeMirror's selectionchange handler and its next layout measurement.
+  const syncSelectionBounds = () => {
+    const editor = document.activeElement as EditContextElement | null
+    if (!editor?.editContext || !stack.contains(editor)) return
+    const selection = document.getSelection()
+    if (!selection?.rangeCount) return
+    const range = selection.getRangeAt(0)
+    const container = range.commonAncestorContainer
+    if (!editor.contains(container)) return
+    const nativeBounds = range.getBoundingClientRect()
+    const bounds =
+      !nativeBounds.height && range.collapsed
+        ? measureCollapsedSelection(editor, range)
+        : nativeBounds
+    if (bounds && bounds.height > 0) editor.editContext.updateSelectionBounds(bounds)
   }
 
   const rememberTap = (event: PointerEvent) => {
@@ -141,6 +192,7 @@ export function keepTappedCaretVisible(stack: HTMLDivElement) {
     settleTimer = window.setTimeout(reveal, tap.settleDelay)
   }
 
+  document.addEventListener("selectionchange", syncSelectionBounds, { capture: true })
   document.addEventListener("pointerdown", rememberTap, true)
   document.addEventListener("pointermove", cancelIfDragging, true)
   document.addEventListener("pointercancel", cancel, true)
@@ -152,6 +204,7 @@ export function keepTappedCaretVisible(stack: HTMLDivElement) {
   viewport.addEventListener("scroll", settle)
   return () => {
     cancel()
+    document.removeEventListener("selectionchange", syncSelectionBounds, { capture: true })
     document.removeEventListener("pointerdown", rememberTap, true)
     document.removeEventListener("pointermove", cancelIfDragging, true)
     document.removeEventListener("pointercancel", cancel, true)
