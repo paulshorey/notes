@@ -1,6 +1,6 @@
 "use client"
 
-import { useEffect, useRef, useState } from "react"
+import { useEffect, useEffectEvent, useRef, useState } from "react"
 import { ItemEditor } from "@/components/items/ItemEditor"
 import { useItemsAppStore } from "@/stores/itemsAppStore"
 import { isEmptyDraft, type OpenItemKey } from "@/stores/openItems"
@@ -56,11 +56,10 @@ export function NotesView() {
     return () => window.cancelAnimationFrame(frameId)
   }, [activeKey, activeWorkspaceId, openItems])
 
-  useEffect(() => {
-    if (openRequestCount === seenOpenRequestRef.current) return
-    seenOpenRequestRef.current = openRequestCount
-    const { activeKey: targetKey, openItems: currentItems } = useItemsAppStore.getState()
-    const targetEntry = currentItems.find((entry) => entry.key === targetKey) ?? null
+  const positionOpenedCard = useEffectEvent(() => {
+    // The mounted editor may acknowledge this reveal before the stack's effect runs.
+    const targetKey = activeKey
+    const targetEntry = openItems.find((entry) => entry.key === targetKey) ?? null
     setExplicitFocus((current) => ({ key: targetKey, nonce: current.nonce + 1 }))
     if (targetKey === null) return
     const respectRevealMatch = Boolean(targetEntry?.revealText)
@@ -76,6 +75,14 @@ export function NotesView() {
       })
     })
     return () => window.cancelAnimationFrame(frameId)
+  })
+
+  useEffect(() => {
+    if (openRequestCount === seenOpenRequestRef.current) return
+    seenOpenRequestRef.current = openRequestCount
+    return positionOpenedCard()
+    // The installed lint rule predates stable Effect Events.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [activeWorkspaceId, openRequestCount])
 
   const handleCardInteract = (key: OpenItemKey, target: EventTarget | null) => {

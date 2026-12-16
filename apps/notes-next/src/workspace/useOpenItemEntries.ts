@@ -388,14 +388,6 @@ export function useOpenItemEntries(ctx: WorkspaceStateOutput & ItemSaveEngineOut
    * deleted without the warning that it will be removed from it.
    */
 
-  // The reveal highlight is a one-shot: the editor consumes it at mount, so
-  // clear it once handed over. Otherwise coming back to a note opened from a
-  // search result would re-scroll and re-highlight every time.
-  useEffect(() => {
-    if (!activeEntry?.revealText) return
-    patchEntry(activeEntry.key, { revealText: null })
-  }, [activeEntry?.key, activeEntry?.revealText, patchEntry])
-
   // A draft has no address until it is stored.
   const activeItemUid = activeEntry && activeEntry.itemId !== null ? activeEntry.uid : null
 

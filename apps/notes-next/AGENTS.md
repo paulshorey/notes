@@ -133,8 +133,8 @@ between views, so the session, the open-item ring, and pending saves carry acros
   open-item ring vertically in one scrollable column. A lone editor fills the column.
   Stacked editors size to their content. Notes and tasks use native contenteditable
   input so the browser manages selection and caret scrolling together. CodeMirror
-  scrolls to literal search matches. The stack handles card navigation and results
-  without a literal match.
+  scrolls to literal search matches once the editor mounts. The stack handles card
+  navigation and results without a literal match.
   At normal zoom the stack uses bottom scroll padding for the portion obscured
   by the keyboard. The note editor keeps a writable final line
   outside the saved text, with toolbar controls floating over its right edge. Each

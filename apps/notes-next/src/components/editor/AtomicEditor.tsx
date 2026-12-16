@@ -37,6 +37,7 @@ export type AtomicEditorProps = {
   documentId?: string | number | null
   initialSearchText?: string | null
   initialRevealText?: string | null
+  onRevealApplied?: () => void
   pasteUrlAsMarkdown?: boolean
 }
 
@@ -54,6 +55,7 @@ export const AtomicEditor = React.forwardRef<AtomicEditorHandle, AtomicEditorPro
       documentId,
       initialSearchText = null,
       initialRevealText = null,
+      onRevealApplied,
       pasteUrlAsMarkdown = false,
     },
     ref,
@@ -104,6 +106,13 @@ export const AtomicEditor = React.forwardRef<AtomicEditorHandle, AtomicEditorPro
     React.useImperativeHandle(ref, () => editorHandleRef.current as AtomicEditorHandle, [])
 
     React.useEffect(() => {
+      const editor = editorHandleRef.current
+      if (!editor || !initialRevealText) return
+      editor.revealText(initialRevealText)
+      onRevealApplied?.()
+    }, [initialRevealText, onRevealApplied, resolvedDocumentId])
+
+    React.useEffect(() => {
       // The child mounts its CodeMirror view before this effect runs.
       if (autofocus) editorHandleRef.current?.focus()
     }, [autofocus, focusNonce, resolvedDocumentId])
@@ -138,7 +147,6 @@ export const AtomicEditor = React.forwardRef<AtomicEditorHandle, AtomicEditorPro
           editorHandleRef={editorHandleRef}
           extensions={extensions}
           initialSearchText={initialSearchText}
-          initialRevealText={initialRevealText}
         />
       </div>
     )

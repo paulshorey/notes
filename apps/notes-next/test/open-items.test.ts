@@ -85,6 +85,14 @@ test("openExistingNote records the record's timeModified as the base revision", 
   assert.equal(findEntryByItemId(state, 3)?.baseTimeModified, item.timeModified)
 })
 
+test("an unopened search reveal expires when its activation is superseded", () => {
+  const activeKey = itemEntryKey(2)
+  const state = patchEntry(openItems([1, 2]), activeKey, { revealText: "phrase" })
+
+  assert.equal(getActiveEntry(activate(state, activeKey))?.revealText, null)
+  assert.equal(findEntry(activate(state, itemEntryKey(1)), activeKey)?.revealText, null)
+})
+
 test("exceeding the cap evicts the least recently used entry and reports it", () => {
   let state = openItems([1, 2, 3], 3)
   const { state: next, removed } = openExistingItem(state, makeItem(4), 3)

@@ -1,6 +1,7 @@
 import {
   useEffect,
   useImperativeHandle,
+  useLayoutEffect,
   useRef,
   type MutableRefObject,
 } from 'react';
@@ -62,6 +63,7 @@ import { tables } from './table-widget';
 // `extensions` don't force-remount the editor on every render.
 const EMPTY_CODE_LANGUAGES: readonly LanguageDescription[] = [];
 const EMPTY_EXTENSIONS: readonly Extension[] = [];
+const useEditorLayoutEffect = typeof window === 'undefined' ? useEffect : useLayoutEffect;
 
 // CodeMirror checks the view constructor when choosing its Android input path.
 // Scope the opt-out to this view and leave the shared EditorView unchanged.
@@ -296,11 +298,11 @@ export function AtomicCodeMirrorEditor({
   const readOnlyRef = useRef(readOnly);
   readOnlyRef.current = readOnly;
 
-  useEffect(() => {
+  useEditorLayoutEffect(() => {
     onMarkdownChangeRef.current = onMarkdownChange;
   }, [onMarkdownChange]);
 
-  useEffect(() => {
+  useEditorLayoutEffect(() => {
     onLinkClickRef.current = onLinkClick;
   }, [onLinkClick]);
 
@@ -308,7 +310,7 @@ export function AtomicCodeMirrorEditor({
   // view so cursor/undo state from the previous doc doesn't leak.
   const editorIdentity = documentId ?? markdownSource;
 
-  useEffect(() => {
+  useEditorLayoutEffect(() => {
     const root = rootRef.current;
     if (!root) return;
 

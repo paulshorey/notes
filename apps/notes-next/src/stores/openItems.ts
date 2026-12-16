@@ -216,7 +216,7 @@ export const activate = (
     return {
       ...state,
       openItems: state.openItems.map((item) =>
-        item.key === key ? { ...item, lastActivatedAt: activatedAt } : item,
+        item.key === key ? { ...item, lastActivatedAt: activatedAt, revealText: null } : item,
       ),
     }
   }
@@ -236,7 +236,11 @@ export const activate = (
 
   const openItems = state.openItems
     .filter((item) => !discardOutgoing || item.key !== outgoing.key)
-    .map((item) => (item.key === key ? { ...item, lastActivatedAt: activatedAt } : item))
+    .map((item) => {
+      if (item.key === key) return { ...item, lastActivatedAt: activatedAt, revealText: null }
+      if (item === outgoing && item.revealText) return { ...item, revealText: null }
+      return item
+    })
 
   // Invariant: the back stack holds where you have *been*, so it never
   // contains the entry you are on now.

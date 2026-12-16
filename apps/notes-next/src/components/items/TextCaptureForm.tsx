@@ -40,6 +40,7 @@ interface TextCaptureFormProps extends ItemPickerProps {
   canClose?: boolean
   closeLabel?: string
   editorRevealText?: string | null
+  onEditorRevealApplied?: () => void
   createStatusPending: boolean
   onSelectStatusId: (rawId: string) => void
   onCreateStatus: (label: string) => void | Promise<void>
@@ -91,6 +92,7 @@ export function TextCaptureForm({
   canClose = false,
   closeLabel,
   editorRevealText = null,
+  onEditorRevealApplied,
   createCategoryPending,
   createStatusPending,
   createTagPending,
@@ -195,6 +197,7 @@ export function TextCaptureForm({
           autoHeight={autoHeight}
           documentId={descriptionEditorSessionId}
           revealText={editorRevealText}
+          onRevealApplied={onEditorRevealApplied}
           pasteUrlAsMarkdown={pasteUrlAsMarkdown}
           placeholder="Write now, organize later..."
         />

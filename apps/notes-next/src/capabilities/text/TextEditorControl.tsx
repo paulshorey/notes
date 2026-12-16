@@ -19,6 +19,7 @@ interface TextEditorControlProps extends DraftControlProps<TextDraft> {
   focusNonce?: number
   autoHeight?: boolean
   revealText?: string | null
+  onRevealApplied?: () => void
   pasteUrlAsMarkdown?: boolean
   placeholder?: string
 }
@@ -32,6 +33,7 @@ export function TextEditorControl({
   focusNonce = 0,
   autoHeight = false,
   revealText = null,
+  onRevealApplied,
   pasteUrlAsMarkdown = false,
   placeholder,
 }: TextEditorControlProps) {
@@ -42,6 +44,7 @@ export function TextEditorControl({
       autoHeight={autoHeight}
       documentId={documentId}
       initialRevealText={revealText}
+      onRevealApplied={onRevealApplied}
       pasteUrlAsMarkdown={pasteUrlAsMarkdown}
       placeholder={placeholder}
       value={draft.description}

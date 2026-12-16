@@ -1,5 +1,5 @@
 import { describe, expect, it, afterEach, vi } from 'vitest';
-import { act, createRef, useImperativeHandle, useRef } from 'react';
+import { act, createRef, useImperativeHandle, useLayoutEffect, useRef } from 'react';
 import { createRoot } from 'react-dom/client';
 import { EditorView } from '@codemirror/view';
 import {
@@ -43,20 +43,31 @@ describe('AtomicCodeMirrorEditor', () => {
     expect(handleRef.current?.getMarkdown()).toBe('# Hello\n\nWorld.');
   });
 
-  it('exposes the handle to a forwarding wrapper in the same commit', () => {
+  it('exposes the mounted document to a forwarding wrapper during layout', () => {
     const outer = createRef<AtomicCodeMirrorEditorHandle>();
-    function Wrapper() {
+    const documents: string[] = [];
+    function Wrapper({ source }: { source: string }) {
       const inner = useRef<AtomicCodeMirrorEditorHandle | null>(null);
       useImperativeHandle(outer, () => inner.current!, []);
+      useLayoutEffect(() => {
+        documents.push(outer.current?.getMarkdown() ?? '');
+        outer.current?.focus();
+        outer.current?.revealText(source);
+      }, [source]);
       return (
         <AtomicCodeMirrorEditor
           editorHandleRef={inner}
-          markdownSource="ready"
+          markdownSource={source}
         />
       );
     }
-    const { root } = mount(<Wrapper />);
-    expect(outer.current?.getMarkdown()).toBe('ready');
+    const { host, root } = mount(<Wrapper source="ready" />);
+    expect(documents).toEqual(['ready']);
+    expect(host.querySelector('.cm-initialRevealMatch')?.textContent).toBe('ready');
+    expect(document.activeElement).toBe(outer.current?.getContentDOM());
+    act(() => root.render(<Wrapper source="updated" />));
+    expect(documents).toEqual(['ready', 'updated']);
+    expect(host.querySelector('.cm-initialRevealMatch')?.textContent).toBe('updated');
     act(() => root.unmount());
     expect(outer.current).toBeNull();
   });
