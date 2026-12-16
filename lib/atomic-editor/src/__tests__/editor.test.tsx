@@ -43,6 +43,17 @@ describe('AtomicCodeMirrorEditor', () => {
     expect(handleRef.current?.getMarkdown()).toBe('# Hello\n\nWorld.');
   });
 
+  it('can keep input in the DOM without disabling EditContext on other editors', () => {
+    const native = mount(<AtomicCodeMirrorEditor markdownSource="one" nativeInput />);
+    const standard = mount(<AtomicCodeMirrorEditor markdownSource="two" />);
+    const view = (host: HTMLElement) =>
+      EditorView.findFromDOM(host.querySelector<HTMLElement>('.cm-editor')!)!;
+
+    expect(view(native.host).constructor).toHaveProperty('EDIT_CONTEXT', false);
+    expect(view(standard.host).constructor).toBe(EditorView);
+    expect(EditorView).not.toHaveProperty('EDIT_CONTEXT', false);
+  });
+
   it('renders `.cm-content` with the raw markdown visible in the DOM', () => {
     const { host } = mount(
       <AtomicCodeMirrorEditor markdownSource={'**bold** and *em*'} />,

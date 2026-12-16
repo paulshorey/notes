@@ -58,6 +58,12 @@ import { tables } from './table-widget';
 const EMPTY_CODE_LANGUAGES: readonly LanguageDescription[] = [];
 const EMPTY_EXTENSIONS: readonly Extension[] = [];
 
+// CodeMirror checks the view constructor when choosing its Android input path.
+// Scope the opt-out to this view and leave the shared EditorView unchanged.
+class NativeInputView extends EditorView {
+  static readonly EDIT_CONTEXT = false;
+}
+
 function defaultOpenLink(url: string): void {
   try {
     window.open(url, '_blank', 'noopener,noreferrer');
@@ -102,6 +108,9 @@ export interface AtomicCodeMirrorEditorProps {
    * string produces a fresh editor.
    */
   documentId?: string;
+
+  /** Use contenteditable for input and selection on Android. Set at mount. */
+  nativeInput?: boolean;
 
   /**
    * The markdown document to open the editor on. Used only at mount
@@ -252,6 +261,7 @@ export function AtomicCodeMirrorEditor({
   initialRevealText,
   blurEditorOnMount,
   readOnly = false,
+  nativeInput = false,
   onMarkdownChange,
   onLinkClick,
   editorHandleRef,
@@ -297,7 +307,8 @@ export function AtomicCodeMirrorEditor({
     const root = rootRef.current;
     if (!root) return;
 
-    const view = new EditorView({
+    const View = nativeInput ? NativeInputView : EditorView;
+    const view = new View({
       parent: root,
       state: EditorState.create({
         doc: markdownSource,
