@@ -1,34 +1,43 @@
 import assert from "node:assert/strict"
 import test from "node:test"
+import { markdownLanguage } from "@codemirror/lang-markdown"
+import { EditorSelection, EditorState, type TransactionSpec } from "@codemirror/state"
 import {
   buildMarkdownLink,
+  createPasteHandlers,
   extractSingleAnchor,
-  markdownLinkFromHtml,
-  markdownLinkFromUrl,
+  type HtmlAnchorParser,
 } from "../src/components/editor/extensions/linkPaste"
 
-test("markdownLinkFromUrl converts a standalone plain URL", () => {
+function pasteClipboard(plain: string, html = "", parse?: HtmlAnchorParser) {
+  const { view } = pasteFixture("", [0, 0])
+  const clipboardData = { getData: (type: string) => (type === "text/html" ? html : plain) }
+  const handled = createPasteHandlers(() => true, parse).paste({ clipboardData }, view)
+  return handled ? view.state.doc.toString() : null
+}
+
+test("pasteClipboard converts a standalone plain URL", () => {
   assert.equal(
-    markdownLinkFromUrl("https://starcraftrv.com/rvs/travel-trailers/2025-super-lite/floorplans/"),
+    pasteClipboard("https://starcraftrv.com/rvs/travel-trailers/2025-super-lite/floorplans/"),
     "[starcraftrv.com/rvs/travel-trailers/2025-super-lite/floorplans](https://starcraftrv.com/rvs/travel-trailers/2025-super-lite/floorplans/)",
   )
 })
 
-test("markdownLinkFromUrl strips www from link display text", () => {
+test("pasteClipboard strips www from link display text", () => {
   assert.equal(
-    markdownLinkFromUrl("https://www.example.com/page/"),
+    pasteClipboard("https://www.example.com/page/"),
     "[example.com/page](https://www.example.com/page/)",
   )
 })
 
-test("markdownLinkFromUrl strips query string from link display text", () => {
+test("pasteClipboard strips query string from link display text", () => {
   assert.equal(
-    markdownLinkFromUrl("https://example.com/path?ref=abc&utm_source=x"),
+    pasteClipboard("https://example.com/path?ref=abc&utm_source=x"),
     "[example.com/path](https://example.com/path?ref=abc&utm_source=x)",
   )
 })
 
-test("markdownLinkFromHtml converts a single anchor's text and href", () => {
+test("pasteClipboard converts a single anchor's text and href", () => {
   const parse = () => ({
     anchors: [
       {
@@ -40,17 +49,17 @@ test("markdownLinkFromHtml converts a single anchor's text and href", () => {
   })
 
   assert.equal(
-    markdownLinkFromHtml("<a>ignored by test parser</a>", parse),
+    pasteClipboard("", "<a>ignored by test parser</a>", parse),
     "[Roaming Times](https://www.pinterest.com/pin/zoom-travel-trailer-floorplans--26529085296736010/)",
   )
 })
 
-test("markdownLinkFromUrl leaves normal plain text alone", () => {
-  assert.equal(markdownLinkFromUrl("Roaming Times"), null)
+test("pasteClipboard leaves normal plain text alone", () => {
+  assert.equal(pasteClipboard("Roaming Times"), null)
 })
 
-test("markdownLinkFromUrl leaves multi-line text alone", () => {
-  assert.equal(markdownLinkFromUrl("https://example.com\nhttps://example.org"), null)
+test("pasteClipboard leaves multi-line text alone", () => {
+  assert.equal(pasteClipboard("https://example.com\nhttps://example.org"), null)
 })
 
 test("extractSingleAnchor rejects rich html whose body text does not match the anchor", () => {
@@ -62,14 +71,14 @@ test("extractSingleAnchor rejects rich html whose body text does not match the a
   assert.equal(extractSingleAnchor("<div>ignored</div>", parse), null)
 })
 
-test("markdownLinkFromHtml falls back to href-derived text when anchor text is empty", () => {
+test("pasteClipboard falls back to href-derived text when anchor text is empty", () => {
   const parse = () => ({
     anchors: [{ href: "https://example.com/path/", text: "" }],
     bodyText: "",
   })
 
   assert.equal(
-    markdownLinkFromHtml("<a href='https://example.com/path/'></a>", parse),
+    pasteClipboard("", "<a href='https://example.com/path/'></a>", parse),
     "[example.com/path](https://example.com/path/)",
   )
 })
@@ -86,4 +95,125 @@ test("buildMarkdownLink wraps hrefs with parentheses to keep markdown valid", ()
     buildMarkdownLink("Example", "https://example.com/path(test)"),
     "[Example](<https://example.com/path(test)>)",
   )
+})
+
+const url = "https://www.example.com/path?ref=abc"
+const link = `[example.com/path](${url})`
+
+function pasteFixture(doc: string, ...ranges: [number, number][]) {
+  const state = EditorState.create({
+    doc,
+    selection: EditorSelection.create(ranges.map(([a, b]) => EditorSelection.range(a, b))),
+    extensions: [markdownLanguage, EditorState.allowMultipleSelections.of(true)],
+  })
+  const view = {
+    state,
+    dispatch(spec: TransactionSpec) {
+      const tr = this.state.update(spec)
+      assert.ok(tr.isUserEvent("input.paste"))
+      this.state = tr.state
+    },
+  }
+  const handlers = createPasteHandlers(() => true)
+  const event = { clipboardData: { getData: (type: string) => (type === "text/plain" ? url : "") } }
+  return { handlers, event, view }
+}
+
+function paste(doc: string, ...ranges: [number, number][]) {
+  const { handlers, event, view } = pasteFixture(doc, ...ranges)
+  assert.equal(handlers.paste(event, view), true)
+  return view.state
+}
+
+test("a URL uses the selected text in either direction and leaves the caret after the link", () => {
+  const before = "some text before: "
+  const label = "custom link text"
+  const after = " - some text after"
+  const state = paste(before + label + after, [before.length + label.length, before.length])
+  const inserted = `[${label}](${url})`
+  assert.equal(state.doc.toString(), before + inserted + after)
+  assert.equal(state.selection.main.head, before.length + inserted.length)
+  assert.ok(state.selection.main.empty)
+  assert.equal(paste("a [b] \\ c", [0, 9]).doc.toString(), `[a \\[b\\] \\\\ c](${url})`)
+})
+
+test("paste inserts only the URL at an empty destination or over existing destination text", () => {
+  for (const [prefix, selected, suffix] of [
+    ["[Custom link text](", "", ")"],
+    ["[Custom link text](", "old url", ")"],
+    ["![image](", "old", ")"],
+    ["[a](<", "old", '> "title")'],
+    ["[a](", "old(path)", ' "title")'],
+    ["[a](prefix/", "part", ")"],
+    ["[a](", "", ""],
+    ["<", "https://old.example", ">"],
+  ] as const) {
+    const state = paste(prefix + selected + suffix, [
+      prefix.length,
+      prefix.length + selected.length,
+    ])
+    assert.equal(state.doc.toString(), prefix + url + suffix)
+  }
+})
+
+test("each selection gets its own label or destination in the same paste", () => {
+  const state = paste("One [two]() three ", [0, 3], [10, 10], [12, 17], [18, 18])
+  assert.equal(state.doc.toString(), `[One](${url}) [two](${url}) [three](${url}) ${link}`)
+  assert.equal(state.selection.ranges.length, 4)
+})
+
+test("Shift replaces the selection with plain text before any other paste handler can run", () => {
+  for (const enabled of [true, false]) {
+    const { view } = pasteFixture("selected", [0, 8])
+    const handlers = createPasteHandlers(() => enabled)
+    const clipboardData = {
+      getData(type: string) {
+        assert.equal(type, "text/plain")
+        return url
+      },
+    }
+    handlers.keydown({ shiftKey: true })
+    assert.equal(handlers.paste({ clipboardData }, view), true)
+    assert.equal(view.state.doc.toString(), url)
+  }
+})
+
+test("release, focus loss and an unshifted keydown restore normal paste", () => {
+  for (const reset of ["keyup", "blur", "keydown"] as const) {
+    const { handlers, view, event } = pasteFixture("", [0, 0])
+    handlers.keydown({ shiftKey: true })
+    handlers[reset]({ shiftKey: false })
+    assert.equal(handlers.paste(event, view), true)
+    assert.equal(view.state.doc.toString(), link)
+  }
+})
+
+test("a copied anchor supplies the target but the selection supplies the label", () => {
+  const { view } = pasteFixture("label", [0, 5])
+  const handlers = createPasteHandlers(
+    () => true,
+    () => ({
+      anchors: [{ href: url, text: "Title" }],
+      bodyText: "Title",
+    }),
+  )
+  assert.equal(handlers.paste({ clipboardData: { getData: () => "Title" } }, view), true)
+  assert.equal(view.state.doc.toString(), `[label](${url})`)
+})
+
+test("selecting an entire link or its label changes only the target", () => {
+  const doc = '[**label**](old "title")'
+  for (const range of [
+    [0, doc.length],
+    [1, 10],
+  ] as const) {
+    assert.equal(paste(doc, [...range]).doc.toString(), `[**label**](${url} "title")`)
+  }
+  assert.equal(paste("[label]()", [1, 6]).doc.toString(), `[label](${url})`)
+})
+
+test("code keeps literal URLs, adjacent prose gets a Markdown link", () => {
+  assert.equal(paste("`x`", [1, 2]).doc.toString(), "`" + url + "`")
+  assert.equal(paste("```js\n\n```", [6, 6]).doc.toString(), "```js\n" + url + "\n```")
+  assert.equal(paste("[a](b)", [6, 6]).doc.toString(), "[a](b)" + link)
 })
