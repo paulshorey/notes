@@ -1,7 +1,7 @@
 import assert from "node:assert/strict"
 import test from "node:test"
-import { EditorState } from "@codemirror/state"
-import { deleteCharBackward, deleteCharForward, history, redo, undo } from "@codemirror/commands"
+import { EditorState, Transaction } from "@codemirror/state"
+import { history, redo, undo } from "@codemirror/commands"
 import {
   noteDocument,
   noteText,
@@ -49,9 +49,9 @@ test("editing above the final line doesn't grow the document on each save", () =
   assert.equal(state.doc.toString(), "")
 })
 
-for (const [name, command, anchor] of [
-  ["Backspace from the trailing line", deleteCharBackward, 6],
-  ["Delete at the end of the text", deleteCharForward, 5],
+for (const [name, event, anchor] of [
+  ["Backspace from the trailing line", "delete.backward", 6],
+  ["Delete at the end of the text", "delete.forward", 5],
 ] as const) {
   test(`${name} leaves the previous text edit at the top of history`, () => {
     let state = EditorState.create({ extensions: [history(), trailingLine] })
@@ -63,7 +63,13 @@ for (const [name, command, anchor] of [
     dispatch(state.update(state.replaceSelection("hello")))
     dispatch(state.update({ selection: { anchor } }))
 
-    assert.equal(command({ state, dispatch }), true)
+    dispatch(
+      state.update({
+        changes: { from: 5, to: 6 },
+        selection: { anchor: 5 },
+        annotations: Transaction.userEvent.of(event),
+      }),
+    )
     assert.equal(state.doc.toString(), "hello\n")
     assert.equal(state.selection.main.head, 5)
     assert.equal(changed, false)
