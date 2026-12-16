@@ -60,7 +60,7 @@ src/                        — non-route code (import with "@/..." alias)
     useTaxonomyActions.ts   — category, subcategory, status, tag, and group actions
   views/
     registry.ts             — `ITEM_VIEWS`: each view's kind, selection rule, and route
-    notes/NotesView.tsx     — the `note` view: stacked editors capped at the visible column height
+    notes/NotesView.tsx     — the `note` view: vertically stacked auto-height editors for every open entry
     tasks/TasksView.tsx     — the `task` view: status groups with task cards
     tasks/taskLists.ts      — pure grouping and ordering rules for tasks
     time/TimeView.tsx       — the `time` view: the timeline at four ranges, and the block form
@@ -130,13 +130,10 @@ between views, so the session, the open-item ring, and pending saves carry acros
   a clock, and an item that qualifies for both has both icons. Opening an item
   without a time block from the timeline's sidebar opens the note editor.
   Every view edits through `ItemEditor`. The `note` view stacks every entry in the
-  open-item ring vertically in one scrollable column. The Notes shell follows the
-  visible viewport as the keyboard opens and closes at normal zoom. Touch devices
-  reserve at least 24 CSS pixels below the column, including the bottom safe area.
-  Editors grow up to the column height and the last one fills any spare space.
-  Each editor keeps a writable final line outside the saved text. The toolbar
-  floats over its right edge when the text fits. In longer notes the text scrolls
-  above the toolbar. Each editor has its own save indicator and close button. Newly opened or added
+  open-item ring vertically in one scrollable column. A lone editor fills the column.
+  Stacked editors size to their content. The note editor keeps a writable final line
+  outside the saved text, with toolbar controls floating over its right edge. Each
+  editor has its own save indicator and close button. Newly opened or added
   entries appear at the top; clicking or selecting an already-open entry keeps cards in
   place (scrolling to it on sidebar/Recent selection) while updating `activeKey` and
   eviction recency. The `task` view opens a fixed-height `ItemEditor` in a dialog over the

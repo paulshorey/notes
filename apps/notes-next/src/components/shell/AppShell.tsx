@@ -18,7 +18,6 @@ import { FilterablePicker } from "@/components/ui/FilterablePicker"
 import { useItemsAppStore } from "@/stores/itemsAppStore"
 import { useItemsWorkspace } from "@/workspace/ItemsWorkspaceProvider"
 import styles from "./AppShell.module.css"
-import { fitNotesViewport } from "./fitNotesViewport"
 import { ViewSwitcher } from "./ViewSwitcher"
 
 /**
@@ -215,7 +214,7 @@ export function AppShell({ children }: { children: ReactNode }) {
     : (openItems.find((entry) => entry.conflict) ?? detachedConflict ?? activeEntry)
 
   return (
-    <div className={styles.page} ref={activeView.kind === "note" ? fitNotesViewport : undefined}>
+    <div className={styles.page}>
       <FeedbackNotifications
         key={notificationEntry?.uid}
         entry={notificationEntry}
