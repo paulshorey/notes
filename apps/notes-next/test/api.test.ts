@@ -46,7 +46,7 @@ test("fetchWithTimeout turns a stalled request into a retryable deadline error",
   }
 })
 
-function stallBody(t: import("node:test").TestContext) {
+function stallBody(t: import("node:test").TestContext, status = 200) {
   t.mock.method(
     globalThis,
     "fetch",
@@ -57,14 +57,15 @@ function stallBody(t: import("node:test").TestContext) {
             init.signal!.addEventListener("abort", () => stream.error(init.signal!.reason))
           },
         }),
+        { status },
       ),
   )
 }
 
-test("fetchWithTimeout keeps the caller's cancellation reason during a body read", async (t) => {
+test("fetchWithTimeout keeps the caller's cancellation reason during an error body read", async (t) => {
   const caller = new AbortController()
   const reason = new Error("search superseded")
-  stallBody(t)
+  stallBody(t, 500)
 
   await assert.rejects(
     fetchWithTimeout(
@@ -92,6 +93,15 @@ test("fetchWithTimeout covers response body reads after headers arrive", async (
   )
 })
 
+test("fetchWithTimeout reports a deadline when an HTTP error body stalls", async (t) => {
+  stallBody(t, 500)
+
+  await assert.rejects(fetchWithTimeout("/api/bootstrap", readJson, {}, 1), {
+    name: "RequestError",
+    status: 408,
+  })
+})
+
 test("fetchWithTimeout preserves HTTP errors and won't dispatch an already cancelled request", async (t) => {
   const request = t.mock.method(globalThis, "fetch", async () =>
     Response.json({ error: "Sign in again." }, { status: 401 }),
@@ -107,4 +117,13 @@ test("fetchWithTimeout preserves HTTP errors and won't dispatch an already cance
     name: "AbortError",
   })
   assert.equal(request.mock.callCount(), 1)
+})
+
+test("fetchWithTimeout forwards cancellation from a Request input", async (t) => {
+  const caller = new AbortController()
+  const request = new Request("https://example.test", { signal: caller.signal })
+  stallBody(t)
+  const canceled = fetchWithTimeout(request, readJson)
+  caller.abort()
+  await assert.rejects(canceled, { name: "AbortError" })
 })

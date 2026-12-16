@@ -1,9 +1,9 @@
 "use client"
 
 import type { ItemRecord } from "@lib/db-items"
-import { useCallback, useLayoutEffect, useMemo, useReducer } from "react"
+import { useCallback, useLayoutEffect, useMemo, useReducer, useRef } from "react"
 import { readJson } from "@/lib/api"
-import { requestItemSearch } from "@/lib/itemSearch"
+import { requestItemSearch, searchResultsWithCurrentItems } from "@/lib/itemSearch"
 import { updateItemsCacheList } from "@/lib/itemsCache"
 import {
   type DisplayItemItem,
@@ -48,41 +48,48 @@ export function useItemLists(
   // The effect always reads the current query, user and workspace.
   const [searchVersion, refreshSearch] = useReducer((version: number) => version + 1, 0)
   const userId = user?.id
+  const searchScope = useMemo(
+    () =>
+      userId !== undefined && activeWorkspaceId !== null && trimmedSearchQuery
+        ? { userId, workspaceId: activeWorkspaceId, query: trimmedSearchQuery }
+        : null,
+    [activeWorkspaceId, trimmedSearchQuery, userId],
+  )
+  const previousScope = useRef<typeof searchScope>(null)
   useLayoutEffect(() => {
-    setSearchErrorMessage(null)
-    if (userId === undefined || activeWorkspaceId === null || !trimmedSearchQuery) {
-      setSearchResults([])
-      setSearchLoading(false)
-      return
-    }
+    const scopeChanged = previousScope.current !== searchScope
+    previousScope.current = searchScope
+    if (!searchScope && !scopeChanged) return
 
-    // Hide previous matches before painting the new query, including during debounce.
-    setSearchLoading(true)
+    setSearchErrorMessage(null)
+    if (scopeChanged || !searchScope) {
+      setSearchResults([])
+      setSearchLoading(searchScope !== null)
+    }
+    if (!searchScope) return
+
     const controller = new AbortController()
-    const timeoutId = window.setTimeout(() => {
-      void requestItemSearch(
-        { userId, workspaceId: activeWorkspaceId, query: trimmedSearchQuery },
-        controller.signal,
-        (results, error) => {
-          setSearchResults(results)
+    const timeoutId = window.setTimeout(
+      () => {
+        void requestItemSearch(searchScope, controller.signal, (results, error) => {
+          if (error === null) setSearchResults(results)
           setSearchErrorMessage(error)
           setSearchLoading(false)
-        },
-      )
-    }, 250)
+        })
+      },
+      scopeChanged ? 250 : 0,
+    )
     return () => {
       window.clearTimeout(timeoutId)
       controller.abort()
     }
   }, [
-    activeWorkspaceId,
     items.length,
+    searchScope,
     searchVersion,
     setSearchErrorMessage,
     setSearchLoading,
     setSearchResults,
-    trimmedSearchQuery,
-    userId,
   ])
 
   const matchesSelectedTag = useCallback(
@@ -101,14 +108,15 @@ export function useItemLists(
       return []
     }
 
-    return [...searchResults]
+    // A search can return the revision that preceded a save in this workspace.
+    return searchResultsWithCurrentItems(searchResults, items)
       .filter((result) => matchesSelectedTag(result.item))
       .sort((left, right) => right.similarity - left.similarity)
       .map((result) => ({
         item: result.item,
         relevance: result.similarity,
       }))
-  }, [matchesSelectedTag, searchMode, searchResults])
+  }, [items, matchesSelectedTag, searchMode, searchResults])
 
   // Only the main view filters by kind. Navigation always spans the workspace.
   const viewItems = useMemo(() => items.filter(selectsItem), [items, selectsItem])
