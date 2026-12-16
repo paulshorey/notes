@@ -7,12 +7,19 @@ import { keepTappedCaretVisible } from "../src/views/notes/tappedCaretScroll"
 function setup(t: TestContext, doc = "first\n\nlast") {
   t.mock.timers.enable({ apis: ["setTimeout"] })
   const page = new EventTarget()
+  const addListener = t.mock.method(page, "addEventListener")
   const viewport = Object.assign(new EventTarget(), { height: 800, offsetTop: 0, scale: 1 })
   const caret = { top: 420, bottom: 448 }
-  const lineBounds = { top: 450, bottom: 478, height: 28 }
+  const lineBounds = { left: 20, right: 320, top: 450, bottom: 478, height: 28 }
   const coordinates: [number, -1 | 1][] = []
   const editor = {}
   class TestLine {
+    textContent = doc.split("\n")[1] ?? ""
+
+    matches(selector: string) {
+      return selector === ".cm-line"
+    }
+
     closest(selector: string) {
       if (selector === ".cm-line") return this
       if (selector === ".cm-editor") return editor
@@ -25,19 +32,26 @@ function setup(t: TestContext, doc = "first\n\nlast") {
   }
 
   const line = new TestLine()
+  const domAtPos: (position: number, side: 1 | -1) => { node: object; offset: number } = () => ({
+    node: line,
+    offset: 0,
+  })
   const view = {
     dom: editor,
     contentDOM: { contains: (node: unknown) => node === line },
     state: EditorState.create({ doc, selection: { anchor: 6 } }),
     hasFocus: true,
     posAtDOM: () => 6,
+    domAtPos,
     defaultLineHeight: 28,
     coordsAtPos: (position: number, side: -1 | 1) => {
       coordinates.push([position, side])
       return caret
     },
   }
-  t.mock.method(EditorView, "findFromDOM", (node: unknown) => (node === editor ? view : null))
+  t.mock.method(EditorView, "findFromDOM", (node: unknown) =>
+    node === editor || node === view.contentDOM ? view : null,
+  )
 
   const scrolls: ScrollToOptions[] = []
   const stack = Object.assign(new EventTarget(), {
@@ -52,11 +66,20 @@ function setup(t: TestContext, doc = "first\n\nlast") {
   const browserGlobals = {
     document: page,
     Element: TestLine,
+    DOMRect: class {
+      constructor(
+        readonly x: number,
+        readonly y: number,
+        readonly width: number,
+        readonly height: number,
+      ) {}
+    },
     window: Object.assign(new EventTarget(), {
       visualViewport: viewport,
       setTimeout,
       clearTimeout,
       matchMedia: () => ({ matches: false }),
+      getComputedStyle: () => ({ direction: "ltr" }),
     }),
   }
   const restoreGlobals = Object.entries(browserGlobals).map(([key, value]) => {
@@ -98,6 +121,7 @@ function setup(t: TestContext, doc = "first\n\nlast") {
     coordinates,
     view,
     scrolls,
+    addListener,
     pointer,
     openKeyboard,
     cleanup,
@@ -392,9 +416,9 @@ for (const [gesture, width] of [
   ["long press", 48],
   ["blank line tap", 0],
 ] as const) {
-  test(`a ${gesture} reports the native selection before the editor processes it`, (t) => {
+  test(`a ${gesture} reports the native selection in capture phase`, (t) => {
     const blank = gesture === "blank line tap"
-    const { view, pointer, scrolls, line, lineBounds } = setup(
+    const { view, pointer, scrolls, line, lineBounds, addListener } = setup(
       t,
       blank ? "first\n" : "first\nsecond",
     )
@@ -402,8 +426,15 @@ for (const [gesture, width] of [
     const reported: unknown[] = []
     const range = {
       commonAncestorContainer: line,
+      startContainer: line,
+      startOffset: 0,
       collapsed: width === 0,
       getBoundingClientRect: () => (blank ? { height: 0 } : bounds),
+      cloneRange: () => ({
+        setStart: () => undefined,
+        collapse: () => undefined,
+        getBoundingClientRect: () => ({ height: 0 }),
+      }),
     }
     Object.assign(view.contentDOM, {
       editContext: { updateSelectionBounds: (rect: unknown) => reported.push(rect) },
@@ -416,12 +447,50 @@ for (const [gesture, width] of [
     view.state = view.state.update({ selection: { anchor: 0, head: 5 } }).state
     pointer("pointerdown")
     if (width) t.mock.timers.tick(500)
-    document.addEventListener("selectionchange", () => reported.push("editor"))
     document.dispatchEvent(new Event("selectionchange"))
-    assert.deepEqual(reported, [blank ? lineBounds : bounds, "editor"])
+    const registration = addListener.mock.calls.find(
+      ({ arguments: args }) => args[0] === "selectionchange",
+    )
+    assert.deepEqual(registration?.arguments[2], { capture: true })
+    const blankCaret = new DOMRect(lineBounds.left, lineBounds.top, 0, lineBounds.height)
+    assert.deepEqual(reported, [blank ? blankCaret : bounds])
     assert.deepEqual(scrolls, [])
   })
 }
+
+test("a collapsed selection at a styled boundary uses its wrapped text row", (t) => {
+  const { view, line, scrolls } = setup(t, "first\nwrapped styled line")
+  const textNode = {}
+  view.domAtPos = (_position, side) =>
+    side > 0 ? { node: line, offset: 1 } : { node: textNode, offset: line.textContent.length }
+  const textBounds = { top: 520, height: 24, width: 0 }
+  const reported: unknown[] = []
+  let measuredNode: object
+  const range = {
+    commonAncestorContainer: line,
+    startContainer: line,
+    startOffset: 1,
+    collapsed: true,
+    getBoundingClientRect: () => ({ height: 0 }),
+    cloneRange: () => ({
+      setStart: (node: object) => {
+        measuredNode = node
+      },
+      collapse: () => undefined,
+      getBoundingClientRect: () => (measuredNode === textNode ? textBounds : { height: 0 }),
+    }),
+  }
+  Object.assign(view.contentDOM, {
+    editContext: { updateSelectionBounds: (rect: unknown) => reported.push(rect) },
+  })
+  Object.assign(document, {
+    activeElement: view.contentDOM,
+    getSelection: () => ({ rangeCount: 1, getRangeAt: () => range }),
+  })
+  document.dispatchEvent(new Event("selectionchange"))
+  assert.deepEqual(reported, [textBounds])
+  assert.deepEqual(scrolls, [])
+})
 
 test("only the focused note reports selection bounds, and stops on cleanup", (t) => {
   const { view, cleanup, line } = setup(t)
@@ -441,8 +510,17 @@ test("only the focused note reports selection bounds, and stops on cleanup", (t)
   range.commonAncestorContainer = line
   Object.assign(document, { activeElement: { ...view.contentDOM } })
   document.dispatchEvent(new Event("selectionchange"))
-  cleanup?.()
+  assert.equal(reported.length, 0)
+  Object.assign(view.contentDOM, { editContext: null })
   Object.assign(document, { activeElement: view.contentDOM })
   document.dispatchEvent(new Event("selectionchange"))
-  assert.deepEqual(reported, [])
+  assert.equal(reported.length, 0)
+  Object.assign(view.contentDOM, {
+    editContext: { updateSelectionBounds: (rect: unknown) => reported.push(rect) },
+  })
+  document.dispatchEvent(new Event("selectionchange"))
+  assert.deepEqual(reported, [{ top: 100, height: 20 }])
+  cleanup?.()
+  document.dispatchEvent(new Event("selectionchange"))
+  assert.deepEqual(reported, [{ top: 100, height: 20 }])
 })
