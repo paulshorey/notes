@@ -51,24 +51,6 @@ export const withResultsColumnWidthPreference = (
   },
 })
 
-export const getPasteUrlAsMarkdownPreference = (preferences: UserPreferences) => {
-  const itemsAppPreferences = preferences.notesApp
-  if (!isPreferencesObject(itemsAppPreferences)) return false
-
-  return itemsAppPreferences.pasteUrlAsMarkdown === true
-}
-
-export const withPasteUrlAsMarkdownPreference = (
-  preferences: UserPreferences,
-  enabled: boolean,
-): UserPreferences => ({
-  ...preferences,
-  notesApp: {
-    ...(isPreferencesObject(preferences.notesApp) ? preferences.notesApp : {}),
-    pasteUrlAsMarkdown: enabled,
-  },
-})
-
 const KIND_KEYS = new Set<string>(ITEM_KINDS.map((kind) => kind.key))
 
 /** The kinds left out of the notes view. A stored name that is no kind is ignored. */

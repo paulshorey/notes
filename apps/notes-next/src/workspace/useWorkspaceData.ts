@@ -10,11 +10,9 @@ import { RESULTS_COLUMN_DEFAULT_WIDTH } from "@/lib/resultsColumn"
 import {
   getMaxOpenItemsPreference,
   getNotesViewHiddenKindsPreference,
-  getPasteUrlAsMarkdownPreference,
   getStoredResultsColumnWidth,
   normalizeUserPreferences,
   serializeUserPreferences,
-  withPasteUrlAsMarkdownPreference,
 } from "@/lib/userPreferences"
 import { TAXONOMY_REFRESH_DEBOUNCE_MS } from "@/workspace/shared"
 import { createListRefresh } from "./listRefresh"
@@ -37,8 +35,6 @@ export function useWorkspaceData(ctx: WorkspaceStateOutput & ResultsColumnLayout
     userPreferences,
   } = ctx
 
-  const pasteUrlAsMarkdown = getPasteUrlAsMarkdownPreference(userPreferences)
-
   const preferredMaxOpenItems = getMaxOpenItemsPreference(userPreferences)
 
   // A new array for the same choice would recompute every list that depends on it.
@@ -46,17 +42,6 @@ export function useWorkspaceData(ctx: WorkspaceStateOutput & ResultsColumnLayout
   const notesViewHiddenKinds = useMemo(
     () => (hiddenKindsKey === "" ? [] : (hiddenKindsKey.split(",") as ItemKindKey[])),
     [hiddenKindsKey],
-  )
-
-  const handlePasteUrlAsMarkdownChange = useCallback(
-    (enabled: boolean) => {
-      setUserPreferences((current) =>
-        getPasteUrlAsMarkdownPreference(current) === enabled
-          ? current
-          : withPasteUrlAsMarkdownPreference(current, enabled),
-      )
-    },
-    [setUserPreferences],
   )
 
   const applyLoadedUser = useCallback(
@@ -146,9 +131,7 @@ export function useWorkspaceData(ctx: WorkspaceStateOutput & ResultsColumnLayout
 
   return {
     notesViewHiddenKinds,
-    pasteUrlAsMarkdown,
     preferredMaxOpenItems,
-    handlePasteUrlAsMarkdownChange,
     applyLoadedUser,
     loadItems,
     loadLists,

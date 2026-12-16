@@ -5,7 +5,6 @@ import "@atomic-editor/editor/styles.css"
 import { Prec } from "@codemirror/state"
 import { EditorView, keymap, placeholder } from "@codemirror/view"
 import React from "react"
-import { linkPasteHandler } from "@/components/editor/extensions/linkPaste"
 import { noteDocument, noteText, trailingLine } from "./extensions/trailingLine"
 import styles from "./AtomicEditor.module.css"
 
@@ -38,7 +37,6 @@ export type AtomicEditorProps = {
   initialSearchText?: string | null
   initialRevealText?: string | null
   onRevealApplied?: () => void
-  pasteUrlAsMarkdown?: boolean
 }
 
 export const AtomicEditor = React.forwardRef<AtomicEditorHandle, AtomicEditorProps>(
@@ -56,15 +54,12 @@ export const AtomicEditor = React.forwardRef<AtomicEditorHandle, AtomicEditorPro
       initialSearchText = null,
       initialRevealText = null,
       onRevealApplied,
-      pasteUrlAsMarkdown = false,
     },
     ref,
   ) {
     const editorHandleRef = React.useRef<AtomicCodeMirrorEditorHandle | null>(null)
     const onUpdateRef = React.useRef(onUpdate)
     onUpdateRef.current = onUpdate
-    const pasteUrlAsMarkdownRef = React.useRef(pasteUrlAsMarkdown)
-    pasteUrlAsMarkdownRef.current = pasteUrlAsMarkdown
 
     const extensions = React.useMemo(() => {
       const next = [
@@ -94,8 +89,6 @@ export const AtomicEditor = React.forwardRef<AtomicEditorHandle, AtomicEditorPro
       if (placeholderText) {
         next.push(placeholder(placeholderText))
       }
-
-      next.push(linkPasteHandler(() => pasteUrlAsMarkdownRef.current))
 
       return next
     }, [autoHeight, placeholderText])
@@ -140,6 +133,7 @@ export const AtomicEditor = React.forwardRef<AtomicEditorHandle, AtomicEditorPro
       <div className={`${styles.editor} ${autoHeight ? styles.autoHeight : ""} ${className ?? ""}`}>
         <AtomicCodeMirrorEditor
           documentId={resolvedDocumentId}
+          fileType="md"
           nativeInput
           markdownSource={autoHeight ? noteDocument(value) : value}
           onMarkdownChange={handleMarkdownChange}

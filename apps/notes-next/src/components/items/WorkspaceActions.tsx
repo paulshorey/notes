@@ -2,7 +2,7 @@
 
 import type { FormEvent } from "react"
 import { useRef, useState } from "react"
-import { Button, Checkbox, Popup, Select, Text, TextInput } from "@gravity-ui/uikit"
+import { Button, Popup, Select, Text, TextInput } from "@gravity-ui/uikit"
 import { Notification } from "@mantine/core"
 import { ClockCounterClockwise, User, X } from "@phosphor-icons/react"
 import type { UserSummary } from "@lib/db-items"
@@ -142,8 +142,6 @@ interface WorkspaceActionsProps {
   onItemRestored: (item: ItemRecord) => void
   user: UserSummary
   isAnonymous: boolean
-  pasteUrlAsMarkdown: boolean
-  onPasteUrlAsMarkdownChange: (enabled: boolean) => void
   onLogout: () => void
   maxOpenItems: number
   onMaxOpenItemsChange: (value: number) => void
@@ -170,8 +168,6 @@ export function WorkspaceActions({
   onItemRestored,
   user,
   isAnonymous,
-  pasteUrlAsMarkdown,
-  onPasteUrlAsMarkdownChange,
   onLogout,
   maxOpenItems,
   onMaxOpenItemsChange,
@@ -236,18 +232,6 @@ export function WorkspaceActions({
       closeAuthMenu()
     }
   }
-
-  const pasteUrlPreference = (
-    <Checkbox
-      size="m"
-      checked={pasteUrlAsMarkdown}
-      disabled={transferPending}
-      onUpdate={onPasteUrlAsMarkdownChange}
-      className={styles.userMenuPreference}
-    >
-      Paste URLs as markdown links
-    </Checkbox>
-  )
 
   // A fixed set of choices rather than a free number field. Lowering the cap
   // evicts immediately, so a text input would apply every intermediate value
@@ -315,7 +299,6 @@ export function WorkspaceActions({
         placement={phoneMode ? ["top-end", "bottom-end"] : ["bottom-end", "top-end"]}
       >
         <div className={styles.userMenu}>
-          {pasteUrlPreference}
           {openItemsPreference}
           <BackupControls
             isAnonymous={isAnonymous}

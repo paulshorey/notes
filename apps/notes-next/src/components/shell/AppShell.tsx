@@ -76,7 +76,6 @@ export function AppShell({ children }: { children: ReactNode }) {
     handleLogout,
     handleMaxOpenItemsChange,
     handleOpenItemFromResults,
-    handlePasteUrlAsMarkdownChange,
     handleResizePointerCancel,
     handleResizePointerDown,
     handleResizePointerMove,
@@ -97,7 +96,6 @@ export function AppShell({ children }: { children: ReactNode }) {
     openItems,
     phoneMode,
     password,
-    pasteUrlAsMarkdown,
     preferredResultsColumnWidth,
     prepareItemGroupAction,
     resultsColumnStyle,
@@ -305,8 +303,6 @@ export function AppShell({ children }: { children: ReactNode }) {
               onItemRestored={handleItemRestored}
               user={user}
               isAnonymous={authSession?.user?.isAnonymous ?? false}
-              pasteUrlAsMarkdown={pasteUrlAsMarkdown}
-              onPasteUrlAsMarkdownChange={handlePasteUrlAsMarkdownChange}
               onLogout={handleLogout}
               maxOpenItems={maxOpenItems}
               onMaxOpenItemsChange={handleMaxOpenItemsChange}

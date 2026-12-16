@@ -1,48 +1,44 @@
 # Pasting links in Notes
 
-Hold Shift during a system paste to insert the clipboard’s plain text at the
-caret or over the selection. Use your browser’s plain-paste shortcut, typically
-**Shift+Cmd+V** on Mac or **Shift+Ctrl+V** on Windows. On Mac, the system
-**Paste and Match Style** shortcut is **Option+Shift+Cmd+V**. [Apple’s shortcut guide](https://support.apple.com/en-us/102553).
-This works with either setting of **Paste URLs as markdown links** in the account menu.
+[Notes declares its text documents as Markdown](../../apps/notes-next/src/components/editor/AtomicEditor.tsx).
+[AtomicEditor](../../lib/atomic-editor/README.md#pasting-urls) handles URL paste
+for Markdown, MDX, MDC, plain text and documents with no known type.
 
-With the preference on, Notes recognizes one HTTP or HTTPS URL, or a single
-copied HTML link whose visible text matches the whole clipboard document.
-For a copied link, Notes uses its destination and prefers its visible label
-when the user has no selection. For a plain URL, the suggested label omits the
-scheme, leading `www.`, query string, and trailing slash. The target keeps them.
+Hold Shift during a system paste to replace the selection or insert at the
+caret with the clipboard’s plain text. Use your browser’s plain-paste shortcut,
+typically **Shift+Cmd+V** on Mac or **Shift+Ctrl+V** on Windows. The Mac
+[Paste and Match Style shortcut](https://support.apple.com/en-us/102553)
+is **Option+Shift+Cmd+V**.
 
-For example, pasting `https://www.example.com/docs/?ref=abc` gives these results.
+## Examples
+
+With `https://www.example.com/docs/?ref=abc` on the clipboard, the pasted
+destination keeps the full address. A generated label omits the scheme,
+leading `www.`, query string and trailing slash.
 
 | Where you paste | Result |
 | --- | --- |
-| At the caret in prose | `[example.com/docs](https://www.example.com/docs/?ref=abc)` |
+| At a caret in prose | `[example.com/docs](https://www.example.com/docs/?ref=abc)` |
 | Over the words “Read this” | `[Read this](https://www.example.com/docs/?ref=abc)` |
 | Between the parentheses in `[Read this]()` | `[Read this](https://www.example.com/docs/?ref=abc)` |
-| Over an inline link or its complete label | The link keeps its label and optional title and gets the new destination. |
-| Inside a link or image destination, an autolink, or code | Only the URL goes into the edited range. |
-| With Shift held | `https://www.example.com/docs/?ref=abc` |
+| Over “Read this” in `[Read this](old)` | `[https://www.example.com/docs/?ref=abc](old)` |
+| Over the entire `[Read this](old)` | `[example.com/docs](https://www.example.com/docs/?ref=abc)` |
+| Inside Markdown code or with Shift held | `https://www.example.com/docs/?ref=abc` |
 
-Notes escapes brackets and backslashes in new labels. When building a link it
-encloses targets containing parentheses or whitespace in angle brackets.
-When filling or replacing an existing destination, it encloses only targets
-with whitespace or unbalanced parentheses.
-A paste with several cursors evaluates each range separately. Updating a
-destination from a selected label requires a single selection so the edit
-cannot overlap another range.
-
-The preference defaults to off. In that mode, ordinary paste goes to
-CodeMirror. Its Markdown extension can still turn a selection of ordinary
-text into a link when the clipboard holds a URL. At a caret the URL stays plain.
+AtomicEditor recognizes one HTTP or HTTPS URL or a single copied HTML link
+whose visible text matches the clipboard document. For a copied link, it
+uses the anchor’s destination and prefers the visible label when generating
+a link. Literal paste uses the plain-text clipboard content, including any
+whitespace. A literal edit leaves Markdown punctuation up to the author.
 
 ## Implementation and tests
 
-[AtomicEditor](../../apps/notes-next/src/components/editor/AtomicEditor.tsx)
-passes a [high-priority handler](../../apps/notes-next/src/components/editor/extensions/linkPaste.ts)
-to the shared editor. Each editor tracks Shift on keyboard events and clears
-it on blur or when the context menu opens. The handler consumes Shift-paste
-before any Markdown processing, including CodeMirror’s built-in URL handler.
-Each edit uses one `input.paste` transaction, so Undo restores the original text.
+The [editor configuration](../../lib/atomic-editor/src/AtomicCodeMirrorEditor.tsx)
+disables the Markdown language package’s URL handler. The
+[paste extension](../../lib/atomic-editor/src/link-paste.ts) checks Shift before
+processing clipboard formats and uses the Markdown syntax tree to evaluate
+each selection. One paste creates a single undoable edit.
 
-Run the [focused tests](../../apps/notes-next/test/link-paste.test.ts) from the
-repository root with `pnpm --filter notes-next exec node --import tsx --test test/link-paste.test.ts`.
+Run the [mounted editor tests](../../lib/atomic-editor/src/__tests__/link-paste.test.tsx)
+from the repository root with
+`pnpm --filter @atomic-editor/editor exec vitest run src/__tests__/link-paste.test.tsx`.
