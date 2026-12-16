@@ -10,8 +10,7 @@
 }
 
 .formColumnAutoHeight {
-  flex: 1 0 auto;
-  overflow: visible;
+  flex-basis: auto;
 }
 
 .saveIndicator {
@@ -50,9 +49,8 @@
 }
 
 .formAutoHeight {
-  flex: 1 0 auto;
   height: auto;
-  overflow: visible;
+  --notes-toolbar-overlap: 28px;
 }
 
 .form:not(.formAutoHeight):has(.formSideButton, .saveIndicator[data-status]) {
@@ -147,7 +145,7 @@
   position: relative;
   z-index: 1;
   flex-wrap: wrap;
-  margin-top: -28px;
+  margin-top: calc(-1 * var(--notes-toolbar-overlap));
   padding-block: 0 4px;
   pointer-events: none;
 }

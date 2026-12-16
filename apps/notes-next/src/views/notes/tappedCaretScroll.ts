@@ -105,19 +105,29 @@ export function keepTappedCaretVisible(stack: HTMLDivElement) {
     // Native scrolling can leave a text caret at the keyboard edge, with
     // no room for the next row. Allow a line of space below the caret.
     const clearance = selectedLine.length === 0 ? 0 : view.defaultLineHeight
-    const safeBottom = Math.min(bottom, keyboardTop - clearance)
-    if (caret.top >= top && caret.bottom <= safeBottom) return
+    const scroller = view.scrollDOM
+    const inner =
+      scroller.scrollHeight > scroller.clientHeight ? scroller.getBoundingClientRect() : null
+    const visibleTop = inner ? Math.max(top, inner.top) : top
+    const visibleBottom = inner ? Math.min(bottom, inner.bottom) : bottom
+    const safeBottom = Math.min(visibleBottom, keyboardTop - clearance)
+    if (caret.top >= visibleTop && caret.bottom <= safeBottom) return
     cancel()
     const caretCenter = (caret.top + caret.bottom) / 2
-    const visibleCenter = (top + bottom) / 2
     // Ease a partially visible caret or text less than one row below the visible area.
     // Fully hidden blank lines and distant carets recover immediately.
-    const atEdge = caret.bottom > top && caret.top < bottom + clearance
+    const atEdge = caret.bottom > visibleTop && caret.top < visibleBottom + clearance
     const ease = atEdge && !window.matchMedia("(prefers-reduced-motion: reduce)").matches
-    stack.scrollBy({
-      top: caretCenter - visibleCenter,
-      behavior: ease ? "smooth" : "instant",
-    })
+    const behavior = ease ? "smooth" : "instant"
+    if (inner) {
+      // A capped note has two scrollports. Reveal its card in the stack and
+      // move the text within the card, keeping the controls in place.
+      view.dom.closest("[data-entry-key]")?.scrollIntoView({ block: "nearest", behavior })
+      if (caret.top < inner.top || caret.bottom > inner.bottom)
+        scroller.scrollBy({ top: caretCenter - (inner.top + inner.bottom) / 2, behavior })
+    } else {
+      stack.scrollBy({ top: caretCenter - (top + bottom) / 2, behavior })
+    }
   }
 
   const settle = (event: Event) => {

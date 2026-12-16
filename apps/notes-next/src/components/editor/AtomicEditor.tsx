@@ -3,7 +3,7 @@
 import { AtomicCodeMirrorEditor, type AtomicCodeMirrorEditorHandle } from "@atomic-editor/editor"
 import "@atomic-editor/editor/styles.css"
 import { Prec } from "@codemirror/state"
-import { EditorView, keymap, placeholder } from "@codemirror/view"
+import { EditorView, ViewPlugin, keymap, placeholder } from "@codemirror/view"
 import React from "react"
 import { linkPasteHandler } from "@/components/editor/extensions/linkPaste"
 import { noteDocument, noteText, trailingLine } from "./extensions/trailingLine"
@@ -14,14 +14,29 @@ const AUTO_HEIGHT_THEME = Prec.high(
     "&": {
       height: "auto",
     },
-    ".cm-scroller": {
-      overflow: "visible",
-    },
     ".cm-content": {
       paddingBottom: "0",
     },
   }),
 )
+
+// The toolbar can share the last blank line only while all the text fits.
+// Include any space already reserved for it when deciding whether it still fits.
+const noteOverflow = ViewPlugin.define((view) => {
+  const measure = () =>
+    view.requestMeasure({
+      read: ({ scrollDOM }) =>
+        scrollDOM.scrollHeight >
+        scrollDOM.clientHeight + parseFloat(getComputedStyle(scrollDOM).marginBottom),
+      write: (overflow) => view.dom.toggleAttribute("data-note-overflow", overflow),
+    })
+  measure()
+  return {
+    update(update) {
+      if (update.geometryChanged) measure()
+    },
+  }
+})
 
 export type AtomicEditorHandle = AtomicCodeMirrorEditorHandle
 
@@ -86,7 +101,7 @@ export const AtomicEditor = React.forwardRef<AtomicEditorHandle, AtomicEditorPro
       ]
 
       if (autoHeight) {
-        next.push(AUTO_HEIGHT_THEME, trailingLine)
+        next.push(AUTO_HEIGHT_THEME, trailingLine, noteOverflow)
       }
 
       if (placeholderText) {
