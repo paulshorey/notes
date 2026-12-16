@@ -53,6 +53,7 @@ import {
   extendEmphasisPair,
   startAsteriskList,
 } from './edit-helpers';
+import { linkPaste, supportsLinkPaste } from './link-paste';
 import { imageBlocks } from './image-blocks';
 import { highlightMarkdown } from './highlight';
 import { inlinePreview } from './inline-preview';
@@ -115,6 +116,11 @@ export interface AtomicCodeMirrorEditorProps {
    * string produces a fresh editor.
    */
   documentId?: string;
+
+  /** Declared extension, language name or MIME type. Takes precedence over fileName. */
+  fileType?: string;
+  /** Used to infer the extension when no fileType is declared. */
+  fileName?: string;
 
   /** Use contenteditable for input and selection on Android. Set at mount. */
   nativeInput?: boolean;
@@ -264,6 +270,8 @@ export interface AtomicCodeMirrorEditorProps {
 export function AtomicCodeMirrorEditor({
   markdownSource,
   documentId,
+  fileType,
+  fileName,
   initialSearchText,
   initialRevealText,
   blurEditorOnMount,
@@ -280,6 +288,11 @@ export function AtomicCodeMirrorEditor({
   const clearRevealTimerRef = useRef<number | null>(null);
   const onMarkdownChangeRef = useRef(onMarkdownChange);
   const onLinkClickRef = useRef(onLinkClick);
+  const pasteEnabled = supportsLinkPaste(fileType, fileName);
+  const pasteEnabledRef = useRef(pasteEnabled);
+  useEditorLayoutEffect(() => {
+    pasteEnabledRef.current = pasteEnabled;
+  }, [pasteEnabled]);
   // The editor extensions are captured at mount, but the callback prop
   // may change later. Route through the ref while preserving the
   // documented window.open fallback when no callback is supplied.
@@ -352,9 +365,11 @@ export function AtomicCodeMirrorEditor({
           // CommonMark and inline-preview never sees Task / Table.
           markdown({
             base: markdownLanguage,
+            pasteURLAsLink: false,
             codeLanguages: [...codeLanguages],
             extensions: highlightMarkdown,
           }),
+          linkPaste(() => pasteEnabledRef.current),
           // Extend closeBrackets to markdown's symmetric delimiters.
           markdownLanguage.data.of({
             closeBrackets: { brackets: ['(', '[', '{', "'", '"', '*', '_', '`'] },

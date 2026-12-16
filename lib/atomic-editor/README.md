@@ -83,6 +83,19 @@ function App() {
 The editor fills its parent — wrap it in a height-bounded flex or grid
 container.
 
+### Pasting URLs
+
+`AtomicCodeMirrorEditor` makes Markdown links in Markdown, MDX, MDC,
+plain text and unknown documents. Pass `fileType` (for example `".md"`,
+`"mdx"` or `"text/plain"`) or supply `fileName` to infer the extension.
+A declared type takes precedence. A document with neither defaults to
+unknown. Other declared types and file extensions use plain paste.
+
+Pasting a URL over text uses that text as the link label. Selecting a
+whole link generates a fresh label. Inside an existing link or Markdown
+code, paste inserts the clipboard's plain text. Hold Shift during paste
+to insert plain text anywhere.
+
 ### Imperative handle
 
 Pass a ref if you need to drive the editor from outside — e.g. wire
