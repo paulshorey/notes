@@ -54,8 +54,22 @@ export function TasksView() {
     editorUid !== null && activeEntry?.uid === editorUid && activeEntry.view === "task"
   const editorAction = activeEntry?.itemId == null ? "Add" : "Edit"
   const editorType = activeEntry?.form.selectedStatusId == null ? "item" : "task"
-  // An explicit editor focus request takes priority over the modal's default focus.
-  const initialFocus = activeEntry?.autofocus ? -1 : undefined
+  const [searchRevealReady, setSearchRevealReady] = useState(false)
+  useEffect(() => {
+    if (!editorOpen) setSearchRevealReady(false)
+  }, [editorOpen])
+
+  const modalContentRef = useRef<HTMLDivElement | null>(null)
+  const handleEditorDialogOpened = () => {
+    // CodeMirror needs the dialog's final bounds to scroll a match into view.
+    setSearchRevealReady(true)
+    const modal = modalContentRef.current
+    // The modal may take focus while appearing with an already loaded editor.
+    // Honor the editor request once visible if focus is still on the dialog itself.
+    if (editorOpen && activeEntry.autofocus && document.activeElement === modal) {
+      modal?.querySelector<HTMLElement>(".cm-content")?.focus({ preventScroll: true })
+    }
+  }
 
   // Overdue is relative to now, so the clock moves while the view stays open.
   const [now, setNow] = useState(() => Date.now())
@@ -106,13 +120,16 @@ export function TasksView() {
       <Modal
         open={editorOpen}
         onClose={closeEditor}
-        initialFocus={initialFocus}
+        floatingRef={modalContentRef}
+        onTransitionInComplete={handleEditorDialogOpened}
         disableOutsideClick={workspaceMoveOpen}
         disableEscapeKeyDown={workspaceMoveOpen}
         aria-label={`${editorAction} ${editorType}`}
       >
         <div className={styles.editorDialog} inert={workspaceMoveOpen}>
-          {editorOpen && <ItemEditor onClose={closeEditor} />}
+          {editorOpen && (
+            <ItemEditor onClose={closeEditor} allowSearchReveal={searchRevealReady} />
+          )}
         </div>
       </Modal>
     </div>

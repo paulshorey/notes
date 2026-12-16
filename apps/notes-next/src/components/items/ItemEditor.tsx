@@ -17,6 +17,7 @@ interface ItemEditorProps {
   autoHeight?: boolean
   editorAutofocus?: boolean
   editorFocusNonce?: number
+  allowSearchReveal?: boolean
   canClose?: boolean
   onClose?: () => void
   onCloseEntry?: () => void
@@ -32,6 +33,7 @@ export function ItemEditor({
   autoHeight = false,
   editorAutofocus,
   editorFocusNonce = 0,
+  allowSearchReveal = true,
   canClose = false,
   onClose,
   onCloseEntry,
@@ -64,7 +66,8 @@ export function ItemEditor({
   const targetKey = targetEntry?.key ?? null
   const targetUid = targetEntry?.uid
   const activation = targetEntry?.lastActivatedAt
-  const revealText = targetKey === activeEntry?.key ? (targetEntry?.revealText ?? null) : null
+  const revealText =
+    allowSearchReveal && targetKey === activeEntry?.key ? (targetEntry?.revealText ?? null) : null
   const acknowledgeReveal = useCallback(() => {
     if (targetKey === null || revealText === null) return
     const state = useItemsAppStore.getState()
