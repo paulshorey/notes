@@ -148,8 +148,7 @@
 
   .editorColumn {
     margin-block-start: var(--notes-sidebar-peek-height);
-    --notes-bottom-inset: env(safe-area-inset-bottom, 0px);
-    margin-block-end: var(--notes-bottom-inset);
+    margin-block-end: env(safe-area-inset-bottom, 0px);
   }
 
   .content .showSidebar {

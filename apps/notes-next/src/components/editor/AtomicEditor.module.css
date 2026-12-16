@@ -60,6 +60,8 @@
 }
 
 .autoHeight {
+  flex: 1 0 auto;
+  overflow: visible;
   padding-inline: 0;
 }
 
@@ -76,17 +78,12 @@
 }
 
 .autoHeight :global(.cm-editor) {
-  flex: 1 1 auto;
-  min-height: 0;
+  flex: 1 0 auto;
   height: auto;
 }
 
 .autoHeight :global(.cm-scroller) {
-  flex: 1 1 auto;
-  min-height: 0;
+  flex: 1 0 auto;
   height: auto;
-}
-
-.autoHeight :global(.cm-editor[data-note-overflow] .cm-scroller) {
-  margin-bottom: var(--notes-toolbar-overlap);
+  overflow: visible;
 }
