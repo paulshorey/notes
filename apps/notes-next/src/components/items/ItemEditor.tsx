@@ -54,7 +54,6 @@ export function ItemEditor({
     handleSelectStatus,
     handleSelectSubcategory,
     handleTagValuesChange,
-    pasteUrlAsMarkdown,
     setActiveForm,
     setFormForEntry,
     statuses,
@@ -97,7 +96,6 @@ export function ItemEditor({
       setForm={targetKey !== null ? (value) => setFormForEntry(targetKey, value) : setActiveForm}
       editingItemId={targetEntry?.itemId ?? null}
       userPresent={Boolean(user)}
-      pasteUrlAsMarkdown={pasteUrlAsMarkdown}
       categories={categories}
       statuses={statuses}
       tags={tags}

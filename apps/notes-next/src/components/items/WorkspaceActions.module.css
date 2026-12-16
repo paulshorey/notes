@@ -53,10 +53,6 @@
   border-top: 1px solid var(--g-color-line-generic, rgba(255, 255, 255, 0.07));
 }
 
-.userMenuPreference {
-  align-items: flex-start;
-}
-
 .userMenuSelectPreference {
   display: flex;
   flex-direction: column;

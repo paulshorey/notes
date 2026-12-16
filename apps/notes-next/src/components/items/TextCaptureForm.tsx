@@ -28,7 +28,6 @@ import styles from "./TextCaptureForm.module.css"
 interface TextCaptureFormProps extends ItemPickerProps {
   setForm: Dispatch<SetStateAction<TextCaptureFormState>>
   editingItemId: number | null
-  pasteUrlAsMarkdown?: boolean
   statuses: StatusRecord[]
   /** Stable per-entry identity for non-CodeMirror controls (dates, options panel). */
   entryIdentity?: string | number
@@ -78,7 +77,6 @@ export function TextCaptureForm({
   setForm,
   editingItemId,
   userPresent,
-  pasteUrlAsMarkdown = false,
   categories,
   statuses,
   tags,
@@ -198,7 +196,6 @@ export function TextCaptureForm({
           documentId={descriptionEditorSessionId}
           revealText={editorRevealText}
           onRevealApplied={onEditorRevealApplied}
-          pasteUrlAsMarkdown={pasteUrlAsMarkdown}
           placeholder="Write now, organize later..."
         />
 
