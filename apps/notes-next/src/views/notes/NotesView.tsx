@@ -17,8 +17,7 @@ const isCloseButtonEvent = (target: EventTarget | null) =>
   target instanceof Element && target.closest('[data-close-entry="true"]') !== null
 
 /**
- * The `note` view stacks every open entry vertically, each sized to its content with
- * its own toolbar and background autosave.
+ * Each editor sizes to its content. The last editor takes any remaining height.
  */
 export function NotesView() {
   const { activeKey, activeWorkspaceId, focusEntryInStore, handleCloseOpenItem, openItems } =

@@ -25,6 +25,11 @@ function setup(t: TestContext, doc = "first\n\nlast") {
   }
 
   const line = new TestLine()
+  const content = new TestLine()
+  Object.assign(content, {
+    closest: (selector: string) => (selector === ".cm-content" ? content : null),
+    querySelectorAll: (selector: string) => (selector === ":scope > .cm-line" ? [line] : []),
+  })
   const view = {
     dom: editor,
     contentDOM: { contains: (node: unknown) => node === line },
@@ -73,14 +78,14 @@ function setup(t: TestContext, doc = "first\n\nlast") {
     restoreGlobals.forEach((restore) => restore())
   })
 
-  function pointer(type: string, { pointerType = "touch", clientY = 450 } = {}) {
+  function pointer(type: string, { pointerType = "touch", clientY = 450, contentTap = false } = {}) {
     const event = Object.assign(new Event(type), {
       pointerType,
       isPrimary: true,
       clientX: 80,
       clientY,
     })
-    Object.defineProperty(event, "target", { value: line })
+    Object.defineProperty(event, "target", { value: contentTap ? content : line })
     page.dispatchEvent(event)
   }
 
@@ -206,6 +211,25 @@ test("a blank-line tap centers an obscured caret once after the keyboard and nat
   stack.dispatchEvent(new Event("scroll"))
   t.mock.timers.tick(100)
   assert.equal(scrolls.length, 1)
+})
+
+test("a tap below the text reveals the last line when the stack shrinks", (t) => {
+  const { stack, lineBounds, scrolls, pointer, openKeyboard } = setup(t, "first\n")
+  Object.assign(lineBounds, { top: 525, bottom: 553 })
+  pointer("pointerdown", { contentTap: true, clientY: 690 })
+  stack.clientHeight = 430
+  openKeyboard()
+  t.mock.timers.tick(100)
+  assert.deepEqual(scrolls, [{ top: 254, behavior: "instant" }])
+})
+
+test("a content tap above the last line leaves caret recovery to the browser", (t) => {
+  const { lineBounds, scrolls, pointer, openKeyboard } = setup(t, "first\n")
+  Object.assign(lineBounds, { top: 525, bottom: 553 })
+  pointer("pointerdown", { contentTap: true, clientY: 110 })
+  openKeyboard()
+  t.mock.timers.tick(100)
+  assert.deepEqual(scrolls, [])
 })
 
 test("a blank-line tap also centers a caret above the visible stack", (t) => {

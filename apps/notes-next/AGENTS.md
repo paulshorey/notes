@@ -130,9 +130,11 @@ between views, so the session, the open-item ring, and pending saves carry acros
   a clock, and an item that qualifies for both has both icons. Opening an item
   without a time block from the timeline's sidebar opens the note editor.
   Every view edits through `ItemEditor`. The `note` view stacks every entry in the
-  open-item ring vertically in one scrollable column. A lone editor fills the column.
-  Stacked editors size to their content. The note editor keeps a writable final line
-  outside the saved text, with toolbar controls floating over its right edge. Each
+  open-item ring vertically in one scrollable column. Editors size to their content,
+  and the last editor fills any remaining height. The Notes shell follows the
+  visible viewport as the keyboard opens and closes at normal zoom. The note
+  editor keeps a writable final line outside the saved text, with toolbar
+  controls floating over its right edge. Each
   editor has its own save indicator and close button. Newly opened or added
   entries appear at the top; clicking or selecting an already-open entry keeps cards in
   place (scrolling to it on sidebar/Recent selection) while updating `activeKey` and

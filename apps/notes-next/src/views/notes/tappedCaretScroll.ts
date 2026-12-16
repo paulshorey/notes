@@ -42,12 +42,18 @@ export function keepTappedCaretVisible(stack: HTMLDivElement) {
     cancel()
     if (event.pointerType !== "touch" || !event.isPrimary || !(event.target instanceof Element))
       return
-    const line = event.target.closest<HTMLElement>(".cm-line")
+    // Tapping the stretched area below the text places the caret on the last line.
+    const target = event.target
+    const contentTap = target.closest<HTMLElement>(".cm-content") === target
+    const lines = contentTap ? target.querySelectorAll<HTMLElement>(":scope > .cm-line") : null
+    const line = lines ? lines[lines.length - 1] : target.closest<HTMLElement>(".cm-line")
     if (!line || !stack.contains(line)) return
+    if (contentTap && event.clientY < line.getBoundingClientRect().bottom) return
     const view = EditorView.findFromDOM(line.closest(".cm-editor") ?? line)
     if (!view?.contentDOM.contains(line)) return
     const doc = view.state.doc
     const tappedLine = doc.lineAt(view.posAtDOM(line))
+    if (contentTap && tappedLine.number !== doc.lines) return
     tap = {
       view,
       document: doc,
