@@ -1,10 +1,8 @@
 "use client"
 
-import { type ItemRecord, type SearchResponse, type UserSummary } from "@lib/db-items"
-import { ITEMS_APP_SEARCH_MAX_RESULTS } from "@lib/db-items/item-search-constants"
+import type { ItemRecord, UserSummary } from "@lib/db-items"
 import type { ItemKindKey } from "@lib/db-items/contracts/item-kinds"
 import { useCallback, useEffect, useMemo } from "react"
-import { readJson } from "@/lib/api"
 import { updateItemsCacheList, updateItemsCacheUser } from "@/lib/itemsCache"
 import { wasItemDeletionConfirmed } from "@/lib/userDeletedItems"
 import { RESULTS_COLUMN_DEFAULT_WIDTH } from "@/lib/resultsColumn"
@@ -89,28 +87,6 @@ export function useWorkspaceData(ctx: WorkspaceStateOutput & ResultsColumnLayout
   )
   useEffect(watchWorkspace, [watchWorkspace])
 
-  const runSearch = useCallback(
-    async (userId: number, query: string, limit: number) => {
-      const workspaceId = activeWorkspaceIdRef.current
-      if (workspaceId === null) return []
-      const response = await fetch("/api/items/search", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          userId,
-          workspaceId,
-          query,
-          limit: Math.min(Math.max(limit, 1), ITEMS_APP_SEARCH_MAX_RESULTS),
-        }),
-      })
-      const data = await readJson<SearchResponse>(response)
-      if (activeWorkspaceIdRef.current !== workspaceId) return data.results
-      setSearchResults(data.results)
-      return data.results
-    },
-    [activeWorkspaceIdRef, setSearchResults],
-  )
-
   const scheduleTaxonomyRefresh = useCallback(
     (userId: number) => {
       if (taxonomyRefreshTimeoutRef.current !== null) {
@@ -175,7 +151,6 @@ export function useWorkspaceData(ctx: WorkspaceStateOutput & ResultsColumnLayout
     applyLoadedUser,
     loadItems,
     loadLists,
-    runSearch,
     scheduleTaxonomyRefresh,
     mergeSavedItem,
     forgetDeletedItem,

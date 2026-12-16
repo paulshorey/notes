@@ -1,4 +1,4 @@
-import { readJson } from "@/lib/api"
+import { fetchWithTimeout, readJson } from "@/lib/api"
 import { type WorkspaceLists as Lists, updateItemsCacheList } from "@/lib/itemsCache"
 import {
   mergeStartupCategories,
@@ -71,10 +71,11 @@ export function createListRefresh(setLoading: (loading: boolean) => void) {
       latest.set(field, request)
       if (field === "items") showColdLoad(before.items.length === 0)
       try {
-        const response = await fetch(`/api/${field}?workspaceId=${workspaceId}`, {
-          cache: "no-store",
-        })
-        const data = await readJson<Pick<Lists, K>>(response)
+        const data = await fetchWithTimeout(
+          `/api/${field}?workspaceId=${workspaceId}`,
+          readJson<Pick<Lists, K>>,
+          { cache: "no-store" },
+        )
         if (!current(field)) return
         const live = getState()[field]
         // Keep server recency order for untouched picker lists. Items must also

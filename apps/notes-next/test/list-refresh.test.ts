@@ -51,8 +51,9 @@ function setup(t: TestContext, initial: Partial<WorkspaceLists> = {}) {
   t.mock.method(
     globalThis,
     "fetch",
-    (url: string) =>
-      new Promise<Response>((resolve) => {
+    (url: string, init?: RequestInit) =>
+      new Promise<Response>((resolve, reject) => {
+        init?.signal?.addEventListener("abort", () => reject(init.signal?.reason), { once: true })
         const field = url.split("?")[0]!.slice("/api/".length) as keyof WorkspaceLists
         replies.push((body, status = 200) =>
           resolve(Response.json({ [field]: body[field] }, { status })),
@@ -169,6 +170,25 @@ test("a current failure clears the loading state and leaves the list alone", asy
   assert.deepEqual(loading, [true, false])
   assert.deepEqual(store.getState().items, [])
 })
+
+test(
+  "a stalled item read times out, clears loading and allows a retry",
+  { timeout: 1000 },
+  async (t) => {
+    const { loader, replies, loading } = setup(t)
+    t.mock.timers.enable({ apis: ["setTimeout"] })
+    const pending = assert.rejects(loader.loadItems(1), { name: "RequestError", status: 408 })
+    t.mock.timers.tick(10_000)
+    await pending
+    assert.deepEqual(loading, [true, false])
+
+    const retry = loader.loadItems(1)
+    replies[1]!({ items: [item(1)] })
+    assert.equal(await retry, true)
+    assert.deepEqual(store.getState().items, [item(1)])
+    assert.deepEqual(loading, [true, false, true, false])
+  },
+)
 
 test("a newer taxonomy-only read supplies its results to a pending editor remap", async (t) => {
   const { loader, refresh, remapped, replies, lists } = setup(t)
