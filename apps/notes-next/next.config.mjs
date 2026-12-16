@@ -1,7 +1,8 @@
 import process from "node:process"
+import { PHASE_DEVELOPMENT_SERVER } from "next/constants.js"
 
-/** @type {import("next").NextConfig} */
-const nextConfig = {
+/** @type {(phase: string) => import("next").NextConfig} */
+const nextConfig = (phase) => ({
   devIndicators: false,
   allowedDevOrigins: [
     "127.0.0.1",
@@ -27,9 +28,17 @@ const nextConfig = {
   },
   turbopack: {
     resolveAlias: {
+      // Watch the editor and its stylesheet directly during development.
+      ...(phase === PHASE_DEVELOPMENT_SERVER
+        ? {
+            "@atomic-editor/editor": "../../lib/atomic-editor/src/index.ts",
+            "@atomic-editor/editor/styles.css":
+              "../../lib/atomic-editor/src/styles/inline-preview.css",
+          }
+        : {}),
       fs: { browser: "./stubs/fs.cjs" },
     },
   },
-}
+})
 
 export default nextConfig

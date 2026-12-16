@@ -36,9 +36,10 @@ Use Zustand for app-wide UI state. Read nested `AGENTS.md`; new guides also need
 
 Edit `lib/atomic-editor` as a normal package; sync only on request through
 `scripts/atomic-editor-sync.sh`, without `--squash`. Preserve its standalone
-`package-lock.json` and `.github/`. Peer React/CodeMirror dependencies resolve from
-`notes-next`; do not duplicate them. The app build builds the editor; for live edits
-use `pnpm --filter @atomic-editor/editor exec tsc -w -p tsconfig.build.json`.
+`package-lock.json` and `.github/`. Keep React and CodeMirror versions aligned so
+the app and editor share one runtime. `pnpm dev` watches editor source and styles.
+App type checks and production builds compile the editor package. `pnpm run verify`
+runs both the editor and app test suites.
 See [the subtree guide](docs/atomic-editor/git-subtree.md).
 
 ## Database, scripts, and releases
