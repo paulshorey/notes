@@ -1,16 +1,10 @@
 "use client"
 
-import {
-  type CategoriesResponse,
-  type ItemRecord,
-  type ItemsResponse,
-  type TagsResponse,
-  type UserSummary,
-} from "@lib/db-items"
+import type { ItemRecord, UserSummary } from "@lib/db-items"
 import type { ItemKindKey } from "@lib/db-items/contracts/item-kinds"
-import { useCallback, useMemo, useRef } from "react"
-import { readJson } from "@/lib/api"
+import { useCallback, useEffect, useMemo } from "react"
 import { updateItemsCacheList, updateItemsCacheUser } from "@/lib/itemsCache"
+import { useWorkspaceStore } from "@/stores/workspaceStore"
 import { wasItemDeletionConfirmed } from "@/lib/userDeletedItems"
 import { RESULTS_COLUMN_DEFAULT_WIDTH } from "@/lib/resultsColumn"
 import {
@@ -23,6 +17,7 @@ import {
   withPasteUrlAsMarkdownPreference,
 } from "@/lib/userPreferences"
 import { TAXONOMY_REFRESH_DEBOUNCE_MS } from "@/workspace/shared"
+import { createListRefresh } from "./listRefresh"
 import type { WorkspaceStateOutput } from "./useWorkspaceState"
 import type { ResultsColumnLayoutOutput } from "./useResultsColumnLayout"
 
@@ -30,16 +25,12 @@ export function useWorkspaceData(ctx: WorkspaceStateOutput & ResultsColumnLayout
   const {
     activeWorkspaceIdRef,
     clampResultsColumnWidth,
-    itemsRef,
     lastSavedPreferencesRef,
-    setCategories,
     setItems,
     setItemsLoading,
     setPreferredResultsColumnWidth,
     setResultsColumnWidth,
     setSearchResults,
-    setStatuses,
-    setTags,
     setUser,
     setUserPreferences,
     taxonomyRefreshTimeoutRef,
@@ -91,96 +82,25 @@ export function useWorkspaceData(ctx: WorkspaceStateOutput & ResultsColumnLayout
     ],
   )
 
-  /**
-   * Send a dirty entry that has left the ring off to the server anyway. Used by
-   * eviction, explicit close, and a lowered cap — the three ways a draft can
-   * stop being visible while still holding unsaved text.
-   */
-
-  // Counts list reads, so only the most recently started one is applied.
-  const latestItemsRequestRef = useRef(0)
-
-  const loadItems = useCallback(
-    async (userId: number, workspaceId = activeWorkspaceIdRef.current) => {
-      if (workspaceId === null) return []
-      // Only show the blocking "Loading…" indicator on the cold path, when we
-      // have nothing to display yet. Background refreshes (post-CRUD and the
-      // stale-while-revalidate startup) should keep showing the existing data.
-      const showLoadingIndicator = itemsRef.current.length === 0
-      if (showLoadingIndicator) setItemsLoading(true)
-      const request = (latestItemsRequestRef.current += 1)
-      try {
-        const response = await fetch(`/api/items?workspaceId=${workspaceId}`, {
-          cache: "no-store",
-        })
-        const data = await readJson<ItemsResponse>(response)
-        if (activeWorkspaceIdRef.current !== workspaceId) return data.items
-        // A list read that started earlier can arrive after a later one. Applying it
-        // would put back what a write in between had already changed.
-        if (request !== latestItemsRequestRef.current) return data.items
-        setItems(data.items)
-        updateItemsCacheList(userId, workspaceId, "items", data.items)
-        return data.items
-      } finally {
-        if (showLoadingIndicator) setItemsLoading(false)
-      }
-    },
-    [activeWorkspaceIdRef, itemsRef, setItems, setItemsLoading],
+  const { loadItems, loadLists, loadTaxonomy, watchWorkspace } = useMemo(
+    () => createListRefresh(setItemsLoading),
+    [setItemsLoading],
   )
-
-  const loadCategories = useCallback(
-    async (userId: number, workspaceId = activeWorkspaceIdRef.current) => {
-      if (workspaceId === null) return []
-      const response = await fetch(`/api/categories?workspaceId=${workspaceId}`, {
-        cache: "no-store",
-      })
-      const data = await readJson<CategoriesResponse>(response)
-      if (activeWorkspaceIdRef.current !== workspaceId) return data.categories
-      setCategories(data.categories)
-      updateItemsCacheList(userId, workspaceId, "categories", data.categories)
-      return data.categories
-    },
-    [activeWorkspaceIdRef, setCategories],
-  )
-
-  const loadTags = useCallback(
-    async (userId: number, workspaceId = activeWorkspaceIdRef.current) => {
-      if (workspaceId === null) return []
-      const response = await fetch(`/api/tags?workspaceId=${workspaceId}`, {
-        cache: "no-store",
-      })
-      const data = await readJson<TagsResponse>(response)
-      if (activeWorkspaceIdRef.current !== workspaceId) return data.tags
-      setTags(data.tags)
-      updateItemsCacheList(userId, workspaceId, "tags", data.tags)
-      return data.tags
-    },
-    [activeWorkspaceIdRef, setTags],
-  )
+  useEffect(watchWorkspace, [watchWorkspace])
 
   const scheduleTaxonomyRefresh = useCallback(
     (userId: number) => {
       if (taxonomyRefreshTimeoutRef.current !== null) {
         window.clearTimeout(taxonomyRefreshTimeoutRef.current)
       }
+      const { activeWorkspaceId: workspaceId } = useWorkspaceStore.getState()
+      if (workspaceId === null) return
       taxonomyRefreshTimeoutRef.current = window.setTimeout(() => {
         taxonomyRefreshTimeoutRef.current = null
-        const workspaceId = activeWorkspaceIdRef.current
-        if (workspaceId !== null)
-          void Promise.all([
-            loadCategories(userId, workspaceId),
-            loadTags(userId, workspaceId),
-            fetch(`/api/statuses?workspaceId=${workspaceId}`, { cache: "no-store" })
-              .then(readJson<import("@lib/db-items").StatusesResponse>)
-              .then((data) => {
-                if (activeWorkspaceIdRef.current !== workspaceId) return
-                setStatuses(data.statuses)
-                updateItemsCacheList(userId, workspaceId, "statuses", data.statuses)
-              }),
-          ]).catch(() => undefined)
+        void loadTaxonomy(userId, workspaceId).catch(() => undefined)
       }, TAXONOMY_REFRESH_DEBOUNCE_MS)
     },
-    [activeWorkspaceIdRef, loadCategories, loadTags, setStatuses, taxonomyRefreshTimeoutRef],
+    [loadTaxonomy, taxonomyRefreshTimeoutRef],
   )
 
   /** Merge a saved record into the lists in place, instead of refetching them. */
@@ -231,8 +151,7 @@ export function useWorkspaceData(ctx: WorkspaceStateOutput & ResultsColumnLayout
     handlePasteUrlAsMarkdownChange,
     applyLoadedUser,
     loadItems,
-    loadCategories,
-    loadTags,
+    loadLists,
     scheduleTaxonomyRefresh,
     mergeSavedItem,
     forgetDeletedItem,
