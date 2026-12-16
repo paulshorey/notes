@@ -4,6 +4,7 @@ import type { ItemRecord, UserSummary } from "@lib/db-items"
 import type { ItemKindKey } from "@lib/db-items/contracts/item-kinds"
 import { useCallback, useEffect, useMemo } from "react"
 import { updateItemsCacheList, updateItemsCacheUser } from "@/lib/itemsCache"
+import { useWorkspaceStore } from "@/stores/workspaceStore"
 import { wasItemDeletionConfirmed } from "@/lib/userDeletedItems"
 import { RESULTS_COLUMN_DEFAULT_WIDTH } from "@/lib/resultsColumn"
 import {
@@ -92,14 +93,14 @@ export function useWorkspaceData(ctx: WorkspaceStateOutput & ResultsColumnLayout
       if (taxonomyRefreshTimeoutRef.current !== null) {
         window.clearTimeout(taxonomyRefreshTimeoutRef.current)
       }
-      const workspaceId = activeWorkspaceIdRef.current
+      const { activeWorkspaceId: workspaceId } = useWorkspaceStore.getState()
       if (workspaceId === null) return
       taxonomyRefreshTimeoutRef.current = window.setTimeout(() => {
         taxonomyRefreshTimeoutRef.current = null
         void loadTaxonomy(userId, workspaceId).catch(() => undefined)
       }, TAXONOMY_REFRESH_DEBOUNCE_MS)
     },
-    [activeWorkspaceIdRef, loadTaxonomy, taxonomyRefreshTimeoutRef],
+    [loadTaxonomy, taxonomyRefreshTimeoutRef],
   )
 
   /** Merge a saved record into the lists in place, instead of refetching them. */

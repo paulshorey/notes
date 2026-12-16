@@ -2,6 +2,7 @@ import assert from "node:assert/strict"
 import test, { type TestContext } from "node:test"
 import type { ItemRecord } from "@lib/db-items"
 import { readItemsCache, writeItemsCache, type WorkspaceLists } from "../src/lib/itemsCache"
+import { markItemDeletionConfirmed, unmarkItemDeletedByUser } from "../src/lib/userDeletedItems"
 import { useWorkspaceStore as store } from "../src/stores/workspaceStore"
 import { createListRefresh } from "../src/workspace/listRefresh"
 
@@ -62,7 +63,7 @@ function setup(t: TestContext, initial: Partial<WorkspaceLists> = {}) {
   )
   const remapped: WorkspaceLists[] = []
   const refresh = () => loader.loadLists(1, 2, (data) => remapped.push(data))
-  return { loader, refresh, remapped, replies, lists, loading }
+  return { loader, refresh, remapped, replies, lists, loading, stop }
 }
 
 test("a delayed refresh keeps saves, additions and deletions in the store, cache and editor remap", async (t) => {
@@ -122,6 +123,47 @@ test("leaving and returning to a workspace invalidates old responses and errors"
   assert.equal(remapped.length, 0)
   assert.deepEqual(store.getState().items, [])
   assert.deepEqual(readItemsCache(1)?.items, [])
+})
+
+test("signing out and back in invalidates pending reads even with the same workspace", async (t) => {
+  const { refresh, remapped, replies, lists } = setup(t)
+  const pending = refresh()
+  store.getState().setUser(null)
+  store.getState().setUser(user)
+  replies.forEach((reply) => reply({ ...lists, items: [item(1)] }))
+  assert.equal(await pending, false)
+  assert.deepEqual(remapped, [])
+  assert.deepEqual(readItemsCache(1)?.items, [])
+})
+
+test("stopping the watcher clears cold loading and discards the old response after restart", async (t) => {
+  const { loader, loading, replies, stop } = setup(t)
+  const old = loader.loadItems(1)
+  stop()
+  assert.deepEqual(loading, [true, false])
+  t.after(loader.watchWorkspace())
+
+  const current = loader.loadItems(1)
+  replies[0]!({ items: [item(1)] })
+  assert.equal(await old, false)
+  assert.deepEqual(loading, [true, false, true])
+  assert.deepEqual(store.getState().items, [])
+
+  replies[1]!({ items: [item(2)] })
+  assert.equal(await current, true)
+  assert.deepEqual(loading, [true, false, true, false])
+  assert.deepEqual(readItemsCache(1)?.items, [item(2)])
+})
+
+test("a confirmed deletion stays absent when a stale response names an item missing from the local list", async (t) => {
+  const { loader, replies } = setup(t)
+  const pending = loader.loadItems(1)
+  markItemDeletionConfirmed(1)
+  t.after(() => unmarkItemDeletedByUser(1))
+  replies[0]!({ items: [item(1), item(2)] })
+  assert.equal(await pending, true)
+  assert.deepEqual(store.getState().items, [item(2)])
+  assert.deepEqual(readItemsCache(1)?.items, [item(2)])
 })
 
 test("late vocabulary counts preserve a tag rename, moved subcategory and new status", async (t) => {
@@ -202,4 +244,63 @@ test("a newer taxonomy-only read supplies its results to a pending editor remap"
   await Promise.all([pending, vocabulary])
   assert.deepEqual(remapped[0]?.items, [item(1)])
   assert.deepEqual(remapped[0]?.tags, tags)
+})
+
+test("a failed full read waits for its siblings, clears loading and skips remapping before retry", async (t) => {
+  const { refresh, remapped, loading, replies, lists } = setup(t)
+  let settled = false
+  const pending = assert.rejects(refresh(), { status: 500 }).then(() => {
+    settled = true
+  })
+  replies[1]!({}, 500)
+  await new Promise((resolve) => setImmediate(resolve))
+  assert.equal(settled, false)
+  assert.deepEqual(loading, [true])
+
+  for (const index of [0, 2, 3]) replies[index]!({ ...lists, items: [item(1)] })
+  await pending
+  assert.deepEqual(loading, [true, false])
+  assert.deepEqual(remapped, [])
+
+  const retry = refresh()
+  replies.slice(4).forEach((reply) => reply({ ...lists, items: [item(1)] }))
+  assert.equal(await retry, true)
+  assert.deepEqual(remapped[0]?.items, [item(1)])
+})
+
+test("a current failed replacement taxonomy read prevents an incomplete editor remap", async (t) => {
+  const { loader, refresh, remapped, replies, lists } = setup(t)
+  const full = assert.rejects(refresh(), { status: 500 })
+  const taxonomy = assert.rejects(loader.loadTaxonomy(1, 2), { status: 500 })
+  replies.forEach((reply, index) => reply(lists, index === 4 ? 500 : 200))
+  await Promise.all([full, taxonomy])
+  assert.deepEqual(remapped, [])
+})
+
+test("a full refresh follows a taxonomy retry when the failed read loses ownership", async (t) => {
+  const { loader, refresh, remapped, replies, lists } = setup(t)
+  const full = refresh()
+  const first = loader.loadTaxonomy(1, 2)
+  replies.slice(0, 4).forEach((reply) => reply({ ...lists, items: [item(1)] }))
+  replies[4]!({}, 500)
+  await new Promise((resolve) => setImmediate(resolve))
+  const retry = loader.loadTaxonomy(1, 2)
+  replies.slice(5).forEach((reply) => reply(lists))
+
+  assert.deepEqual(await Promise.all([full, first, retry]), [true, false, true])
+  assert.deepEqual(remapped[0]?.items, [item(1)])
+})
+
+test("a full refresh discards replacement read errors when the workspace changes during the wait", async (t) => {
+  const { loader, refresh, remapped, replies, lists } = setup(t)
+  const full = refresh()
+  const taxonomy = loader.loadTaxonomy(1, 2)
+  replies.slice(0, 4).forEach((reply) => reply(lists))
+  replies[4]!({}, 500)
+  await new Promise((resolve) => setImmediate(resolve))
+  store.getState().setActiveWorkspaceId(3)
+  replies.slice(5).forEach((reply) => reply(lists))
+
+  assert.deepEqual(await Promise.all([full, taxonomy]), [false, false])
+  assert.deepEqual(remapped, [])
 })

@@ -10,6 +10,7 @@ import {
   getItemSortTime,
 } from "@/lib/itemGroups"
 import { type StatusItemGroup, type TagItemGroup } from "@/components/items/ResultsColumn"
+import { useWorkspaceStore } from "@/stores/workspaceStore"
 import { compareItemGroups } from "@/workspace/shared"
 import type { WorkspaceStateOutput } from "./useWorkspaceState"
 import type { WorkspaceDataOutput } from "./useWorkspaceData"
@@ -21,7 +22,6 @@ export function useItemLists(
   const {
     activeView,
     activeWorkspaceId,
-    activeWorkspaceIdRef,
     categories,
     items,
     loadLists,
@@ -180,14 +180,14 @@ export function useItemLists(
 
   const refreshResults = useCallback(
     async (userId: number) => {
-      const workspaceId = activeWorkspaceIdRef.current
+      const { activeWorkspaceId: workspaceId } = useWorkspaceStore.getState()
       if (workspaceId === null) return
       const current = await loadLists(userId, workspaceId, (lists) => {
         remapEntriesAfterCategoryChange(lists.items, lists.categories, lists.statuses, lists.tags)
       })
-      if (current && activeWorkspaceIdRef.current === workspaceId) refreshSearch()
+      if (current) refreshSearch()
     },
-    [activeWorkspaceIdRef, loadLists, remapEntriesAfterCategoryChange, refreshSearch],
+    [loadLists, remapEntriesAfterCategoryChange, refreshSearch],
   )
 
   return {

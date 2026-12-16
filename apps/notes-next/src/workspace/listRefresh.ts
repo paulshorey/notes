@@ -23,7 +23,8 @@ const merge: {
 /** List reads can overlap each other and saves. Only the latest read of each
  * list may commit, and it must reconcile writes completed while it was out. */
 export function createListRefresh(setLoading: (loading: boolean) => void) {
-  type Read = { done?: Promise<void[]> }
+  type Failure = { field: Field; error: unknown }
+  type Read = { done?: Promise<Failure[]> }
   const latest = new Map<Field | "all", Read>()
   const { getState, subscribe, setState } = useWorkspaceStore
   let disposed = false
@@ -46,6 +47,7 @@ export function createListRefresh(setLoading: (loading: boolean) => void) {
       disposed = true
       stop()
       latest.clear()
+      showColdLoad(false)
     }
   }
 
@@ -67,7 +69,7 @@ export function createListRefresh(setLoading: (loading: boolean) => void) {
     const request: Read = {}
     if (onReady) latest.set("all", request)
     const current = (field: Field | "all") => latest.get(field) === request
-    const load = async <K extends Field>(field: K) => {
+    const load = async <K extends Field>(field: K): Promise<Failure | undefined> => {
       latest.set(field, request)
       if (field === "items") showColdLoad(before.items.length === 0)
       try {
@@ -87,21 +89,33 @@ export function createListRefresh(setLoading: (loading: boolean) => void) {
         setState({ [field]: value })
         updateItemsCacheList(userId, workspaceId, field, value)
       } catch (error) {
-        if (current(field)) throw error
+        return { field, error }
       } finally {
         if (field === "items" && current(field)) showColdLoad(false)
       }
     }
-    request.done = Promise.all(fields.map(load))
-    await request.done
-    if (!onReady) return fields.every(current)
+    request.done = Promise.all(fields.map(load)).then((outcomes) =>
+      outcomes.filter((outcome) => outcome !== undefined),
+    )
+    if (!onReady) {
+      const failures = await request.done
+      const failure = failures.find(({ field }) => current(field))
+      if (failure) throw failure.error
+      return fields.every(current)
+    }
 
     // Only the newest full refresh remaps editors. If another read took over
     // just the items or vocabulary, wait for it and use the live lists together.
+    // A failure matters only if its read still owns that field.
     while (current("all")) {
       const reads = fields.map((field) => latest.get(field))
-      await Promise.all(reads.map((read) => read?.done))
+      const failures = await Promise.all(reads.map((read) => read?.done))
+      if (!current("all")) return false
       if (fields.every((field, index) => latest.get(field) === reads[index])) {
+        for (const [index, field] of fields.entries()) {
+          const failure = failures[index]?.find((failed) => field === failed.field)
+          if (failure) throw failure.error
+        }
         onReady(getState())
         return true
       }
