@@ -22,21 +22,32 @@ const AUTO_HEIGHT_THEME = Prec.high(
 
 // The toolbar can share the last blank line only while all the text fits.
 // Include any space already reserved for it when deciding whether it still fits.
-const noteOverflow = ViewPlugin.define((view) => {
-  const measure = () =>
-    view.requestMeasure({
-      read: ({ scrollDOM }) =>
-        scrollDOM.scrollHeight >
-        scrollDOM.clientHeight + parseFloat(getComputedStyle(scrollDOM).marginBottom),
-      write: (overflow) => view.dom.toggleAttribute("data-note-overflow", overflow),
-    })
-  measure()
-  return {
-    update(update) {
-      if (update.geometryChanged) measure()
+const noteOverflow = ViewPlugin.define(
+  (view) => {
+    const measure = () =>
+      view.requestMeasure({
+        read: ({ scrollDOM }) =>
+          scrollDOM.scrollHeight >
+          scrollDOM.clientHeight + parseFloat(getComputedStyle(scrollDOM).marginBottom),
+        write: (overflow) => view.dom.toggleAttribute("data-note-overflow", overflow),
+      })
+    measure()
+    return {
+      update(update) {
+        if (update.geometryChanged) measure()
+      },
+    }
+  },
+  {
+    eventObservers: {
+      scroll(event, view) {
+        // A scroll can arrive before CodeMirror's intersection observer catches
+        // up with a moved card. Refresh the rendered lines on internal scroll.
+        if (event.target === view.scrollDOM) view.requestMeasure()
+      },
     },
-  }
-})
+  },
+)
 
 export type AtomicEditorHandle = AtomicCodeMirrorEditorHandle
 

@@ -15,7 +15,7 @@ function setup(t: TestContext, doc = "first\n\nlast") {
   const card = { scrollIntoView: (options: ScrollIntoViewOptions) => reveals.push(options) }
   const editor = { closest: (selector: string) => (selector === "[data-entry-key]" ? card : null) }
   class TestLine {
-    closest(selector: string) {
+    closest(selector: string): TestLine | typeof editor | null {
       if (selector === ".cm-line") return this
       if (selector === ".cm-editor") return editor
       return null
