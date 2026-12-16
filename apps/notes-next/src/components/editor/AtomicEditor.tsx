@@ -104,34 +104,8 @@ export const AtomicEditor = React.forwardRef<AtomicEditorHandle, AtomicEditorPro
     React.useImperativeHandle(ref, () => editorHandleRef.current as AtomicEditorHandle, [])
 
     React.useEffect(() => {
-      if (!autofocus) {
-        return
-      }
-
-      let frameId = 0
-      let timeoutId: number | undefined
-      let attempts = 0
-
-      const focusEditor = () => {
-        if (editorHandleRef.current) {
-          editorHandleRef.current.focus()
-          return
-        }
-
-        attempts += 1
-        if (attempts < 10) {
-          timeoutId = window.setTimeout(focusEditor, 50)
-        }
-      }
-
-      frameId = window.requestAnimationFrame(focusEditor)
-
-      return () => {
-        window.cancelAnimationFrame(frameId)
-        if (timeoutId !== undefined) {
-          window.clearTimeout(timeoutId)
-        }
-      }
+      // The child mounts its CodeMirror view before this effect runs.
+      if (autofocus) editorHandleRef.current?.focus()
     }, [autofocus, focusNonce, resolvedDocumentId])
 
     const handleLinkClick = React.useCallback(
@@ -157,7 +131,7 @@ export const AtomicEditor = React.forwardRef<AtomicEditorHandle, AtomicEditorPro
       <div className={`${styles.editor} ${autoHeight ? styles.autoHeight : ""} ${className ?? ""}`}>
         <AtomicCodeMirrorEditor
           documentId={resolvedDocumentId}
-          nativeInput={autoHeight}
+          nativeInput
           markdownSource={autoHeight ? noteDocument(value) : value}
           onMarkdownChange={handleMarkdownChange}
           onLinkClick={handleLinkClick}

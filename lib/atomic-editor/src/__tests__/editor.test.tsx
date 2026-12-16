@@ -1,5 +1,5 @@
 import { describe, expect, it, afterEach, vi } from 'vitest';
-import { act, createRef } from 'react';
+import { act, createRef, useImperativeHandle, useRef } from 'react';
 import { createRoot } from 'react-dom/client';
 import { EditorView } from '@codemirror/view';
 import {
@@ -41,6 +41,56 @@ describe('AtomicCodeMirrorEditor', () => {
 
     expect(handleRef.current).not.toBeNull();
     expect(handleRef.current?.getMarkdown()).toBe('# Hello\n\nWorld.');
+  });
+
+  it('exposes the handle to a forwarding wrapper in the same commit', () => {
+    const outer = createRef<AtomicCodeMirrorEditorHandle>();
+    function Wrapper() {
+      const inner = useRef<AtomicCodeMirrorEditorHandle | null>(null);
+      useImperativeHandle(outer, () => inner.current!, []);
+      return (
+        <AtomicCodeMirrorEditor
+          editorHandleRef={inner}
+          markdownSource="ready"
+        />
+      );
+    }
+    const { root } = mount(<Wrapper />);
+    expect(outer.current?.getMarkdown()).toBe('ready');
+    act(() => root.unmount());
+    expect(outer.current).toBeNull();
+  });
+
+  it('requests one CodeMirror scroll for a match and clears it for a semantic-only result', async () => {
+    const scroll = vi.spyOn(EditorView, 'scrollIntoView');
+    const handle = createRef<AtomicCodeMirrorEditorHandle>();
+    const { host, root } = mount(
+      <AtomicCodeMirrorEditor
+        editorHandleRef={handle}
+        markdownSource={'first\nsecond'}
+      />,
+    );
+    const line = host.querySelectorAll<HTMLElement>('.cm-line')[1];
+    const manualScroll = vi.spyOn(line, 'scrollIntoView');
+    try {
+      act(() => handle.current?.revealText('second'));
+      expect(scroll).toHaveBeenCalledExactlyOnceWith(6, {
+        y: 'start',
+        yMargin: 72,
+      });
+      expect(host.querySelector('.cm-initialRevealMatch')?.textContent).toBe(
+        'second',
+      );
+      await new Promise(requestAnimationFrame);
+      expect(manualScroll).not.toHaveBeenCalled();
+      act(() => handle.current?.revealText('unrelated'));
+      expect(host.querySelector('.cm-initialRevealMatch')).toBeNull();
+      expect(scroll).toHaveBeenCalledTimes(1);
+    } finally {
+      manualScroll.mockRestore();
+      scroll.mockRestore();
+      act(() => root.unmount());
+    }
   });
 
   it('renders `.cm-content` with the raw markdown visible in the DOM', () => {
