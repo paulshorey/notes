@@ -156,6 +156,33 @@ test("paste inserts only the URL at an empty destination or over existing destin
   }
 })
 
+test("an incomplete destination takes the URL literally up to its closing delimiter", () => {
+  assert.equal(paste("[a](old/", [8, 8]).doc.toString(), `[a](old/${url}`)
+  assert.equal(paste("![a](old part)", [9, 13]).doc.toString(), `![a](old ${url})`)
+  assert.equal(paste("[a](old part) prose", [14, 19]).doc.toString(), `[a](old part) [prose](${url})`)
+  assert.equal(paste("]()", [2, 2]).doc.toString(), `](${url})`)
+  assert.equal(paste("literal ](some word)", [15, 19]).doc.toString(), `literal ](some [word](${url}))`)
+})
+
+test("replacing a complete destination encloses only URLs that need delimiters", () => {
+  for (const [input, target] of [
+    ["https://example.com/Foo_(bar)", "https://example.com/Foo_(bar)"],
+    ["https://example.com/(", "<https://example.com/(>"],
+    ["https://example.com/)", "<https://example.com/)>"],
+  ]) {
+    for (const [doc, from, to, expected] of [
+      ["[a]()", 4, 4, `[a](${target})`],
+      ['[a](old "title")', 4, 7, `[a](${target} "title")`],
+      ["[a](<old>)", 5, 8, `[a](<${input}>)`],
+    ] as const) {
+      const { handlers, view } = pasteFixture(doc, [from, to])
+      const clipboardData = { getData: (type: string) => (type === "text/plain" ? input : "") }
+      assert.equal(handlers.paste({ clipboardData }, view), true)
+      assert.equal(view.state.doc.toString(), expected)
+    }
+  }
+})
+
 test("each selection gets its own label or destination in the same paste", () => {
   const state = paste("One [two]() three ", [0, 3], [10, 10], [12, 17], [18, 18])
   assert.equal(state.doc.toString(), `[One](${url}) [two](${url}) [three](${url}) ${link}`)
@@ -176,6 +203,15 @@ test("Shift replaces the selection with plain text before any other paste handle
     assert.equal(handlers.paste({ clipboardData }, view), true)
     assert.equal(view.state.doc.toString(), url)
   }
+})
+
+test("Shift leaves the selection alone when the clipboard has no plain text", () => {
+  const { handlers, view } = pasteFixture("selected", [0, 8])
+  handlers.keydown({ shiftKey: true })
+  const clipboardData = { getData: (type: string) => (type === "text/uri-list" ? url : "") }
+  assert.equal(handlers.paste({ clipboardData }, view), true)
+  assert.equal(view.state.doc.toString(), "selected")
+  assert.equal(view.state.selection.main.to, 8)
 })
 
 test("release, focus loss and an unshifted keydown restore normal paste", () => {

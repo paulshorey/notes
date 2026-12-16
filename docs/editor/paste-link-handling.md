@@ -23,6 +23,8 @@ For example, pasting `https://www.example.com/docs/?ref=abc` gives these results
 
 Notes escapes brackets and backslashes in new labels. When building a link it
 encloses targets containing parentheses or whitespace in angle brackets.
+When filling or replacing an existing destination, it encloses only targets
+with whitespace or unbalanced parentheses.
 A paste with several cursors evaluates each range separately. Updating a
 destination from a selected label requires a single selection so the edit
 cannot overlap another range.

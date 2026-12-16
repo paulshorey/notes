@@ -77,6 +77,19 @@ export function buildMarkdownLink(text: string, url: string): string {
   return `[${escapeLinkText(text)}](${formatLinkHref(url)})`
 }
 
+function destinationParenthesisBalance(text: string): number {
+  let depth = 0
+  for (const [mark] of text.matchAll(/\\.|[()]/g)) {
+    if (mark === "(") depth++
+    if (mark === ")" && --depth < 0) return -1
+  }
+  return depth
+}
+
+function formatDestinationHref(url: string): string {
+  return /\s/.test(url) || destinationParenthesisBalance(url) !== 0 ? `<${url}>` : url
+}
+
 export function extractSingleAnchor(
   html: string,
   parse: HtmlAnchorParser = parseHtmlAnchorsWithDomParser,
@@ -107,16 +120,17 @@ function linkChange(state: EditorState, range: SelectionRange, link: ParsedHtmlA
   const { from, to } = range
   const { href } = link
   const literal = { from, to, insert: href }
+  const tree = syntaxTree(state)
 
   // Resolve against the outer Markdown tree even in a fenced language.
-  for (let node: SyntaxNode | null = syntaxTree(state).resolve(from, 1); node; node = node.parent) {
+  for (let node: SyntaxNode | null = tree.resolve(from, 1); node; node = node.parent) {
     if (node.to < to) continue
     if (node.name === "InlineCode" || node.name === "FencedCode" || node.name === "CodeBlock") {
       return literal
     }
     if (node.name === "Link" || node.name === "Image") {
-      const [open, close, destination] = node.getChildren("LinkMark")
-      if (!open || !close || !destination) continue
+      const [open, close, destination, end] = node.getChildren("LinkMark")
+      if (!open || !close || !destination || !end) continue
 
       const wholeLink = from === node.from && to === node.to
       const label = from === open.to && to === close.from && !range.empty
@@ -126,10 +140,16 @@ function linkChange(state: EditorState, range: SelectionRange, link: ParsedHtmlA
         return {
           from: url?.from ?? destination.to,
           to: url?.to ?? destination.to,
-          insert: formatLinkHref(href),
+          insert: formatDestinationHref(href),
         }
       }
-      if (from > node.from && to < node.to) return literal
+      if (from > node.from && to < node.to) {
+        const url = node.getChild("URL")
+        const replacesDestination = url
+          ? from === url.from && to === url.to
+          : from >= destination.to && to <= end.from
+        return replacesDestination ? { from, to, insert: formatDestinationHref(href) } : literal
+      }
     }
     if (node.name === "Autolink" && from > node.from && to < node.to) return literal
     if (node.name === "LinkReference" && from > node.from) {
@@ -137,8 +157,23 @@ function linkChange(state: EditorState, range: SelectionRange, link: ParsedHtmlA
     }
   }
 
-  // An incomplete destination or placeholder containing spaces may not parse as a link.
-  if (state.sliceDoc(Math.max(0, from - 2), from) === "](") return literal
+  // With an unfinished destination the parser can recognize just the label.
+  const line = state.doc.lineAt(from)
+  const opening = state.sliceDoc(line.from, from).lastIndexOf("](")
+  if (opening !== -1 && to <= line.to) {
+    const destinationStart = line.from + opening + 2
+    if (from === destinationStart) return literal
+    const close = tree.resolve(destinationStart - 1, -1)
+    const label = close.parent
+    if (
+      close.name === "LinkMark" &&
+      label?.to === close.to &&
+      (label.name === "Link" || label.name === "Image") &&
+      destinationParenthesisBalance(state.sliceDoc(destinationStart, to)) >= 0
+    ) {
+      return literal
+    }
+  }
 
   const text = state.sliceDoc(from, to) || link.text || formatUrlDisplayText(href)
   return { from, to, insert: buildMarkdownLink(text, href) }
@@ -170,7 +205,7 @@ export function createPasteHandlers(
       // Returning false here would let lang-markdown turn a URL into a link.
       if (shift) {
         const text = data.getData("text/plain")
-        if (!text) return false
+        if (!text) return true
         view.dispatch({
           ...state.replaceSelection(text),
           scrollIntoView: true,
