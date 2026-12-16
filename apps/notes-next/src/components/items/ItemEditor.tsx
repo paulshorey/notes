@@ -64,7 +64,7 @@ export function ItemEditor({
   const targetKey = targetEntry?.key ?? null
   const targetUid = targetEntry?.uid
   const activation = targetEntry?.lastActivatedAt
-  const revealText = targetEntry?.revealText ?? null
+  const revealText = targetKey === activeEntry?.key ? (targetEntry?.revealText ?? null) : null
   const acknowledgeReveal = useCallback(() => {
     if (targetKey === null || revealText === null) return
     const state = useItemsAppStore.getState()

@@ -54,6 +54,8 @@ export function TasksView() {
     editorUid !== null && activeEntry?.uid === editorUid && activeEntry.view === "task"
   const editorAction = activeEntry?.itemId == null ? "Add" : "Edit"
   const editorType = activeEntry?.form.selectedStatusId == null ? "item" : "task"
+  // An explicit editor focus request takes priority over the modal's default focus.
+  const initialFocus = activeEntry?.autofocus ? -1 : undefined
 
   // Overdue is relative to now, so the clock moves while the view stays open.
   const [now, setNow] = useState(() => Date.now())
@@ -68,7 +70,11 @@ export function TasksView() {
   const openTask = (task: ItemRecord) => handleOpenItemFromResults(task)
   const closeEditor = () => {
     setEditorUid(null)
-    if (editorOpen && activeEntry.itemId === null && !hasText(activeEntry.form.description)) {
+    if (!editorOpen) return
+    if (activeEntry.revealText) {
+      useItemsAppStore.getState().patchEntry(activeEntry.key, { revealText: null })
+    }
+    if (activeEntry.itemId === null && !hasText(activeEntry.form.description)) {
       handleCloseOpenItem(activeEntry.key)
     }
   }
@@ -100,6 +106,7 @@ export function TasksView() {
       <Modal
         open={editorOpen}
         onClose={closeEditor}
+        initialFocus={initialFocus}
         disableOutsideClick={workspaceMoveOpen}
         disableEscapeKeyDown={workspaceMoveOpen}
         aria-label={`${editorAction} ${editorType}`}
