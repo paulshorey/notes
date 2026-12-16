@@ -106,7 +106,7 @@ export function useSessionLifecycle(
     ) => {
       const initialItems = useWorkspaceStore.getState().items
       const initialRing = useItemsAppStore.getState()
-      const bootstrapResponse = await fetchWithTimeout(
+      const bootstrapData = await fetchWithTimeout(
         workspaceId !== undefined
           ? `/api/bootstrap?workspaceId=${workspaceId}`
           : selection?.hasItemTarget
@@ -114,11 +114,9 @@ export function useSessionLifecycle(
               ? `/api/bootstrap?id=${selection.itemId}`
               : `/api/bootstrap?item=${selection.itemUid ?? ""}`
             : "/api/bootstrap",
-        {
-          cache: "no-store",
-        },
+        readJson<BootstrapResponse>,
+        { cache: "no-store" },
       )
-      const bootstrapData = await readJson<BootstrapResponse>(bootstrapResponse)
       if (
         !active ||
         (workspaceId !== undefined &&
@@ -533,10 +531,10 @@ export function useSessionLifecycle(
         if (returnedError || redirectError || !result?.ok) {
           let message = "Notes could not create a visitor session."
           try {
-            const healthResponse = await fetchWithTimeout("/api/health", {
+            const status = await fetchWithTimeout("/api/health", (response) => response.status, {
               cache: "no-store",
             })
-            if (healthResponse.status === 503) {
+            if (status === 503) {
               message = "The Notes database is unavailable. Check the local connection and retry."
             }
           } catch {

@@ -57,6 +57,7 @@ export function useAccountActions(
     preferenceSaveRequestIdRef,
     preferenceSavesInFlightRef,
     refreshResults,
+    refreshSearch,
     rehydrateOpenItems,
     resetItemsAppStore,
     setActiveWorkspaceId,
@@ -352,9 +353,16 @@ export function useAccountActions(
     store.setBackupOperation("download")
     try {
       await prepareDataTransfer()
-      const response = await fetchWithTimeout("/api/backup", { cache: "no-store" }, 120_000)
-      if (!response.ok) await readJson(response)
-      const url = URL.createObjectURL(await response.blob())
+      const backup = await fetchWithTimeout(
+        "/api/backup",
+        async (response) => {
+          if (!response.ok) await readJson(response)
+          return response.blob()
+        },
+        { cache: "no-store" },
+        120_000,
+      )
+      const url = URL.createObjectURL(backup)
       const link = document.createElement("a")
       link.href = url
       link.download = `jot-new-backup-${new Date().toISOString().slice(0, 10)}.json`
@@ -378,20 +386,19 @@ export function useAccountActions(
     store.setBackupOperation("restore")
     try {
       await prepareDataTransfer()
-      const result = await readJson<RestoreBackupResponse>(
-        await fetchWithTimeout(
-          "/api/backup",
-          { method: "POST", headers: { "Content-Type": "application/json" }, body: file },
-          120_000,
-        ),
+      const result = await fetchWithTimeout(
+        "/api/backup",
+        readJson<RestoreBackupResponse>,
+        { method: "POST", headers: { "Content-Type": "application/json" }, body: file },
+        120_000,
       )
       // Merge is additive, so keep the current workspace and every open editor
       // entry. Refresh server data and cache without tearing down draft storage.
       try {
-        const data = await readJson<BootstrapResponse>(
-          await fetch(`/api/bootstrap?workspaceId=${activeWorkspaceIdRef.current}`, {
-            cache: "no-store",
-          }),
+        const data = await fetchWithTimeout(
+          `/api/bootstrap?workspaceId=${activeWorkspaceIdRef.current}`,
+          readJson<BootstrapResponse>,
+          { cache: "no-store" },
         )
         if (data.user.id !== user.id) throw new Error("The active account changed.")
         applyLoadedUser(data.user)
@@ -400,7 +407,7 @@ export function useAccountActions(
         setCategories(data.categories)
         setStatuses(data.statuses)
         setTags(data.tags)
-        setSearchResults([])
+        refreshSearch()
         writeItemsCache({
           userId: user.id,
           user: data.user,
@@ -442,11 +449,11 @@ export function useAccountActions(
     if (!user) return
     setItemsLoading(true)
     try {
-      const response = await fetch(
+      const data = await fetchWithTimeout(
         workspaceId === null ? "/api/bootstrap" : `/api/bootstrap?workspaceId=${workspaceId}`,
+        readJson<BootstrapResponse>,
         { cache: "no-store" },
       )
-      const data = await readJson<BootstrapResponse>(response)
       setWorkspaces(data.workspaces)
       setActiveWorkspaceId(data.activeWorkspaceId)
       setItems(data.items)

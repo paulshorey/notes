@@ -1,9 +1,9 @@
 "use client"
 
-import { type ItemRecord, type SearchResponse } from "@lib/db-items"
-import { ITEMS_APP_SEARCH_MAX_RESULTS } from "@lib/db-items/item-search-constants"
-import { useCallback, useEffect, useMemo } from "react"
-import { getErrorMessage, readJson } from "@/lib/api"
+import type { ItemRecord } from "@lib/db-items"
+import { useCallback, useLayoutEffect, useMemo, useReducer, useRef } from "react"
+import { readJson } from "@/lib/api"
+import { requestItemSearch, searchResultsWithCurrentItems } from "@/lib/itemSearch"
 import { updateItemsCacheList } from "@/lib/itemsCache"
 import {
   type DisplayItemItem,
@@ -31,7 +31,6 @@ export function useItemLists(
     loadTags,
     notesViewHiddenKinds,
     remapEntriesAfterCategoryChange,
-    runSearch,
     searchMode,
     searchResults,
     selectedTagId,
@@ -45,63 +44,52 @@ export function useItemLists(
     user,
   } = ctx
 
-  useEffect(() => {
-    if (!user) {
-      setSearchResults([])
-      setSearchErrorMessage(null)
-      setSearchLoading(false)
-      return
-    }
+  // A refresh can finish after the query changed. Only invalidate the search here.
+  // The effect always reads the current query, user and workspace.
+  const [searchVersion, refreshSearch] = useReducer((version: number) => version + 1, 0)
+  const userId = user?.id
+  const searchScope = useMemo(
+    () =>
+      userId !== undefined && activeWorkspaceId !== null && trimmedSearchQuery
+        ? { userId, workspaceId: activeWorkspaceId, query: trimmedSearchQuery }
+        : null,
+    [activeWorkspaceId, trimmedSearchQuery, userId],
+  )
+  const previousScope = useRef<typeof searchScope>(null)
+  useLayoutEffect(() => {
+    const scopeChanged = previousScope.current !== searchScope
+    previousScope.current = searchScope
+    if (!searchScope && !scopeChanged) return
 
-    if (!trimmedSearchQuery) {
+    setSearchErrorMessage(null)
+    if (scopeChanged || !searchScope) {
       setSearchResults([])
-      setSearchErrorMessage(null)
-      setSearchLoading(false)
-      return
+      setSearchLoading(searchScope !== null)
     }
+    if (!searchScope) return
 
     const controller = new AbortController()
-    const timeoutId = window.setTimeout(() => {
-      setSearchLoading(true)
-      setSearchErrorMessage(null)
-
-      void fetch("/api/items/search", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          userId: user.id,
-          workspaceId: activeWorkspaceId,
-          query: trimmedSearchQuery,
-          limit: ITEMS_APP_SEARCH_MAX_RESULTS,
-        }),
-        signal: controller.signal,
-      })
-        .then((response) => readJson<SearchResponse>(response))
-        .then((data) => {
-          setSearchResults(data.results)
+    const timeoutId = window.setTimeout(
+      () => {
+        void requestItemSearch(searchScope, controller.signal, (results, error) => {
+          if (error === null) setSearchResults(results)
+          setSearchErrorMessage(error)
+          setSearchLoading(false)
         })
-        .catch((error: unknown) => {
-          if (controller.signal.aborted) return
-          setSearchResults([])
-          setSearchErrorMessage(getErrorMessage(error))
-        })
-        .finally(() => {
-          if (!controller.signal.aborted) setSearchLoading(false)
-        })
-    }, 250)
-
+      },
+      scopeChanged ? 250 : 0,
+    )
     return () => {
-      controller.abort()
       window.clearTimeout(timeoutId)
+      controller.abort()
     }
   }, [
-    activeWorkspaceId,
     items.length,
+    searchScope,
+    searchVersion,
     setSearchErrorMessage,
     setSearchLoading,
     setSearchResults,
-    trimmedSearchQuery,
-    user,
   ])
 
   const matchesSelectedTag = useCallback(
@@ -120,14 +108,15 @@ export function useItemLists(
       return []
     }
 
-    return [...searchResults]
+    // A search can return the revision that preceded a save in this workspace.
+    return searchResultsWithCurrentItems(searchResults, items)
       .filter((result) => matchesSelectedTag(result.item))
       .sort((left, right) => right.similarity - left.similarity)
       .map((result) => ({
         item: result.item,
         relevance: result.similarity,
       }))
-  }, [matchesSelectedTag, searchMode, searchResults])
+  }, [items, matchesSelectedTag, searchMode, searchResults])
 
   // Only the main view filters by kind. Navigation always spans the workspace.
   const viewItems = useMemo(() => items.filter(selectsItem), [items, selectsItem])
@@ -216,9 +205,7 @@ export function useItemLists(
         statusData.statuses,
         latestTags,
       )
-      if (trimmedSearchQuery) {
-        await runSearch(userId, trimmedSearchQuery, ITEMS_APP_SEARCH_MAX_RESULTS)
-      }
+      refreshSearch()
       return { latestItems, latestCategories, latestTags }
     },
     [
@@ -228,16 +215,9 @@ export function useItemLists(
       loadTags,
       setStatuses,
       remapEntriesAfterCategoryChange,
-      trimmedSearchQuery,
-      runSearch,
+      refreshSearch,
     ],
   )
-
-  /**
-   * Persist one entry. Saves for different entries run concurrently; saves for
-   * the same entry stay serialized, so a note can never race itself into two
-   * rows.
-   */
 
   return {
     viewItems,
@@ -251,6 +231,7 @@ export function useItemLists(
     noStatusItems,
     selectedTag,
     refreshResults,
+    refreshSearch,
   }
 }
 
