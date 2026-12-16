@@ -120,7 +120,11 @@ test('paste inserts only the URL at an empty destination or over existing destin
 });
 
 test('an incomplete destination takes the URL literally up to its closing delimiter', () => {
-  assert.equal(paste('[a](old/', [8, 8]).doc.toString(), `[a](old/${url}`);
+  for (const doc of ['[a](old/', '[](old/', '[a [b] c](old/']) {
+    expect(paste(doc, [doc.length, doc.length]).doc.toString()).toBe(
+      doc + url,
+    );
+  }
   assert.equal(
     paste('![a](old part)', [9, 13]).doc.toString(),
     `![a](old ${url})`,
@@ -191,6 +195,10 @@ test('pasting anywhere inside a link overwrites only the selected range, includi
   assert.equal(
     paste('[a [b] c]()', [10, 10]).doc.toString(),
     `[a [b] c](${url})`,
+  );
+  assert.equal(
+    paste('[![alt](img.png)](old)', [1, 16]).doc.toString(),
+    `[${url}](old)`,
   );
 });
 
@@ -321,6 +329,12 @@ test('file type defaults cover Markdown, plain text and unknown documents', () =
 test('selecting a line keeps its trailing newline outside the generated link', () => {
   expect(paste('word\n', [0, 5]).doc.toString()).toBe(`[word](${url})\n`);
   expect(paste('[old](url)\n', [0, 11]).doc.toString()).toBe(link + '\n');
+});
+
+test('selecting only whitespace uses a generated label', () => {
+  expect(paste(' ', [0, 1]).doc.toString()).toBe(link);
+  expect(paste('\n', [0, 1]).doc.toString()).toBe(link + '\n');
+  expect(paste('\n\n', [0, 2]).doc.toString()).toBe(link + '\n');
 });
 test('read-only documents never accept link or Shift paste', () => {
   const { content, send } = editor('keep', { readOnly: true });

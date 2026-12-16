@@ -85,12 +85,26 @@ function destinationClosed(text: string) {
   return false;
 }
 
+function endsInBracketedLabel(text: string) {
+  let depth = 0;
+  for (const token of text.matchAll(/\\.|[[\]]/g)) {
+    const [mark] = token;
+    if (mark === '[') depth++;
+    if (mark === ']' && depth > 0) {
+      if (token.index === text.length - 1) return true;
+      depth--;
+    }
+  }
+  return false;
+}
+
 function pasteMode(
   state: EditorState,
   range: Pick<SelectionRange, 'from' | 'to' | 'empty'>,
 ): 'literal' | 'generate' | 'selection' {
   const { from, to } = range;
   const tree = syntaxTree(state);
+  let wholeLink = false;
   // Resolve the outer Markdown tree even when a fenced language is loaded.
   for (
     let node: SyntaxNode | null = tree.resolve(from, 1);
@@ -117,13 +131,18 @@ function pasteMode(
           node.getChildren('LinkMark').length < 4
         )
           break;
-        if (from === node.from && to === node.to) return 'generate';
+        if (from === node.from && to === node.to) {
+          wholeLink = true;
+          break;
+        }
         if (inside || !range.empty) return 'literal';
         break;
       case 'LinkReference':
         if (from > node.from) return 'literal';
     }
   }
+  if (wholeLink) return 'generate';
+
   if (range.empty) {
     for (
       let node: SyntaxNode | null = tree.resolve(from, -1);
@@ -147,11 +166,13 @@ function pasteMode(
     const start = line.from + opening + 2;
     if (from === start) return 'literal';
     const close = tree.resolve(start - 1, -1);
-    if (
+    const parsedLabel =
       close.name === 'LinkMark' &&
       close.parent?.to === close.to &&
-      (close.parent.name === 'Link' || close.parent.name === 'Image') &&
-      !destinationClosed(state.sliceDoc(start, to))
+      (close.parent.name === 'Link' || close.parent.name === 'Image');
+    if (
+      !destinationClosed(state.sliceDoc(start, to)) &&
+      (parsedLabel || endsInBracketedLabel(state.sliceDoc(line.from, start - 1)))
     )
       return 'literal';
   }
@@ -191,14 +212,14 @@ export function linkPaste(isEnabled: () => boolean) {
         const link = clipboardLink(plain, data.getData('text/html'));
         if (!link) return false;
         const changes = state.changeByRange((range) => {
-          const { from, empty } = range;
+          const { from } = range;
           // Select All can include the line break after the selected text.
           // Leave that break outside the generated label.
           const endsLine =
-            range.to > from + 1 &&
+            range.to > from &&
             state.sliceDoc(range.to - 1, range.to) === '\n';
           const to = endsLine ? range.to - 1 : range.to;
-          const mode = pasteMode(state, { from, to, empty });
+          const mode = pasteMode(state, { from, to, empty: from === to });
           if (mode === 'literal') {
             if (!plain) return { range };
             const insert = state.toText(plain);
@@ -207,10 +228,11 @@ export function linkPaste(isEnabled: () => boolean) {
               range: EditorSelection.cursor(from + insert.length),
             };
           }
-          const label =
-            mode === 'selection'
-              ? state.sliceDoc(from, to)
-              : link.label || displayText(link.href);
+          const selectedText =
+            mode === 'selection' ? state.sliceDoc(from, to) : '';
+          const label = selectedText.trim()
+            ? selectedText
+            : link.label || displayText(link.href);
           const insert = state.toText(markdownLink(label, link.href));
           return {
             changes: { from, to, insert },
