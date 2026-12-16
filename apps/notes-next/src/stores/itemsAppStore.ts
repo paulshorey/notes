@@ -1,7 +1,7 @@
 import type { RefObject } from "react"
 import { create } from "zustand"
 import type { ItemRecord } from "@lib/db-items"
-import type { ItemGroupTarget } from "@lib/db-items/contracts/item-group-actions"
+import type { ItemGroupTarget, MoveToWorkspaceAction } from "@lib/db-items/contracts/item-group-actions"
 import type { ItemKindKey } from "@lib/db-items/contracts/item-kinds"
 import type { TextCaptureFormState, ItemSaveStatus } from "@/types/items"
 import { DEFAULT_VIEW_KIND } from "@/views/registry"
@@ -32,6 +32,12 @@ type State = OpenItemsState & {
         target: ItemGroupTarget
         intent: "move-to-workspace"
         anchorRef: RefObject<HTMLElement | null>
+      }
+    | {
+        target: { kind: "item"; itemId: number }
+        intent: "move-to-workspace"
+        sourceWorkspaceId: number
+        action: MoveToWorkspaceAction
       }
     | null
   backupOperation: "download" | "restore" | null

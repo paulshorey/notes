@@ -1,6 +1,8 @@
 "use client"
 
-import { useState, type RefObject } from "react"
+import { useState } from "react"
+import type { MoveToWorkspaceAction } from "@lib/db-items/contracts/item-group-actions"
+import { normalizeLabel } from "@/lib/strings"
 import { Tag } from "@phosphor-icons/react"
 import { StatusPicker } from "@/capabilities/status/StatusPicker"
 import { ScheduleField } from "@/capabilities/schedule/ScheduleField"
@@ -20,11 +22,10 @@ const MENU_PICKER_PLACEMENT: FilterablePickerProps["placement"] = [
   "bottom-start",
 ]
 
-type MorePicker = "status" | "tag" | "category" | "subcategory"
+type MorePicker = "workspace" | "status" | "tag" | "category" | "subcategory"
 
 interface ItemOptionsPanelProps {
   itemId: number | null
-  anchorRef: RefObject<HTMLElement | null>
   onClose: () => void
   form: TextCaptureFormState
   pickers: ReturnType<typeof useItemPickers>
@@ -35,7 +36,6 @@ interface ItemOptionsPanelProps {
 
 export function ItemOptionsPanel({
   itemId,
-  anchorRef,
   onClose,
   form,
   pickers,
@@ -65,23 +65,47 @@ export function ItemOptionsPanel({
     setActiveMorePicker((current) => (open ? picker : current === picker ? null : current))
   }
 
+  const moveItem = (action: MoveToWorkspaceAction) => {
+    if (itemId === null || activeWorkspaceId === null) return
+    onClose()
+    useItemsAppStore.getState().setItemGroupDialog({
+      intent: "move-to-workspace",
+      target: { kind: "item", itemId },
+      sourceWorkspaceId: activeWorkspaceId,
+      action,
+    })
+  }
+
   return (
     <div className={styles.morePanel}>
-      <button
-        type="button"
-        role="menuitem"
-        className={styles.moreMenuItem}
-        disabled={itemId === null}
-        aria-label="Move to workspace"
-        onClick={() => {
-          if (itemId === null) return
-          onClose()
-          useItemsAppStore.getState().openWorkspaceMovePicker({ kind: "item", itemId }, anchorRef)
-        }}
-      >
-        <span>Workspace</span>
-        <span className={styles.workspaceValue}>{workspaceLabel}</span>
-      </button>
+      <FilterablePicker
+        variant="menu"
+        triggerLabel="Workspace"
+        triggerAriaLabel="Move to workspace"
+        triggerRole="menuitem"
+        value={workspaceLabel}
+        disabled={itemId === null || activeWorkspaceId === null}
+        open={activeMorePicker === "workspace"}
+        onOpenChange={(open) => updateMorePicker("workspace", open)}
+        placement={MENU_PICKER_PLACEMENT}
+        listboxAriaLabel="Destination workspaces"
+        inputPlaceholder="Find or create workspace"
+        options={workspaces}
+        selectedIds={activeWorkspaceId === null ? [] : [activeWorkspaceId]}
+        excludeSelected
+        createOnNewLabel
+        validateInput={(value) =>
+          workspaceLabel && normalizeLabel(value) === normalizeLabel(workspaceLabel)
+            ? "Choose a different workspace."
+            : null
+        }
+        onSelectOption={({ id }) =>
+          moveItem({ kind: "move-to-workspace", destinationWorkspaceId: Number(id) })
+        }
+        onCreateOption={(label) =>
+          moveItem({ kind: "move-to-workspace", destinationWorkspaceLabel: label })
+        }
+      />
 
       <StatusPicker
         variant="menu"

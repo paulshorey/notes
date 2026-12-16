@@ -317,7 +317,6 @@ export function TextCaptureForm({
                   onScheduleChange={patchForm}
                   onSelectStatusId={onSelectStatusId}
                   onCreateStatus={onCreateStatus}
-                  anchorRef={moreTriggerRef}
                   onClose={closeMoreDropdown}
                 />
               )}

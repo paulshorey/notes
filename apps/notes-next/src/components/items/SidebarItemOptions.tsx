@@ -1,7 +1,7 @@
 "use client"
 
 import type { ItemRecord } from "@lib/db-items"
-import { useState, type RefObject } from "react"
+import { useState } from "react"
 import { useItemsWorkspace } from "@/workspace/ItemsWorkspaceProvider"
 import { useItemsAppStore } from "@/stores/itemsAppStore"
 import { itemDraftFromItem } from "@/capabilities/draftParts"
@@ -14,11 +14,9 @@ import { useItemPickers } from "./useItemPickers"
 
 export function SidebarItemOptions({
   item,
-  anchorRef,
   onClose,
 }: {
   item: ItemRecord
-  anchorRef: RefObject<HTMLElement | null>
   onClose: () => void
 }) {
   const {
@@ -89,7 +87,6 @@ export function SidebarItemOptions({
   return (
     <ItemOptionsPanel
       itemId={item.id}
-      anchorRef={anchorRef}
       onClose={onClose}
       form={form}
       pickers={pickers}

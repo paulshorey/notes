@@ -12,7 +12,7 @@
   margin-top: 6px;
 }
 
-.categoryDeleteProgress {
+.actionProgress {
   display: flex;
   min-height: 40px;
   align-items: center;

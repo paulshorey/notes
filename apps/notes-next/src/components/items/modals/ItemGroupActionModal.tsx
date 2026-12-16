@@ -34,8 +34,8 @@ interface Props {
 /** A move destination as a select value; the top level has no category id. */
 const TOP_LEVEL = "top"
 const CREATE_WORKSPACE = "create-workspace"
-const CATEGORY_DELETE_TIMEOUT_MS = 10_000
-const CATEGORY_DELETE_PROGRESS_DELAY_MS = 1_000
+const DIRECT_ACTION_TIMEOUT_MS = 10_000
+const DIRECT_ACTION_PROGRESS_DELAY_MS = 1_000
 
 async function submitItemGroupAction(
   selection: ItemGroupSelection,
@@ -66,7 +66,7 @@ export function ItemGroupActionModal({
   const setDialog = useItemsAppStore((state) => state.setItemGroupDialog)
   const [preview, setPreview] = useState<ItemGroupPreview | null>(null)
   const [categoryDeleteConfirmation, setCategoryDeleteConfirmation] = useState<typeof dialog>(null)
-  const [categoryDeleteProgress, setCategoryDeleteProgress] = useState<{
+  const [actionProgress, setActionProgress] = useState<{
     dialog: NonNullable<typeof dialog>
     cancel?: () => void
   } | null>(null)
@@ -96,13 +96,18 @@ export function ItemGroupActionModal({
 
   useEffect(() => {
     if (!dialog) return
+    const itemMove = "action" in dialog ? dialog : null
+    if (itemMove && itemMove.sourceWorkspaceId !== workspaceId) {
+      setDialog(null)
+      return
+    }
     let active = true
     const selection = { workspaceId, target: dialog.target }
     const skipPromptIfEmpty =
       dialog.intent === "delete" && dialog.target.kind === "category" && retry?.dialog !== dialog
     const isCurrent = () => active && useItemsAppStore.getState().itemGroupDialog === dialog
-    const controller = skipPromptIfEmpty ? new AbortController() : undefined
-    let phase: "checking" | "deleting" | "refreshing" = "checking"
+    const controller = skipPromptIfEmpty || itemMove ? new AbortController() : undefined
+    let phase: "checking" | "submitting" | "refreshing" = "checking"
     const cancel = () => {
       if (!isCurrent() || phase !== "checking") return
       controller?.abort()
@@ -112,22 +117,28 @@ export function ItemGroupActionModal({
       controller &&
       window.setTimeout(() => {
         if (isCurrent())
-          setCategoryDeleteProgress({ dialog, cancel: phase === "checking" ? cancel : undefined })
-      }, CATEGORY_DELETE_PROGRESS_DELAY_MS)
+          setActionProgress({ dialog, cancel: phase === "checking" ? cancel : undefined })
+      }, DIRECT_ACTION_PROGRESS_DELAY_MS)
     const deadline =
       controller &&
       window.setTimeout(() => {
         controller.abort()
         if (!isCurrent()) return
-        onErrorRef.current(
-          phase === "checking"
-            ? "Checking the category timed out. Try Delete again."
-            : phase === "deleting"
-              ? "The delete request timed out. Reload Notes to check whether the category was deleted."
-              : "The category was deleted. Reload Notes to refresh the workspace.",
-        )
+        const messages = itemMove
+          ? {
+              checking: "Checking the item timed out. Try moving it again.",
+              submitting: "The move timed out. Reload Notes to check the item's workspace.",
+              refreshing: "The item moved. Reload Notes to refresh the workspace.",
+            }
+          : {
+              checking: "Checking the category timed out. Try Delete again.",
+              submitting:
+                "The delete request timed out. Reload Notes to check whether the category was deleted.",
+              refreshing: "The category was deleted. Reload Notes to refresh the workspace.",
+            }
+        onErrorRef.current(messages[phase])
         setDialog(null)
-      }, CATEGORY_DELETE_TIMEOUT_MS)
+      }, DIRECT_ACTION_TIMEOUT_MS)
     setPreview(null)
     setError(null)
     setPending(true)
@@ -144,28 +155,29 @@ export function ItemGroupActionModal({
       if (!isCurrent()) return
       if (dialog.intent === "move-to-workspace" && next.itemCount === 0)
         throw new Error("There are no items to move.")
-      if (skipPromptIfEmpty) {
-        if (next.itemCount === 0) {
-          phase = "deleting"
-          setCategoryDeleteProgress((current) =>
-            current?.dialog === dialog ? { dialog } : current,
-          )
-          // The server checks this snapshot again before changing the category.
-          const result = await submitItemGroupAction(
-            selection,
-            next.snapshot,
-            { kind: "delete", deleteItems: false },
-            controller?.signal,
-          )
-          phase = "refreshing"
-          const workspace = useWorkspaceStore.getState()
-          if (workspace.user?.id === userId && workspace.activeWorkspaceId === workspaceId)
-            await appliedRef.current(result, controller?.signal)
-          if (isCurrent()) setDialog(null)
-          return
-        }
-        setCategoryDeleteConfirmation(dialog)
+      // An item move already has a destination. Use the snapshot taken after
+      // settling edits, with the workspace inert until the move is applied.
+      const directAction: ItemGroupAction | undefined =
+        skipPromptIfEmpty && next.itemCount === 0
+          ? { kind: "delete", deleteItems: false }
+          : itemMove?.action
+      if (directAction) {
+        phase = "submitting"
+        setActionProgress((current) => (current?.dialog === dialog ? { dialog } : current))
+        const result = await submitItemGroupAction(
+          selection,
+          next.snapshot,
+          directAction,
+          controller?.signal,
+        )
+        phase = "refreshing"
+        const workspace = useWorkspaceStore.getState()
+        if (workspace.user?.id === userId && workspace.activeWorkspaceId === workspaceId)
+          await appliedRef.current(result, controller?.signal)
+        if (isCurrent()) setDialog(null)
+        return
       }
+      if (skipPromptIfEmpty) setCategoryDeleteConfirmation(dialog)
       setPreview(next)
     })()
       .catch((cause) => {
@@ -179,13 +191,13 @@ export function ItemGroupActionModal({
         window.clearTimeout(progressTimer)
         window.clearTimeout(deadline)
         if (controller)
-          setCategoryDeleteProgress((current) => (current?.dialog === dialog ? null : current))
+          setActionProgress((current) => (current?.dialog === dialog ? null : current))
         if (active) setPending(false)
       })
     return () => {
       active = false
       window.clearTimeout(progressTimer)
-      // A delete that was already sent can commit after another group action opens.
+      // A request that was already sent can commit after another group action opens.
       // Let it reconcile the workspace before its deadline.
       if (phase === "checking") {
         window.clearTimeout(deadline)
@@ -196,15 +208,18 @@ export function ItemGroupActionModal({
 
   if (!dialog) return null
   if (
-    dialog.intent === "delete" &&
-    dialog.target.kind === "category" &&
-    categoryDeleteConfirmation !== dialog
+    "action" in dialog ||
+    (dialog.intent === "delete" &&
+      dialog.target.kind === "category" &&
+      categoryDeleteConfirmation !== dialog)
   ) {
-    if (categoryDeleteProgress?.dialog !== dialog) return null
-    const { cancel } = categoryDeleteProgress
+    if (actionProgress?.dialog !== dialog) return null
+    const { cancel } = actionProgress
+    const actionLabel = "action" in dialog ? "Moving item…" : "Deleting category…"
+    const checkLabel = "action" in dialog ? "Checking item…" : "Checking category…"
     return (
-      <div className={styles.categoryDeleteProgress}>
-        <Text role="status">{cancel ? "Checking category…" : "Deleting category…"}</Text>
+      <div className={styles.actionProgress}>
+        <Text role="status">{cancel ? checkLabel : actionLabel}</Text>
         {cancel && <Button onClick={cancel}>Cancel</Button>}
       </div>
     )

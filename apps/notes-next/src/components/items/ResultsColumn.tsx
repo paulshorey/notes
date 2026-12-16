@@ -1194,7 +1194,7 @@ function ItemActionMenu({
         placement={["bottom-end", "top-end", "bottom-start", "top-start"]}
         offset={2}
       >
-        {open && <SidebarItemOptions item={item} anchorRef={buttonRef} onClose={onClose} />}
+        {open && <SidebarItemOptions item={item} onClose={onClose} />}
       </Popup>
     </div>
   )
