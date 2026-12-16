@@ -6,6 +6,10 @@ const KEYBOARD_OPEN_WINDOW = 1800
 const BLANK_LINE_SETTLE_DELAY = 100
 const TEXT_LINE_SETTLE_DELAY = 200
 
+type EditContextElement = Element & {
+  editContext?: { updateSelectionBounds: (bounds: DOMRect) => void } | null
+}
+
 export function keepTappedCaretVisible(stack: HTMLDivElement) {
   const viewport = window.visualViewport
   if (!viewport) return
@@ -36,6 +40,26 @@ export function keepTappedCaretVisible(stack: HTMLDivElement) {
     window.clearTimeout(expiryTimer)
     clearKeyboardPadding()
     tap = null
+  }
+
+  // Android can scroll to the previous EditContext bounds as soon as CodeMirror
+  // updates the selection offsets. Publish the native range in capture phase,
+  // before CodeMirror's selectionchange handler and its next layout measurement.
+  const syncSelectionBounds = () => {
+    const editor = document.activeElement as EditContextElement | null
+    if (!editor?.editContext || !stack.contains(editor)) return
+    const selection = document.getSelection()
+    if (!selection?.rangeCount) return
+    const range = selection.getRangeAt(0)
+    const container = range.commonAncestorContainer
+    if (!editor.contains(container)) return
+    let bounds = range.getBoundingClientRect()
+    // A caret on an empty CodeMirror line sits before a <br> and has no rect.
+    if (!bounds.height && range.collapsed && container instanceof Element) {
+      const line = container.closest(".cm-line")
+      if (line && !line.textContent) bounds = line.getBoundingClientRect()
+    }
+    if (bounds.height > 0) editor.editContext.updateSelectionBounds(bounds)
   }
 
   const rememberTap = (event: PointerEvent) => {
@@ -141,6 +165,7 @@ export function keepTappedCaretVisible(stack: HTMLDivElement) {
     settleTimer = window.setTimeout(reveal, tap.settleDelay)
   }
 
+  document.addEventListener("selectionchange", syncSelectionBounds, { capture: true })
   document.addEventListener("pointerdown", rememberTap, true)
   document.addEventListener("pointermove", cancelIfDragging, true)
   document.addEventListener("pointercancel", cancel, true)
@@ -152,6 +177,7 @@ export function keepTappedCaretVisible(stack: HTMLDivElement) {
   viewport.addEventListener("scroll", settle)
   return () => {
     cancel()
+    document.removeEventListener("selectionchange", syncSelectionBounds, { capture: true })
     document.removeEventListener("pointerdown", rememberTap, true)
     document.removeEventListener("pointermove", cancelIfDragging, true)
     document.removeEventListener("pointercancel", cancel, true)

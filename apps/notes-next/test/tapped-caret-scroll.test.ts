@@ -9,7 +9,7 @@ function setup(t: TestContext, doc = "first\n\nlast") {
   const page = new EventTarget()
   const viewport = Object.assign(new EventTarget(), { height: 800, offsetTop: 0, scale: 1 })
   const caret = { top: 420, bottom: 448 }
-  const lineBounds = { top: 450, bottom: 478 }
+  const lineBounds = { top: 450, bottom: 478, height: 28 }
   const coordinates: [number, -1 | 1][] = []
   const editor = {}
   class TestLine {
@@ -45,7 +45,7 @@ function setup(t: TestContext, doc = "first\n\nlast") {
     clientTop: 0,
     clientHeight: 720,
     getBoundingClientRect: () => ({ top: 70 }),
-    contains: (node: unknown) => node === line || node === editor,
+    contains: (node: unknown) => node === line || node === editor || node === view.contentDOM,
     scrollBy: (options: ScrollToOptions) => scrolls.push(options),
   })
 
@@ -94,6 +94,7 @@ function setup(t: TestContext, doc = "first\n\nlast") {
     viewport,
     caret,
     lineBounds,
+    line,
     coordinates,
     view,
     scrolls,
@@ -385,3 +386,63 @@ for (const [reason, cancel] of Object.entries(cancellations)) {
     assert.equal(fixture.stack.style.scrollPaddingBottom, "")
   })
 }
+
+for (const [gesture, width] of [
+  ["tap", 0],
+  ["long press", 48],
+  ["blank line tap", 0],
+] as const) {
+  test(`a ${gesture} reports the native selection before the editor processes it`, (t) => {
+    const blank = gesture === "blank line tap"
+    const { view, pointer, scrolls, line, lineBounds } = setup(
+      t,
+      blank ? "first\n" : "first\nsecond",
+    )
+    const bounds = { top: 210, height: 28, width }
+    const reported: unknown[] = []
+    const range = {
+      commonAncestorContainer: line,
+      collapsed: width === 0,
+      getBoundingClientRect: () => (blank ? { height: 0 } : bounds),
+    }
+    Object.assign(view.contentDOM, {
+      editContext: { updateSelectionBounds: (rect: unknown) => reported.push(rect) },
+    })
+    Object.assign(document, {
+      activeElement: view.contentDOM,
+      getSelection: () => ({ rangeCount: 1, getRangeAt: () => range }),
+    })
+    // The old selection is still in the editor model when the browser selects the next line.
+    view.state = view.state.update({ selection: { anchor: 0, head: 5 } }).state
+    pointer("pointerdown")
+    if (width) t.mock.timers.tick(500)
+    document.addEventListener("selectionchange", () => reported.push("editor"))
+    document.dispatchEvent(new Event("selectionchange"))
+    assert.deepEqual(reported, [blank ? lineBounds : bounds, "editor"])
+    assert.deepEqual(scrolls, [])
+  })
+}
+
+test("only the focused note reports selection bounds, and stops on cleanup", (t) => {
+  const { view, cleanup, line } = setup(t)
+  const reported: unknown[] = []
+  const range = {
+    commonAncestorContainer: {},
+    getBoundingClientRect: () => ({ top: 100, height: 20 }),
+  }
+  Object.assign(view.contentDOM, {
+    editContext: { updateSelectionBounds: (rect: unknown) => reported.push(rect) },
+  })
+  Object.assign(document, {
+    activeElement: view.contentDOM,
+    getSelection: () => ({ rangeCount: 1, getRangeAt: () => range }),
+  })
+  document.dispatchEvent(new Event("selectionchange"))
+  range.commonAncestorContainer = line
+  Object.assign(document, { activeElement: { ...view.contentDOM } })
+  document.dispatchEvent(new Event("selectionchange"))
+  cleanup?.()
+  Object.assign(document, { activeElement: view.contentDOM })
+  document.dispatchEvent(new Event("selectionchange"))
+  assert.deepEqual(reported, [])
+})
