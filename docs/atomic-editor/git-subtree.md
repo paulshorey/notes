@@ -84,12 +84,13 @@ Nothing subtree-related happens. There is no background sync, no pointer to
 bump, and no extra init step for teammates or CI.
 
 ```bash
-pnpm --filter @atomic-editor/editor exec tsc -w -p tsconfig.build.json  # while editing
 pnpm --filter notes-next dev
 ```
 
-Build output goes to `lib/atomic-editor/dist/` (gitignored). `notes-next build`
-compiles the editor first.
+The dev server watches the editor source and stylesheet directly. App type checks
+and production builds compile the package into `lib/atomic-editor/dist/` (gitignored).
+Run `pnpm --filter @atomic-editor/editor test` for the editor suite alone or
+`pnpm run verify` for the full Notes checks.
 
 ### Commit messages
 

@@ -112,6 +112,9 @@ jobs:
       - name: Install dependencies
         run: pnpm install --frozen-lockfile
 
+      - name: Test the Markdown editor
+        run: pnpm --filter @atomic-editor/editor test
+
       - name: Test notes-next adapter parity
         run: pnpm --filter notes-next test
 

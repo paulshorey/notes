@@ -23,7 +23,7 @@ All day-to-day developer workflows run from the repo root. Each command is a thi
 | `pnpm run deps:install`        | Install all workspace dependencies (Turbo / pnpm).                                      |
 | `pnpm run verify`              | Repo-wide pre-push gate. Runs `verify:db-contracts` then `verify:notes-web`.            |
 | `pnpm run verify:db-contracts` | Type-check `lib/db-items` and confirm generated item contract artifacts are up to date. |
-| `pnpm run verify:notes-web`    | `notes-next`: type-check, tests, and production build.                                  |
+| `pnpm run verify:notes-web`    | Type-check Notes, test the editor and app, then build for production.                  |
 
 ### Build
 
@@ -139,12 +139,10 @@ git add lib/db-items/generated   # commit regenerated artifacts with the migrati
 Edit `lib/atomic-editor/` like any other workspace package, commit on your monorepo branch, and push to `origin`. Nothing subtree-related happens unless you run the sync script.
 
 ```bash
-# while editing editor source
-pnpm --filter @atomic-editor/editor exec tsc -w -p tsconfig.build.json
-pnpm --filter notes-next dev
+pnpm dev
 ```
 
-Build output goes to `lib/atomic-editor/dist/` (gitignored). `notes-next` builds the editor first. Peer deps (`@codemirror/*`, `react`) resolve from `notes-next` — do not add duplicate copies in this package.
+Turbopack watches the editor source and stylesheet directly during development. App type checks and production builds compile the editor into `lib/atomic-editor/dist/` (gitignored). Keep React and CodeMirror versions aligned across both packages so they share one runtime.
 
 Keep editor-focused commit messages if you might later push commits to the fork (those messages are preserved verbatim on the fork and in upstream PRs).
 
