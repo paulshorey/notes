@@ -4,7 +4,6 @@ import { type ItemRecord, type SearchResponse } from "@lib/db-items"
 import { ITEMS_APP_SEARCH_MAX_RESULTS } from "@lib/db-items/item-search-constants"
 import { useCallback, useEffect, useMemo } from "react"
 import { getErrorMessage, readJson } from "@/lib/api"
-import { updateItemsCacheList } from "@/lib/itemsCache"
 import {
   type DisplayItemItem,
   buildCategoryItemGroups,
@@ -26,9 +25,7 @@ export function useItemLists(
     activeWorkspaceIdRef,
     categories,
     items,
-    loadCategories,
-    loadItems,
-    loadTags,
+    loadLists,
     notesViewHiddenKinds,
     remapEntriesAfterCategoryChange,
     runSearch,
@@ -38,7 +35,6 @@ export function useItemLists(
     setSearchErrorMessage,
     setSearchLoading,
     setSearchResults,
-    setStatuses,
     statuses,
     tags,
     trimmedSearchQuery,
@@ -197,47 +193,23 @@ export function useItemLists(
   const refreshResults = useCallback(
     async (userId: number) => {
       const workspaceId = activeWorkspaceIdRef.current
-      if (workspaceId === null) return { latestItems: [], latestCategories: [], latestTags: [] }
-      const [latestItems, latestCategories, latestTags, statusData] = await Promise.all([
-        loadItems(userId),
-        loadCategories(userId),
-        loadTags(userId),
-        fetch(`/api/statuses?workspaceId=${workspaceId}`, { cache: "no-store" }).then(
-          readJson<import("@lib/db-items").StatusesResponse>,
-        ),
-      ])
-      if (activeWorkspaceIdRef.current !== workspaceId)
-        return { latestItems: [], latestCategories: [], latestTags: [] }
-      setStatuses(statusData.statuses)
-      updateItemsCacheList(userId, workspaceId, "statuses", statusData.statuses)
-      remapEntriesAfterCategoryChange(
-        latestItems,
-        latestCategories,
-        statusData.statuses,
-        latestTags,
-      )
+      if (workspaceId === null) return
+      const current = await loadLists(userId, workspaceId, (lists) => {
+        remapEntriesAfterCategoryChange(lists.items, lists.categories, lists.statuses, lists.tags)
+      })
+      if (!current || activeWorkspaceIdRef.current !== workspaceId) return
       if (trimmedSearchQuery) {
         await runSearch(userId, trimmedSearchQuery, ITEMS_APP_SEARCH_MAX_RESULTS)
       }
-      return { latestItems, latestCategories, latestTags }
     },
     [
       activeWorkspaceIdRef,
-      loadItems,
-      loadCategories,
-      loadTags,
-      setStatuses,
+      loadLists,
       remapEntriesAfterCategoryChange,
       trimmedSearchQuery,
       runSearch,
     ],
   )
-
-  /**
-   * Persist one entry. Saves for different entries run concurrently; saves for
-   * the same entry stay serialized, so a note can never race itself into two
-   * rows.
-   */
 
   return {
     viewItems,

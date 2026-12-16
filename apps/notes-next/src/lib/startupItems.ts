@@ -22,31 +22,37 @@ export function mergeStartupItems(before: ItemRecord[], live: ItemRecord[], fres
   return [...merged.values()]
 }
 
-export function mergeStartupTags(before: TagRecord[], live: TagRecord[], fresh: TagRecord[]) {
-  const originalById = new Map(before.map((tag) => [tag.id, tag]))
-  const currentIds = new Set(live.map((tag) => tag.id))
-  const merged = new Map(fresh.map((tag) => [tag.id, tag]))
-  for (const tag of live) {
-    const original = originalById.get(tag.id)
-    const server = merged.get(tag.id)
-    // Preserve tags created locally after the refresh request began.
-    if (!original && !server) {
-      merged.set(tag.id, tag)
-    } else if (
-      original &&
-      server &&
-      tag.label !== original.label &&
-      server.label === original.label
-    ) {
-      // Preserve a completed local rename when a slower GET returns the older label.
-      merged.set(tag.id, { ...server, label: tag.label })
+/** Preserve additions, removals and completed renames while updating server counts. */
+function mergeVocabulary<T extends { id: number; label: string }>(
+  before: T[],
+  live: T[],
+  fresh: T[],
+  reconcile?: (original: T | undefined, local: T, server: T) => T,
+) {
+  const original = new Map(before.map((record) => [record.id, record]))
+  const currentIds = new Set(live.map((record) => record.id))
+  const merged = new Map(fresh.map((record) => [record.id, record]))
+  for (const local of live) {
+    const previous = original.get(local.id)
+    const server = merged.get(local.id)
+    if (!server) {
+      if (!previous) merged.set(local.id, local)
+      continue
     }
+    const next =
+      previous && local.label !== previous.label && server.label === previous.label
+        ? { ...server, label: local.label }
+        : server
+    merged.set(local.id, reconcile ? reconcile(previous, local, next) : next)
   }
-  // Keep tags explicitly deleted locally after the refresh request began removed.
-  for (const id of originalById.keys()) if (!currentIds.has(id)) merged.delete(id)
+  for (const id of original.keys()) if (!currentIds.has(id)) merged.delete(id)
   return [...merged.values()].sort((a, b) =>
     a.label.localeCompare(b.label, undefined, { sensitivity: "base" }),
   )
+}
+
+export function mergeStartupTags(before: TagRecord[], live: TagRecord[], fresh: TagRecord[]) {
+  return mergeVocabulary(before, live, fresh)
 }
 
 export function mergeStartupCategories(
@@ -54,36 +60,15 @@ export function mergeStartupCategories(
   live: CategoryRecord[],
   fresh: CategoryRecord[],
 ): CategoryRecord[] {
-  const originalById = new Map(before.map((category) => [category.id, category]))
-  const currentIds = new Set(live.map((category) => category.id))
-  const merged = new Map(fresh.map((category) => [category.id, category]))
-  for (const category of live) {
-    const original = originalById.get(category.id)
-    const server = merged.get(category.id)
-    if (!original && !server) {
-      merged.set(category.id, category)
-      continue
-    }
-    if (server) {
-      const originalSubIds = new Set((original?.subcategories ?? []).map((sub) => sub.id))
-      const serverSubIds = new Set(server.subcategories.map((sub) => sub.id))
-      const addedSubs = category.subcategories.filter(
-        (sub) => !originalSubIds.has(sub.id) && !serverSubIds.has(sub.id),
-      )
-      if (addedSubs.length > 0) {
-        merged.set(category.id, {
-          ...server,
-          subcategories: [...server.subcategories, ...addedSubs].sort((a, b) =>
-            a.label.localeCompare(b.label, undefined, { sensitivity: "base" }),
-          ),
-        })
-      }
-    }
-  }
-  for (const id of originalById.keys()) if (!currentIds.has(id)) merged.delete(id)
-  return [...merged.values()].sort((a, b) =>
-    a.label.localeCompare(b.label, undefined, { sensitivity: "base" }),
-  )
+  // A moved subcategory must disappear from the source and stay in the destination.
+  return mergeVocabulary(before, live, fresh, (original, local, server) => ({
+    ...server,
+    subcategories: mergeVocabulary(
+      original?.subcategories ?? [],
+      local.subcategories,
+      server.subcategories,
+    ),
+  }))
 }
 
 export function mergeStartupStatuses(
@@ -91,20 +76,7 @@ export function mergeStartupStatuses(
   live: StatusRecord[],
   fresh: StatusRecord[],
 ): StatusRecord[] {
-  const originalIds = new Set(before.map((status) => status.id))
-  const currentIds = new Set(live.map((status) => status.id))
-  const merged = new Map(fresh.map((status) => [status.id, status]))
-  for (const status of live) {
-    if (!originalIds.has(status.id) && !merged.has(status.id)) {
-      merged.set(status.id, status)
-    }
-  }
-  for (const id of originalIds) if (!currentIds.has(id)) merged.delete(id)
-  return [...merged.values()].sort(
-    (a, b) =>
-      a.position - b.position ||
-      a.label.localeCompare(b.label, undefined, { sensitivity: "base" }),
-  )
+  return mergeVocabulary(before, live, fresh).sort((a, b) => a.position - b.position)
 }
 
 export function refreshOpenEntries(
