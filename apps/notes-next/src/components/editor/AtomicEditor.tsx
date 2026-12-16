@@ -3,7 +3,7 @@
 import { AtomicCodeMirrorEditor, type AtomicCodeMirrorEditorHandle } from "@atomic-editor/editor"
 import "@atomic-editor/editor/styles.css"
 import { Prec } from "@codemirror/state"
-import { EditorView, keymap, placeholder } from "@codemirror/view"
+import { EditorView, ViewPlugin, keymap, placeholder } from "@codemirror/view"
 import React from "react"
 import { linkPasteHandler } from "@/components/editor/extensions/linkPaste"
 import { noteDocument, noteText, trailingLine } from "./extensions/trailingLine"
@@ -14,13 +14,46 @@ const AUTO_HEIGHT_THEME = Prec.high(
     "&": {
       height: "auto",
     },
-    ".cm-scroller": {
-      overflow: "visible",
-    },
     ".cm-content": {
       paddingBottom: "0",
     },
   }),
+)
+
+// The toolbar can share the last blank line only while all the text fits.
+// Include any space already reserved for it when deciding whether it still fits.
+const noteOverflow = ViewPlugin.define(
+  (view) => {
+    const request = {
+      read() {
+        const { scrollDOM } = view
+        const reserved = Number.parseFloat(getComputedStyle(scrollDOM).marginBottom) || 0
+        // CSSOM rounds scroll and client heights independently to whole pixels.
+        return scrollDOM.scrollHeight - scrollDOM.clientHeight > reserved + 1
+      },
+      write(overflow: boolean) {
+        view.dom.toggleAttribute("data-note-overflow", overflow)
+      },
+    }
+    view.requestMeasure(request)
+    return {
+      update(update) {
+        if (update.geometryChanged) view.requestMeasure(request)
+      },
+      destroy() {
+        view.dom.removeAttribute("data-note-overflow")
+      },
+    }
+  },
+  {
+    eventObservers: {
+      scroll(event, view) {
+        // A scroll can arrive before CodeMirror's intersection observer catches
+        // up with a moved card. Refresh the rendered lines on internal scroll.
+        if (event.target === view.scrollDOM) view.requestMeasure()
+      },
+    },
+  },
 )
 
 export type AtomicEditorHandle = AtomicCodeMirrorEditorHandle
@@ -86,7 +119,7 @@ export const AtomicEditor = React.forwardRef<AtomicEditorHandle, AtomicEditorPro
       ]
 
       if (autoHeight) {
-        next.push(AUTO_HEIGHT_THEME, trailingLine)
+        next.push(AUTO_HEIGHT_THEME, trailingLine, noteOverflow)
       }
 
       if (placeholderText) {

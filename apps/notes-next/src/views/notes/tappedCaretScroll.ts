@@ -105,19 +105,48 @@ export function keepTappedCaretVisible(stack: HTMLDivElement) {
     // Native scrolling can leave a text caret at the keyboard edge, with
     // no room for the next row. Allow a line of space below the caret.
     const clearance = selectedLine.length === 0 ? 0 : view.defaultLineHeight
-    const safeBottom = Math.min(bottom, keyboardTop - clearance)
-    if (caret.top >= top && caret.bottom <= safeBottom) return
+    const scroller = view.scrollDOM
+    const inner =
+      scroller.scrollHeight - scroller.clientHeight > 1 ? scroller.getBoundingClientRect() : null
+    const visibleTop = inner ? Math.max(top, inner.top) : top
+    const visibleBottom = inner ? Math.min(bottom, inner.bottom) : bottom
+    const safeBottom = Math.min(visibleBottom, keyboardTop - clearance)
+    if (caret.top >= visibleTop && caret.bottom <= safeBottom) return
     cancel()
     const caretCenter = (caret.top + caret.bottom) / 2
-    const visibleCenter = (top + bottom) / 2
     // Ease a partially visible caret or text less than one row below the visible area.
     // Fully hidden blank lines and distant carets recover immediately.
-    const atEdge = caret.bottom > top && caret.top < bottom + clearance
+    const atEdge = caret.bottom > visibleTop && caret.top < visibleBottom + clearance
     const ease = atEdge && !window.matchMedia("(prefers-reduced-motion: reduce)").matches
-    stack.scrollBy({
-      top: caretCenter - visibleCenter,
-      behavior: ease ? "smooth" : "instant",
-    })
+    const behavior = ease ? "smooth" : "instant"
+    if (inner) {
+      const card = view.dom.closest("[data-entry-key]")?.getBoundingClientRect()
+      let shift = 0
+      if (card) {
+        const alignTop = card.top - top
+        const alignBottom = card.bottom - bottom
+        if (alignTop > 0 && alignBottom > 0) shift = Math.min(alignTop, alignBottom)
+        if (alignTop < 0 && alignBottom < 0) shift = Math.max(alignTop, alignBottom)
+        const remaining = Math.max(0, stack.scrollHeight - stack.clientHeight - stack.scrollTop)
+        shift = Math.max(-stack.scrollTop, Math.min(shift, remaining))
+      }
+      if (shift) stack.scrollBy({ top: shift, behavior })
+      // Account for the stack scroll before deciding whether the inner viewport
+      // can reveal the caret above the keyboard.
+      const shiftedTop = Math.max(top, inner.top - shift)
+      const shiftedBottom = Math.min(bottom, inner.bottom - shift)
+      const shiftedSafeBottom = Math.min(shiftedBottom, keyboardTop - clearance)
+      if (
+        shiftedBottom > shiftedTop &&
+        (caret.top - shift < shiftedTop || caret.bottom - shift > shiftedSafeBottom)
+      ) {
+        const minimumBottom = shiftedTop + (caret.bottom - caret.top)
+        const center = (shiftedTop + Math.max(shiftedSafeBottom, minimumBottom)) / 2
+        scroller.scrollBy({ top: caretCenter - shift - center, behavior })
+      }
+    } else {
+      stack.scrollBy({ top: caretCenter - (top + bottom) / 2, behavior })
+    }
   }
 
   const settle = (event: Event) => {
