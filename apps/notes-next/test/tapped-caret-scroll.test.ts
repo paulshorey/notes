@@ -28,7 +28,7 @@ function setup(t: TestContext, doc = "first\n\nlast") {
   const content = new TestLine()
   Object.assign(content, {
     closest: (selector: string) => (selector === ".cm-content" ? content : null),
-    lastElementChild: line,
+    querySelectorAll: (selector: string) => (selector === ":scope > .cm-line" ? [line] : []),
   })
   const view = {
     dom: editor,
@@ -78,14 +78,14 @@ function setup(t: TestContext, doc = "first\n\nlast") {
     restoreGlobals.forEach((restore) => restore())
   })
 
-  function pointer(type: string, { pointerType = "touch", clientY = 450, belowText = false } = {}) {
+  function pointer(type: string, { pointerType = "touch", clientY = 450, contentTap = false } = {}) {
     const event = Object.assign(new Event(type), {
       pointerType,
       isPrimary: true,
       clientX: 80,
       clientY,
     })
-    Object.defineProperty(event, "target", { value: belowText ? content : line })
+    Object.defineProperty(event, "target", { value: contentTap ? content : line })
     page.dispatchEvent(event)
   }
 
@@ -216,11 +216,20 @@ test("a blank-line tap centers an obscured caret once after the keyboard and nat
 test("a tap below the text reveals the last line when the stack shrinks", (t) => {
   const { stack, lineBounds, scrolls, pointer, openKeyboard } = setup(t, "first\n")
   Object.assign(lineBounds, { top: 525, bottom: 553 })
-  pointer("pointerdown", { belowText: true, clientY: 690 })
+  pointer("pointerdown", { contentTap: true, clientY: 690 })
   stack.clientHeight = 430
   openKeyboard()
   t.mock.timers.tick(100)
   assert.deepEqual(scrolls, [{ top: 254, behavior: "instant" }])
+})
+
+test("a content tap above the last line leaves caret recovery to the browser", (t) => {
+  const { lineBounds, scrolls, pointer, openKeyboard } = setup(t, "first\n")
+  Object.assign(lineBounds, { top: 525, bottom: 553 })
+  pointer("pointerdown", { contentTap: true, clientY: 110 })
+  openKeyboard()
+  t.mock.timers.tick(100)
+  assert.deepEqual(scrolls, [])
 })
 
 test("a blank-line tap also centers a caret above the visible stack", (t) => {
