@@ -54,6 +54,22 @@ export function TasksView() {
     editorUid !== null && activeEntry?.uid === editorUid && activeEntry.view === "task"
   const editorAction = activeEntry?.itemId == null ? "Add" : "Edit"
   const editorType = activeEntry?.form.selectedStatusId == null ? "item" : "task"
+  const [searchRevealReady, setSearchRevealReady] = useState(false)
+  useEffect(() => {
+    if (!editorOpen) setSearchRevealReady(false)
+  }, [editorOpen])
+
+  const modalContentRef = useRef<HTMLDivElement | null>(null)
+  const handleEditorDialogOpened = () => {
+    // CodeMirror needs the dialog's final bounds to scroll a match into view.
+    setSearchRevealReady(true)
+    const modal = modalContentRef.current
+    // The modal may take focus while appearing with an already loaded editor.
+    // Honor the editor request once visible if focus is still on the dialog itself.
+    if (editorOpen && activeEntry.autofocus && document.activeElement === modal) {
+      modal?.querySelector<HTMLElement>(".cm-content")?.focus({ preventScroll: true })
+    }
+  }
 
   // Overdue is relative to now, so the clock moves while the view stays open.
   const [now, setNow] = useState(() => Date.now())
@@ -68,7 +84,11 @@ export function TasksView() {
   const openTask = (task: ItemRecord) => handleOpenItemFromResults(task)
   const closeEditor = () => {
     setEditorUid(null)
-    if (editorOpen && activeEntry.itemId === null && !hasText(activeEntry.form.description)) {
+    if (!editorOpen) return
+    if (activeEntry.revealText) {
+      useItemsAppStore.getState().patchEntry(activeEntry.key, { revealText: null })
+    }
+    if (activeEntry.itemId === null && !hasText(activeEntry.form.description)) {
       handleCloseOpenItem(activeEntry.key)
     }
   }
@@ -100,12 +120,16 @@ export function TasksView() {
       <Modal
         open={editorOpen}
         onClose={closeEditor}
+        floatingRef={modalContentRef}
+        onTransitionInComplete={handleEditorDialogOpened}
         disableOutsideClick={workspaceMoveOpen}
         disableEscapeKeyDown={workspaceMoveOpen}
         aria-label={`${editorAction} ${editorType}`}
       >
         <div className={styles.editorDialog} inert={workspaceMoveOpen}>
-          {editorOpen && <ItemEditor onClose={closeEditor} />}
+          {editorOpen && (
+            <ItemEditor onClose={closeEditor} allowSearchReveal={searchRevealReady} />
+          )}
         </div>
       </Modal>
     </div>

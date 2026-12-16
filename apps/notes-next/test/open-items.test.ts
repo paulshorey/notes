@@ -85,6 +85,27 @@ test("openExistingNote records the record's timeModified as the base revision", 
   assert.equal(findEntryByItemId(state, 3)?.baseTimeModified, item.timeModified)
 })
 
+test("an unopened search reveal expires on another open request or a step back", () => {
+  const activeKey = itemEntryKey(2)
+  const state = patchEntry(openItems([1, 2]), activeKey, { revealText: "phrase" })
+
+  assert.equal(getActiveEntry(activate(state, activeKey))?.revealText, null)
+  assert.equal(findEntry(activate(state, itemEntryKey(1)), activeKey)?.revealText, null)
+  assert.equal(findEntry(openExistingItem(state, makeItem(3)).state, activeKey)?.revealText, null)
+  assert.equal(findEntry(openNewDraft(state).state, activeKey)?.revealText, null)
+  assert.equal(findEntry(goBack(state), activeKey)?.revealText, null)
+})
+
+test("an unopened search reveal expires when opening reuses the blank draft", () => {
+  const key = itemEntryKey(1)
+  const { state: withDraft } = openNewDraft(openItems([1]))
+  const selected = patchEntry(activate(withDraft, key, 10, { discardEmptyOutgoing: false }), key, {
+    revealText: "phrase",
+  })
+
+  assert.equal(findEntry(openNewDraft(selected).state, key)?.revealText, null)
+})
+
 test("exceeding the cap evicts the least recently used entry and reports it", () => {
   let state = openItems([1, 2, 3], 3)
   const { state: next, removed } = openExistingItem(state, makeItem(4), 3)

@@ -1,7 +1,9 @@
 "use client"
 
+import { useCallback } from "react"
 import { TextCaptureForm } from "@/components/items/TextCaptureForm"
 import { itemHeadline } from "@/lib/strings"
+import { selectActiveEntry, useItemsAppStore } from "@/stores/itemsAppStore"
 import type { OpenItemEntry } from "@/stores/openItems"
 import { useItemsWorkspace } from "@/workspace/ItemsWorkspaceProvider"
 import { EMPTY_ITEM_FORM, EMPTY_PENDING_TAG_LABELS } from "@/workspace/shared"
@@ -15,6 +17,7 @@ interface ItemEditorProps {
   autoHeight?: boolean
   editorAutofocus?: boolean
   editorFocusNonce?: number
+  allowSearchReveal?: boolean
   canClose?: boolean
   onClose?: () => void
   onCloseEntry?: () => void
@@ -30,6 +33,7 @@ export function ItemEditor({
   autoHeight = false,
   editorAutofocus,
   editorFocusNonce = 0,
+  allowSearchReveal = true,
   canClose = false,
   onClose,
   onCloseEntry,
@@ -60,6 +64,23 @@ export function ItemEditor({
 
   const targetEntry = entry !== undefined ? entry : activeEntry
   const targetKey = targetEntry?.key ?? null
+  const targetUid = targetEntry?.uid
+  const activation = targetEntry?.lastActivatedAt
+  const revealText =
+    allowSearchReveal && targetKey === activeEntry?.key ? (targetEntry?.revealText ?? null) : null
+  const acknowledgeReveal = useCallback(() => {
+    if (targetKey === null || revealText === null) return
+    const state = useItemsAppStore.getState()
+    const current = selectActiveEntry(state)
+    if (
+      current?.key === targetKey &&
+      current.uid === targetUid &&
+      current.lastActivatedAt === activation &&
+      current.revealText === revealText
+    ) {
+      state.patchEntry(targetKey, { revealText: null })
+    }
+  }, [activation, revealText, targetKey, targetUid])
   const form = targetEntry?.form ?? EMPTY_ITEM_FORM
   const closeLabel =
     onCloseEntry !== undefined ? `Close “${itemHeadline(form.description)}”` : undefined
@@ -88,7 +109,8 @@ export function ItemEditor({
       descriptionEditorSessionId={`${targetEntry?.uid ?? targetEntry?.key ?? "none"}:${targetEntry?.editorSessionId ?? 0}`}
       editorAutofocus={editorAutofocus ?? targetEntry?.autofocus ?? false}
       editorFocusNonce={editorFocusNonce}
-      editorRevealText={targetEntry?.revealText ?? null}
+      editorRevealText={revealText}
+      onEditorRevealApplied={acknowledgeReveal}
       createCategoryPending={createCategoryPending}
       createStatusPending={createStatusPending}
       createTagPending={createTagPending}

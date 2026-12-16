@@ -1,4 +1,10 @@
-import { useEffect, useRef, type MutableRefObject } from 'react';
+import {
+  useEffect,
+  useImperativeHandle,
+  useLayoutEffect,
+  useRef,
+  type MutableRefObject,
+} from 'react';
 import {
   Decoration,
   EditorView,
@@ -57,6 +63,7 @@ import { tables } from './table-widget';
 // `extensions` don't force-remount the editor on every render.
 const EMPTY_CODE_LANGUAGES: readonly LanguageDescription[] = [];
 const EMPTY_EXTENSIONS: readonly Extension[] = [];
+const useEditorLayoutEffect = typeof window === 'undefined' ? useEffect : useLayoutEffect;
 
 // CodeMirror checks the view constructor when choosing its Android input path.
 // Scope the opt-out to this view and leave the shared EditorView unchanged.
@@ -291,11 +298,11 @@ export function AtomicCodeMirrorEditor({
   const readOnlyRef = useRef(readOnly);
   readOnlyRef.current = readOnly;
 
-  useEffect(() => {
+  useEditorLayoutEffect(() => {
     onMarkdownChangeRef.current = onMarkdownChange;
   }, [onMarkdownChange]);
 
-  useEffect(() => {
+  useEditorLayoutEffect(() => {
     onLinkClickRef.current = onLinkClick;
   }, [onLinkClick]);
 
@@ -303,7 +310,7 @@ export function AtomicCodeMirrorEditor({
   // view so cursor/undo state from the previous doc doesn't leak.
   const editorIdentity = documentId ?? markdownSource;
 
-  useEffect(() => {
+  useEditorLayoutEffect(() => {
     const root = rootRef.current;
     if (!root) return;
 
@@ -443,11 +450,10 @@ export function AtomicCodeMirrorEditor({
     });
   }, [readOnly]);
 
-  // Publish the imperative handle. Lives in its own effect so changing
-  // `editorHandleRef` identity doesn't rebuild the view.
-  useEffect(() => {
-    if (!editorHandleRef) return;
-    editorHandleRef.current = {
+  // Expose a stable handle to parent refs. Each action follows the live document.
+  useImperativeHandle(
+    editorHandleRef,
+    () => ({
       focus: () => viewRef.current?.focus(),
       undo: () => {
         const view = viewRef.current;
@@ -491,11 +497,9 @@ export function AtomicCodeMirrorEditor({
           ),
         });
       },
-    };
-    return () => {
-      if (editorHandleRef.current) editorHandleRef.current = null;
-    };
-  }, [editorHandleRef]);
+    }),
+    [],
+  );
 
   return <div ref={rootRef} className="atomic-cm-editor" />;
 }
@@ -558,22 +562,6 @@ function revealInitialMatch(
       setInitialReveal.of({ from, to }),
       EditorView.scrollIntoView(from, { y: 'start', yMargin: 72 }),
     ],
-  });
-
-  // After CM6 paints the highlight, try to scroll the line NEAR THE
-  // TOP of whatever scrolls above it — CM6's built-in scrollIntoView
-  // only pins the position to the view's own scroller, which is fine
-  // until the editor is embedded in a larger scrolling surface
-  // (common in reader shells). Walk to find the actual scroll parent
-  // and align there.
-  requestAnimationFrame(() => {
-    if (viewRef.current !== view) return;
-    const el =
-      view.dom.querySelector('.cm-initialRevealMatch')?.closest('.cm-line') ??
-      view.dom.querySelector('.cm-initialRevealMatch');
-    if (el instanceof HTMLElement) {
-      scrollMatchNearTop(el, 72);
-    }
   });
 
   if (clearRevealTimerRef.current !== null) {
@@ -639,34 +627,6 @@ function buildRevealCandidates(queryText: string): string[] {
   return [...candidates].filter(
     (candidate) => candidate.length >= 12 || candidate === trimmed,
   );
-}
-
-function scrollMatchNearTop(match: HTMLElement, offset: number) {
-  const scrollParent = findScrollParent(match);
-  if (!scrollParent) {
-    match.scrollIntoView({ behavior: 'smooth', block: 'start' });
-    return;
-  }
-  const parentRect = scrollParent.getBoundingClientRect();
-  const matchRect = match.getBoundingClientRect();
-  const nextTop =
-    scrollParent.scrollTop + (matchRect.top - parentRect.top) - offset;
-  scrollParent.scrollTo({ top: Math.max(0, nextTop), behavior: 'smooth' });
-}
-
-function findScrollParent(node: HTMLElement): HTMLElement | null {
-  let current: HTMLElement | null = node.parentElement;
-  while (current) {
-    const { overflowY } = window.getComputedStyle(current);
-    if (
-      (overflowY === 'auto' || overflowY === 'scroll') &&
-      current.scrollHeight > current.clientHeight
-    ) {
-      return current;
-    }
-    current = current.parentElement;
-  }
-  return null;
 }
 
 // ---------------------------------------------------------------------

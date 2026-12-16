@@ -197,6 +197,17 @@ const nextActivatedAt = (state: OpenItemsState): number => {
   return latest
 }
 
+/** A pending search reveal belongs to one activation of the ring. */
+const entriesAfterActivation = (
+  entries: OpenItemEntry[],
+  key: OpenItemKey,
+  activatedAt: number,
+): OpenItemEntry[] =>
+  entries.map((entry) => {
+    if (entry.key === key) return { ...entry, lastActivatedAt: activatedAt, revealText: null }
+    return entry.revealText ? { ...entry, revealText: null } : entry
+  })
+
 /**
  * Make `key` active in place without reordering the stack, record the outgoing
  * entry on the back stack, and update its recency timestamp for LRU eviction.
@@ -215,9 +226,7 @@ export const activate = (
   if (state.activeKey === key) {
     return {
       ...state,
-      openItems: state.openItems.map((item) =>
-        item.key === key ? { ...item, lastActivatedAt: activatedAt } : item,
-      ),
+      openItems: entriesAfterActivation(state.openItems, key, activatedAt),
     }
   }
 
@@ -234,9 +243,10 @@ export const activate = (
       ? state.backStack
       : [...state.backStack, state.activeKey]
 
-  const openItems = state.openItems
-    .filter((item) => !discardOutgoing || item.key !== outgoing.key)
-    .map((item) => (item.key === key ? { ...item, lastActivatedAt: activatedAt } : item))
+  const retained = discardOutgoing
+    ? state.openItems.filter((item) => item.key !== outgoing.key)
+    : state.openItems
+  const openItems = entriesAfterActivation(retained, key, activatedAt)
 
   // Invariant: the back stack holds where you have *been*, so it never
   // contains the entry you are on now.
@@ -368,6 +378,7 @@ export const openNewDraft = (
       },
       categoryInputValue: options.categoryLabel ?? "",
       autofocus: true,
+      revealText: null,
       lastActivatedAt: activatedAt,
       editorSessionId: reusable.editorSessionId + 1,
     }
@@ -383,7 +394,9 @@ export const openNewDraft = (
         ...state,
         activeKey: reusable.key,
         backStack,
-        openItems: state.openItems.map((entry) => (entry.key === reusable.key ? reused : entry)),
+        openItems: entriesAfterActivation(state.openItems, reusable.key, activatedAt).map((entry) =>
+          entry.key === reusable.key ? reused : entry,
+        ),
       },
       removed: [],
     }
@@ -425,9 +438,7 @@ export const goBack = (state: OpenItemsState): OpenItemsState => {
     const activatedAt = nextActivatedAt(state)
     return {
       ...state,
-      openItems: state.openItems.map((item) =>
-        item.key === key ? { ...item, lastActivatedAt: activatedAt } : item,
-      ),
+      openItems: entriesAfterActivation(state.openItems, key, activatedAt),
       activeKey: key,
       backStack,
     }
@@ -468,9 +479,7 @@ export const closeEntry = (
     state: {
       ...orphaned,
       activeKey: nextKey,
-      openItems: orphaned.openItems.map((item) =>
-        item.key === nextKey ? { ...item, lastActivatedAt: activatedAt } : item,
-      ),
+      openItems: entriesAfterActivation(orphaned.openItems, nextKey, activatedAt),
       backStack: orphaned.backStack.filter((item) => item !== nextKey),
     },
     removed: [entry],
