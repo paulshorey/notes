@@ -111,29 +111,14 @@ export const writeItemsCache = (
   }
 }
 
-type CacheListField = "items" | "categories" | "statuses" | "tags"
+export type WorkspaceLists = Pick<ItemsCacheSnapshot, "items" | "categories" | "statuses" | "tags">
 
-type CacheListValue<K extends CacheListField> = K extends "items"
-  ? ItemRecord[]
-  : K extends "categories"
-    ? CategoryRecord[]
-    : K extends "statuses"
-      ? StatusRecord[]
-      : TagRecord[]
-
-/**
- * Update a single list inside the cached snapshot without rewriting the whole
- * thing. Used by `loadItems` / `loadCategories` / `loadTags` so each successful
- * fetch keeps the persisted snapshot fresh.
- *
- * Silently no-ops when there is no existing snapshot, or when the snapshot
- * belongs to a different user.
- */
-export const updateItemsCacheList = <K extends CacheListField>(
+/** Update one list in the current account and workspace's cached snapshot. */
+export const updateItemsCacheList = <K extends keyof WorkspaceLists>(
   userId: number,
   workspaceId: number,
   field: K,
-  value: CacheListValue<K>,
+  value: WorkspaceLists[K],
 ): void => {
   if (!isBrowser()) return
 

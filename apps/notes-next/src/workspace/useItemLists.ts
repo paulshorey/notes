@@ -2,9 +2,7 @@
 
 import type { ItemRecord } from "@lib/db-items"
 import { useCallback, useLayoutEffect, useMemo, useReducer, useRef } from "react"
-import { readJson } from "@/lib/api"
 import { requestItemSearch, searchResultsWithCurrentItems } from "@/lib/itemSearch"
-import { updateItemsCacheList } from "@/lib/itemsCache"
 import {
   type DisplayItemItem,
   buildCategoryItemGroups,
@@ -12,6 +10,7 @@ import {
   getItemSortTime,
 } from "@/lib/itemGroups"
 import { type StatusItemGroup, type TagItemGroup } from "@/components/items/ResultsColumn"
+import { useWorkspaceStore } from "@/stores/workspaceStore"
 import { compareItemGroups } from "@/workspace/shared"
 import type { WorkspaceStateOutput } from "./useWorkspaceState"
 import type { WorkspaceDataOutput } from "./useWorkspaceData"
@@ -23,12 +22,9 @@ export function useItemLists(
   const {
     activeView,
     activeWorkspaceId,
-    activeWorkspaceIdRef,
     categories,
     items,
-    loadCategories,
-    loadItems,
-    loadTags,
+    loadLists,
     notesViewHiddenKinds,
     remapEntriesAfterCategoryChange,
     searchMode,
@@ -37,7 +33,6 @@ export function useItemLists(
     setSearchErrorMessage,
     setSearchLoading,
     setSearchResults,
-    setStatuses,
     statuses,
     tags,
     trimmedSearchQuery,
@@ -185,38 +180,14 @@ export function useItemLists(
 
   const refreshResults = useCallback(
     async (userId: number) => {
-      const workspaceId = activeWorkspaceIdRef.current
-      if (workspaceId === null) return { latestItems: [], latestCategories: [], latestTags: [] }
-      const [latestItems, latestCategories, latestTags, statusData] = await Promise.all([
-        loadItems(userId),
-        loadCategories(userId),
-        loadTags(userId),
-        fetch(`/api/statuses?workspaceId=${workspaceId}`, { cache: "no-store" }).then(
-          readJson<import("@lib/db-items").StatusesResponse>,
-        ),
-      ])
-      if (activeWorkspaceIdRef.current !== workspaceId)
-        return { latestItems: [], latestCategories: [], latestTags: [] }
-      setStatuses(statusData.statuses)
-      updateItemsCacheList(userId, workspaceId, "statuses", statusData.statuses)
-      remapEntriesAfterCategoryChange(
-        latestItems,
-        latestCategories,
-        statusData.statuses,
-        latestTags,
-      )
-      refreshSearch()
-      return { latestItems, latestCategories, latestTags }
+      const { activeWorkspaceId: workspaceId } = useWorkspaceStore.getState()
+      if (workspaceId === null) return
+      const current = await loadLists(userId, workspaceId, (lists) => {
+        remapEntriesAfterCategoryChange(lists.items, lists.categories, lists.statuses, lists.tags)
+      })
+      if (current) refreshSearch()
     },
-    [
-      activeWorkspaceIdRef,
-      loadItems,
-      loadCategories,
-      loadTags,
-      setStatuses,
-      remapEntriesAfterCategoryChange,
-      refreshSearch,
-    ],
+    [loadLists, remapEntriesAfterCategoryChange, refreshSearch],
   )
 
   return {
