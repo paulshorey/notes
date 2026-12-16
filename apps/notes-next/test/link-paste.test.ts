@@ -169,7 +169,7 @@ test("replacing a complete destination encloses only URLs that need delimiters",
     ["https://example.com/Foo_(bar)", "https://example.com/Foo_(bar)"],
     ["https://example.com/(", "<https://example.com/(>"],
     ["https://example.com/)", "<https://example.com/)>"],
-  ]) {
+  ] as const) {
     for (const [doc, from, to, expected] of [
       ["[a]()", 4, 4, `[a](${target})`],
       ['[a](old "title")', 4, 7, `[a](${target} "title")`],
@@ -214,8 +214,8 @@ test("Shift leaves the selection alone when the clipboard has no plain text", ()
   assert.equal(view.state.selection.main.to, 8)
 })
 
-test("release, focus loss and an unshifted keydown restore normal paste", () => {
-  for (const reset of ["keyup", "blur", "keydown"] as const) {
+test("release, focus loss, an unshifted keydown and a context menu restore normal paste", () => {
+  for (const reset of ["keyup", "blur", "keydown", "contextmenu"] as const) {
     const { handlers, view, event } = pasteFixture("", [0, 0])
     handlers.keydown({ shiftKey: true })
     handlers[reset]({ shiftKey: false })
@@ -239,17 +239,31 @@ test("a copied anchor supplies the target but the selection supplies the label",
 
 test("selecting an entire link or its label changes only the target", () => {
   const doc = '[**label**](old "title")'
+  const expected = `[**label**](${url} "title")`
   for (const range of [
     [0, doc.length],
     [1, 10],
   ] as const) {
-    assert.equal(paste(doc, [...range]).doc.toString(), `[**label**](${url} "title")`)
+    const state = paste(doc + " next", [...range])
+    assert.equal(state.doc.toString(), expected + " next")
+    assert.equal(state.selection.main.head, expected.length)
   }
   assert.equal(paste("[label]()", [1, 6]).doc.toString(), `[label](${url})`)
 })
 
+test("link reference names stay literal without changing the reference syntax", () => {
+  assert.equal(paste("[label][ref]", [8, 11]).doc.toString(), `[label][${url}]`)
+  assert.equal(paste("[label][]", [8, 8]).doc.toString(), `[label][${url}]`)
+  assert.equal(paste("[ref]: old", [10, 10]).doc.toString(), `[ref]: old${url}`)
+})
+
 test("code keeps literal URLs, adjacent prose gets a Markdown link", () => {
   assert.equal(paste("`x`", [1, 2]).doc.toString(), "`" + url + "`")
+  assert.equal(paste("see `x`", [4, 4]).doc.toString(), `see ${link}\`x\``)
+  assert.equal(paste("`x`", [0, 3]).doc.toString(), `[\`x\`](${url})`)
   assert.equal(paste("```js\n\n```", [6, 6]).doc.toString(), "```js\n" + url + "\n```")
+  assert.equal(paste("```js\n", [6, 6]).doc.toString(), "```js\n" + url)
+  assert.equal(paste("    code", [8, 8]).doc.toString(), "    code" + url)
+  assert.equal(paste("```js\n\n```", [10, 10]).doc.toString(), "```js\n\n```" + link)
   assert.equal(paste("[a](b)", [6, 6]).doc.toString(), "[a](b)" + link)
 })

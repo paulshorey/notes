@@ -125,35 +125,50 @@ function linkChange(state: EditorState, range: SelectionRange, link: ParsedHtmlA
   // Resolve against the outer Markdown tree even in a fenced language.
   for (let node: SyntaxNode | null = tree.resolve(from, 1); node; node = node.parent) {
     if (node.to < to) continue
-    if (node.name === "InlineCode" || node.name === "FencedCode" || node.name === "CodeBlock") {
+    const inside = from > node.from && to < node.to
+    if ((node.name === "InlineCode" && inside) || node.name === "FencedCode" || node.name === "CodeBlock") {
       return literal
     }
     if (node.name === "Link" || node.name === "Image") {
       const [open, close, destination, end] = node.getChildren("LinkMark")
-      if (!open || !close || !destination || !end) continue
+      if (!open || !close || !destination || !end || state.sliceDoc(destination.from, destination.to) !== "(") {
+        if (inside && node.getChild("LinkLabel")) return literal
+        continue
+      }
 
       const wholeLink = from === node.from && to === node.to
       const label = from === open.to && to === close.from && !range.empty
+      const url = node.getChild("URL")
       if (node.name === "Link" && (wholeLink || (label && state.selection.ranges.length === 1))) {
         // Keep Markdown inside the label and any optional title intact.
-        const url = node.getChild("URL")
+        const targetFrom = url?.from ?? destination.to
+        const targetTo = url?.to ?? destination.to
+        const insert = formatDestinationHref(href)
         return {
-          from: url?.from ?? destination.to,
-          to: url?.to ?? destination.to,
-          insert: formatDestinationHref(href),
+          from: targetFrom,
+          to: targetTo,
+          insert,
+          cursor: node.to + insert.length - (targetTo - targetFrom),
         }
       }
-      if (from > node.from && to < node.to) {
-        const url = node.getChild("URL")
+      if (inside) {
         const replacesDestination = url
           ? from === url.from && to === url.to
           : from >= destination.to && to <= end.from
         return replacesDestination ? { from, to, insert: formatDestinationHref(href) } : literal
       }
+      if (from >= destination.to && to === node.to) return literal
     }
-    if (node.name === "Autolink" && from > node.from && to < node.to) return literal
+    if (node.name === "Autolink" && inside) return literal
     if (node.name === "LinkReference" && from > node.from) {
       return literal
+    }
+  }
+
+  if (range.empty) {
+    for (let node: SyntaxNode | null = tree.resolve(from, -1); node?.to === from; node = node.parent) {
+      if (node.name === "CodeBlock" || node.name === "LinkReference") return literal
+      if (node.name === "FencedCode" && node.getChildren("CodeMark").length === 1) return literal
     }
   }
 
@@ -191,12 +206,15 @@ export function createPasteHandlers(
     shift = event.shiftKey
   }
 
+  function resetShift() {
+    shift = false
+  }
+
   return {
     keydown: trackShift,
     keyup: trackShift,
-    blur() {
-      shift = false
-    },
+    blur: resetShift,
+    contextmenu: resetShift,
     paste(event: { clipboardData: Pick<DataTransfer, "getData"> | null }, view: PasteView) {
       const data = event.clipboardData
       const { state } = view
@@ -219,8 +237,8 @@ export function createPasteHandlers(
       if (!link) return false
 
       const transaction = state.changeByRange((range) => {
-        const changes = linkChange(state, range, link)
-        return { changes, range: EditorSelection.cursor(changes.from + changes.insert.length) }
+        const { cursor, ...changes } = linkChange(state, range, link)
+        return { changes, range: EditorSelection.cursor(cursor ?? changes.from + changes.insert.length) }
       })
       view.dispatch({ ...transaction, scrollIntoView: true, userEvent: "input.paste" })
       return true

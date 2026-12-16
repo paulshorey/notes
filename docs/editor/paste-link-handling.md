@@ -1,7 +1,9 @@
 # Pasting links in Notes
 
-Hold Shift while pasting to insert the clipboard’s plain text. **Shift+Cmd+V** on
-Mac and **Shift+Ctrl+V** on Windows replace the selection or insert at the caret.
+Hold Shift during a system paste to insert the clipboard’s plain text at the
+caret or over the selection. Use your browser’s plain-paste shortcut, typically
+**Shift+Cmd+V** on Mac or **Shift+Ctrl+V** on Windows. On Mac, the system
+**Paste and Match Style** shortcut is **Option+Shift+Cmd+V**. [Apple’s shortcut guide](https://support.apple.com/en-us/102553).
 This works with either setting of **Paste URLs as markdown links** in the account menu.
 
 With the preference on, Notes recognizes one HTTP or HTTPS URL, or a single
@@ -38,9 +40,9 @@ text into a link when the clipboard holds a URL. At a caret the URL stays plain.
 [AtomicEditor](../../apps/notes-next/src/components/editor/AtomicEditor.tsx)
 passes a [high-priority handler](../../apps/notes-next/src/components/editor/extensions/linkPaste.ts)
 to the shared editor. Each editor tracks Shift on keyboard events and clears
-it on blur. The handler consumes Shift-paste before any Markdown processing,
-including CodeMirror’s built-in URL handler. Each edit uses one `input.paste`
-transaction, so Undo restores the original text.
+it on blur or when the context menu opens. The handler consumes Shift-paste
+before any Markdown processing, including CodeMirror’s built-in URL handler.
+Each edit uses one `input.paste` transaction, so Undo restores the original text.
 
 Run the [focused tests](../../apps/notes-next/test/link-paste.test.ts) from the
 repository root with `pnpm --filter notes-next exec node --import tsx --test test/link-paste.test.ts`.
