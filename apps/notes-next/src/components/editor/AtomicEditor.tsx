@@ -6,6 +6,7 @@ import { Prec } from "@codemirror/state"
 import { EditorView, keymap, placeholder } from "@codemirror/view"
 import React from "react"
 import { linkPasteHandler } from "@/components/editor/extensions/linkPaste"
+import { noteDocument, noteText, trailingLine } from "./extensions/trailingLine"
 import styles from "./AtomicEditor.module.css"
 
 const AUTO_HEIGHT_THEME = Prec.high(
@@ -85,7 +86,7 @@ export const AtomicEditor = React.forwardRef<AtomicEditorHandle, AtomicEditorPro
       ]
 
       if (autoHeight) {
-        next.push(AUTO_HEIGHT_THEME)
+        next.push(AUTO_HEIGHT_THEME, trailingLine)
       }
 
       if (placeholderText) {
@@ -145,15 +146,18 @@ export const AtomicEditor = React.forwardRef<AtomicEditorHandle, AtomicEditorPro
       [onLinkClick],
     )
 
-    const handleMarkdownChange = React.useCallback((markdown: string) => {
-      onUpdateRef.current?.(markdown)
-    }, [])
+    const handleMarkdownChange = React.useCallback(
+      (markdown: string) => {
+        onUpdateRef.current?.(autoHeight ? noteText(markdown) : markdown)
+      },
+      [autoHeight],
+    )
 
     return (
       <div className={`${styles.editor} ${autoHeight ? styles.autoHeight : ""} ${className ?? ""}`}>
         <AtomicCodeMirrorEditor
           documentId={resolvedDocumentId}
-          markdownSource={value}
+          markdownSource={autoHeight ? noteDocument(value) : value}
           onMarkdownChange={handleMarkdownChange}
           onLinkClick={handleLinkClick}
           editorHandleRef={editorHandleRef}

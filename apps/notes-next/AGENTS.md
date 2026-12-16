@@ -130,8 +130,10 @@ between views, so the session, the open-item ring, and pending saves carry acros
   a clock, and an item that qualifies for both has both icons. Opening an item
   without a time block from the timeline's sidebar opens the note editor.
   Every view edits through `ItemEditor`. The `note` view stacks every entry in the
-  open-item ring vertically, each auto-sized to its content with its own toolbar, save
-  status indicator, and close button, inside one scrollable column. Newly opened or added
+  open-item ring vertically in one scrollable column. A lone editor fills the column.
+  Stacked editors size to their content. The note editor keeps a writable final line
+  outside the saved text, with toolbar controls floating over its right edge. Each
+  editor has its own save indicator and close button. Newly opened or added
   entries appear at the top; clicking or selecting an already-open entry keeps cards in
   place (scrolling to it on sidebar/Recent selection) while updating `activeKey` and
   eviction recency. The `task` view opens a fixed-height `ItemEditor` in a dialog over the
@@ -257,11 +259,11 @@ For a category with items or for a subcategory, the dialog offers either keeping
 the items (unfiled from the group) or permanently deleting them. Category and
 subcategory menus also offer Move; `planGroupMove` in `src/lib/itemGroupActions.ts`
 lists the destinations and why one would be refused, so the dialog says so before
-sending. The item editor and sidebar item and group menus anchor the shared
-workspace picker to their menu trigger. Choosing a workspace applies the move.
-Submitting a new name creates the workspace in the move transaction. The picker
-blocks background edits while open so the move cannot discard edits made after
-its preview. Apply within-workspace filing changes through
+sending. The editor and sidebar item menus use the shared Workspace picker.
+Choosing a destination starts the item move, which settles edits before preview.
+Group menus preview the group when opening the destination picker. Workspace moves
+block background edits from preparation through application. Submitting a new
+name creates the workspace in the move transaction. Apply within-workspace filing changes through
 `applyItemGroupResultToCategories` and `refileAfterGroupResult`. A deletion or
 workspace move refreshes workspace and vocabulary lists after cleanup. A workspace is
 removed only by the delete button beside it in the workspace picker

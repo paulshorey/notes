@@ -10,7 +10,7 @@
 }
 
 .formColumnAutoHeight {
-  flex: 0 0 auto;
+  flex: 1 0 auto;
   overflow: visible;
 }
 
@@ -50,7 +50,7 @@
 }
 
 .formAutoHeight {
-  flex: 0 0 auto;
+  flex: 1 0 auto;
   height: auto;
   overflow: visible;
 }
@@ -144,7 +144,17 @@
 }
 
 .formAutoHeight .formToolbar {
-  padding-block-start: 0;
+  position: relative;
+  z-index: 1;
+  flex-wrap: wrap;
+  margin-top: -28px;
+  padding-block: 0 4px;
+  pointer-events: none;
+}
+
+/* Only controls intercept clicks on the editor's trailing line. */
+.formAutoHeight .formToolbar > * {
+  pointer-events: auto;
 }
 
 .categoryControls {
@@ -355,13 +365,6 @@
 .morePanel .dateField {
   flex: none;
   width: 100%;
-}
-
-.workspaceValue {
-  color: var(--g-color-text-secondary);
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
 }
 
 .dateInput {
