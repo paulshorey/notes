@@ -91,9 +91,17 @@ export const AtomicEditor = React.forwardRef<AtomicEditorHandle, AtomicEditorPro
     }, [initialRevealText, noteMode, onRevealApplied, resolvedDocumentId])
 
     React.useEffect(() => {
-      // The child mounts its CodeMirror view before this effect runs.
-      const editor = editorHandleRef.current
-      if (editor && takeFocusRequest?.()) editor.focus()
+      if (!takeFocusRequest) return
+      // Strict Mode replays mounts. Only consume the request for an editor that stays mounted.
+      let cancelled = false
+      queueMicrotask(() => {
+        if (cancelled) return
+        const editor = editorHandleRef.current
+        if (editor && takeFocusRequest()) editor.focus()
+      })
+      return () => {
+        cancelled = true
+      }
     }, [takeFocusRequest])
 
     const handleLinkClick = React.useCallback(
