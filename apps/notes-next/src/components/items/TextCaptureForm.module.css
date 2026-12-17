@@ -154,14 +154,16 @@
   width: fit-content;
   max-width: calc(100% - 48px);
   flex-wrap: wrap;
-  border-start-start-radius: 14px;
-  background-color: var(--g-color-base-background);
+  gap: 0;
   padding-block: 0 4px;
   pointer-events: none;
 }
 
-/* The blank part of the bottom row belongs to the editor. */
+/* Back the controls with a continuous surface per row, leaving empty row space open. */
 .noteForm .formToolbar > * {
+  border-inline: 3px solid transparent;
+  border-radius: 0;
+  background-color: var(--g-color-base-background);
   pointer-events: auto;
 }
 
