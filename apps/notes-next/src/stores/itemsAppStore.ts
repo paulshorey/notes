@@ -124,11 +124,6 @@ type Actions = {
     categoryLabel?: string
   }) => OpenItemEntry[]
   activateEntry: (key: OpenItemKey) => void
-  /**
-   * Focus an already-open entry in place (e.g. clicking into a stacked editor)
-   * without reordering, discarding empty drafts, or counting as an open request.
-   */
-  focusEntry: (key: OpenItemKey) => void
   closeEntry: (key: OpenItemKey) => OpenItemEntry[]
   closeEntriesForItem: (itemId: ItemRef) => OpenItemEntry[]
   patchEntry: (
@@ -263,7 +258,6 @@ export const useItemsAppStore = create<ItemsAppStore>((set, get) => {
       openItemsSlice(get()),
       item,
       get().maxOpenItems,
-      { discardEmptyOutgoing: !get().activeViewAlwaysShowsEditor },
     )
     commitRingWithClaim(state, { opened: true })
     return removed
@@ -274,16 +268,8 @@ export const useItemsAppStore = create<ItemsAppStore>((set, get) => {
     return removed
   },
   activateEntry: (key) => {
-    const state = activateEntryIn(openItemsSlice(get()), key, get().maxOpenItems, {
-      discardEmptyOutgoing: !get().activeViewAlwaysShowsEditor,
-    })
+    const state = activateEntryIn(openItemsSlice(get()), key, get().maxOpenItems)
     commitRingWithClaim(state, { opened: true })
-  },
-  focusEntry: (key) => {
-    const state = activateEntryIn(openItemsSlice(get()), key, get().maxOpenItems, {
-      discardEmptyOutgoing: false,
-    })
-    commitRingWithClaim(state)
   },
   closeEntry: (key) => {
     const prevOpenCount = get().openItems.length

@@ -17,7 +17,7 @@ interface TextEditorControlProps extends DraftControlProps<TextDraft> {
   documentId: string | number
   autofocus: boolean
   focusNonce?: number
-  autoHeight?: boolean
+  noteMode?: boolean
   revealText?: string | null
   onRevealApplied?: () => void
   placeholder?: string
@@ -30,7 +30,7 @@ export function TextEditorControl({
   documentId,
   autofocus,
   focusNonce = 0,
-  autoHeight = false,
+  noteMode = false,
   revealText = null,
   onRevealApplied,
   placeholder,
@@ -39,7 +39,7 @@ export function TextEditorControl({
     <AtomicEditor
       autofocus={autofocus}
       focusNonce={focusNonce}
-      autoHeight={autoHeight}
+      noteMode={noteMode}
       documentId={documentId}
       initialRevealText={revealText}
       onRevealApplied={onRevealApplied}

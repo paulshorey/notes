@@ -4,23 +4,13 @@ import { useCallback } from "react"
 import { TextCaptureForm } from "@/components/items/TextCaptureForm"
 import { itemHeadline } from "@/lib/strings"
 import { selectActiveEntry, useItemsAppStore } from "@/stores/itemsAppStore"
-import type { OpenItemEntry } from "@/stores/openItems"
+import { isEmptyDraft } from "@/stores/openItems"
 import { useItemsWorkspace } from "@/workspace/ItemsWorkspaceProvider"
-import { EMPTY_ITEM_FORM, EMPTY_PENDING_TAG_LABELS } from "@/workspace/shared"
+import { EMPTY_PENDING_TAG_LABELS } from "@/workspace/shared"
 
 interface ItemEditorProps {
-  /**
-   * Bind this editor to a specific open-ring entry (used by the stacked `note` view).
-   * When omitted, binds to the active entry (used by dialogs such as the `task` view).
-   */
-  entry?: OpenItemEntry | null
-  autoHeight?: boolean
-  editorAutofocus?: boolean
-  editorFocusNonce?: number
   allowSearchReveal?: boolean
-  canClose?: boolean
   onClose?: () => void
-  onCloseEntry?: () => void
 }
 
 /**
@@ -28,25 +18,18 @@ interface ItemEditorProps {
  * Whichever view shows it, it edits the same entry, so an item opened from two views is
  * one draft.
  */
-export function ItemEditor({
-  entry,
-  autoHeight = false,
-  editorAutofocus,
-  editorFocusNonce = 0,
-  allowSearchReveal = true,
-  canClose = false,
-  onClose,
-  onCloseEntry,
-}: ItemEditorProps) {
+export function ItemEditor({ allowSearchReveal = true, onClose }: ItemEditorProps) {
   const {
     activeEntry,
+    activeForm,
     activeView,
     categories,
     createCategoryPending,
     createStatusPending,
     createTagPending,
     handleAddItemInCategory,
-    handleCancelEdit,
+    handleAddItem,
+    handleCloseOpenItem,
     handleCreateCategory,
     handleCreateStatus,
     handleCreateSubcategory,
@@ -54,19 +37,18 @@ export function ItemEditor({
     handleSelectStatus,
     handleSelectSubcategory,
     handleTagValuesChange,
-    setActiveForm,
+    openItems,
     setFormForEntry,
     statuses,
     tags,
     user,
   } = useItemsWorkspace()
 
-  const targetEntry = entry !== undefined ? entry : activeEntry
-  const targetKey = targetEntry?.key ?? null
-  const targetUid = targetEntry?.uid
-  const activation = targetEntry?.lastActivatedAt
-  const revealText =
-    allowSearchReveal && targetKey === activeEntry?.key ? (targetEntry?.revealText ?? null) : null
+  const noteMode = activeView.kind === "note"
+  const targetKey = activeEntry?.key ?? null
+  const targetUid = activeEntry?.uid
+  const activation = activeEntry?.lastActivatedAt
+  const revealText = allowSearchReveal ? (activeEntry?.revealText ?? null) : null
   const acknowledgeReveal = useCallback(() => {
     if (targetKey === null || revealText === null) return
     const state = useItemsAppStore.getState()
@@ -80,33 +62,34 @@ export function ItemEditor({
       state.patchEntry(targetKey, { revealText: null })
     }
   }, [activation, revealText, targetKey, targetUid])
-  const form = targetEntry?.form ?? EMPTY_ITEM_FORM
-  const closeLabel =
-    onCloseEntry !== undefined ? `Close “${itemHeadline(form.description)}”` : undefined
+  const identity = targetUid ?? targetKey ?? "none"
+  const closeNote = noteMode && activeEntry ? () => handleCloseOpenItem(activeEntry.key) : undefined
+  const canClose = Boolean(
+    onClose || (activeEntry && (openItems.length > 1 || !isEmptyDraft(activeEntry))),
+  )
 
   return (
     <TextCaptureForm
+      key={identity}
       prominent={activeView.editorProminent}
-      onClose={onClose}
-      autoHeight={autoHeight}
-      saveStatus={targetEntry?.saveStatus ?? "idle"}
+      onClose={onClose ?? closeNote}
+      noteMode={noteMode}
+      saveStatus={activeEntry?.saveStatus ?? "idle"}
       canClose={canClose}
-      closeLabel={closeLabel}
-      form={form}
-      setForm={targetKey !== null ? (value) => setFormForEntry(targetKey, value) : setActiveForm}
-      editingItemId={targetEntry?.itemId ?? null}
+      closeLabel={closeNote ? `Close “${itemHeadline(activeForm.description)}”` : undefined}
+      form={activeForm}
+      setForm={(value) => {
+        if (targetKey !== null) setFormForEntry(targetKey, value)
+      }}
+      editingItemId={activeEntry?.itemId ?? null}
       userPresent={Boolean(user)}
       categories={categories}
       statuses={statuses}
       tags={tags}
-      pendingTagLabels={targetEntry?.pendingTagLabels ?? EMPTY_PENDING_TAG_LABELS}
-      // The editor holds one document per entry, named by the entry's uid. A ring key
-      // is not enough: each workspace has its own ring, and the first draft in each
-      // has the same key, so the editor would keep showing the other workspace's text.
-      entryIdentity={targetEntry?.uid ?? targetEntry?.key ?? "none"}
-      descriptionEditorSessionId={`${targetEntry?.uid ?? targetEntry?.key ?? "none"}:${targetEntry?.editorSessionId ?? 0}`}
-      editorAutofocus={editorAutofocus ?? targetEntry?.autofocus ?? false}
-      editorFocusNonce={editorFocusNonce}
+      pendingTagLabels={activeEntry?.pendingTagLabels ?? EMPTY_PENDING_TAG_LABELS}
+      descriptionEditorSessionId={`${identity}:${activeEntry?.editorSessionId ?? 0}`}
+      editorAutofocus={activeEntry?.autofocus ?? false}
+      editorFocusNonce={noteMode ? activation : undefined}
       editorRevealText={revealText}
       onEditorRevealApplied={acknowledgeReveal}
       createCategoryPending={createCategoryPending}
@@ -119,9 +102,8 @@ export function ItemEditor({
       onCreateCategory={(label) => handleCreateCategory(label, targetKey)}
       onCreateStatus={(label) => handleCreateStatus(label, targetKey)}
       onTagValuesChange={(values) => handleTagValuesChange(values, targetKey)}
-      onCancelEdit={onCloseEntry ?? handleCancelEdit}
-      onAddItem={handleCancelEdit}
-      onAddItemInCategory={() => handleAddItemInCategory(targetKey)}
+      onAddItem={handleAddItem}
+      onAddItemInCategory={handleAddItemInCategory}
     />
   )
 }

@@ -97,9 +97,9 @@ test("an unopened search reveal expires on another open request or a step back",
 })
 
 test("an unopened search reveal expires when opening reuses the blank draft", () => {
-  const key = itemEntryKey(1)
   const { state: withDraft } = openNewDraft(openItems([1]))
-  const selected = patchEntry(activate(withDraft, key, 10, { discardEmptyOutgoing: false }), key, {
+  const key = withDraft.activeKey!
+  const selected = patchEntry(withDraft, key, {
     revealText: "phrase",
   })
 
@@ -265,24 +265,7 @@ test("walking away from an untouched draft discards it", () => {
   assert.equal(next.backStack.length, 0)
 })
 
-test("in-place focus keeps an untouched draft in the stack so cards do not shift", () => {
-  const { state: withDraft } = openNewDraft(openItems([1]), { statusId: 4 })
-  const draftKey = withDraft.activeKey!
-
-  const focused = activate(withDraft, itemEntryKey(1), 10, { discardEmptyOutgoing: false })
-
-  assert.equal(focused.activeKey, itemEntryKey(1))
-  assert.deepEqual(keys(focused), [draftKey, itemEntryKey(1)])
-
-  // Pressing + again reuses that inactive top draft with fresh defaults rather than inheriting its status.
-  const { state: reused } = openNewDraft(focused, { categoryId: 7, categoryLabel: "work" })
-  assert.equal(reused.activeKey, draftKey)
-  assert.deepEqual(keys(reused), [draftKey, itemEntryKey(1)])
-  assert.equal(getActiveEntry(reused)?.form.selectedCategoryId, 7)
-  assert.equal(getActiveEntry(reused)?.form.selectedStatusId, null)
-})
-
-test("closing an active middle card keeps the remaining stack order intact", () => {
+test("closing an active note returns to the previous note and keeps the other entries", () => {
   let state = openItems([1, 2, 3])
   state = activate(state, itemEntryKey(2))
   assert.deepEqual(keys(state), [itemEntryKey(3), itemEntryKey(2), itemEntryKey(1)])
@@ -390,18 +373,13 @@ test("a view takes over only the active entry", () => {
   )
 })
 
-test("openNewDraft does not jump down the stack to reuse an empty draft below index 0", () => {
-  const { state: withDraft } = openNewDraft(openItems([1]), {})
-  const draftKey = withDraft.activeKey!
-  const focused = activate(withDraft, itemEntryKey(1), 10, { discardEmptyOutgoing: false })
-  const { state: withNewTop } = openExistingItem(focused, makeItem(2))
-  assert.deepEqual(keys(withNewTop), [itemEntryKey(2), draftKey, itemEntryKey(1)])
-
-  const { state: added } = openNewDraft(withNewTop, {})
-
-  assert.notEqual(added.activeKey, draftKey)
-  assert.equal(added.openItems[0]?.key, added.activeKey)
-  assert.deepEqual(keys(added), [added.activeKey!, itemEntryKey(2), draftKey, itemEntryKey(1)])
+test("new note reuses the active empty draft even when restored below another entry", () => {
+  const { state: withDraft } = openNewDraft(openItems([1]))
+  const restored = { ...withDraft, openItems: [...withDraft.openItems].reverse() }
+  const { state: added } = openNewDraft(restored, { categoryId: 7 })
+  assert.equal(added.activeKey, restored.activeKey)
+  assert.deepEqual(keys(added), keys(restored))
+  assert.equal(getActiveEntry(added)?.form.selectedCategoryId, 7)
 })
 
 test("unsettled cleared drafts are neither reused by openNewDraft nor discarded by activate", () => {

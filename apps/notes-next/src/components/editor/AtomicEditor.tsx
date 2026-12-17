@@ -3,24 +3,10 @@
 import { AtomicCodeMirrorEditor, type AtomicCodeMirrorEditorHandle } from "@atomic-editor/editor"
 import "@atomic-editor/editor/styles.css"
 import { Prec } from "@codemirror/state"
-import { EditorView, keymap, placeholder } from "@codemirror/view"
+import { keymap, placeholder } from "@codemirror/view"
 import React from "react"
 import { noteDocument, noteText, trailingLine } from "./extensions/trailingLine"
 import styles from "./AtomicEditor.module.css"
-
-const AUTO_HEIGHT_THEME = Prec.high(
-  EditorView.theme({
-    "&": {
-      height: "auto",
-    },
-    ".cm-scroller": {
-      overflow: "visible",
-    },
-    ".cm-content": {
-      paddingBottom: "0",
-    },
-  }),
-)
 
 export type AtomicEditorHandle = AtomicCodeMirrorEditorHandle
 
@@ -31,7 +17,7 @@ export type AtomicEditorProps = {
   placeholder?: string
   autofocus?: boolean
   focusNonce?: number
-  autoHeight?: boolean
+  noteMode?: boolean
   className?: string
   documentId?: string | number | null
   initialSearchText?: string | null
@@ -48,7 +34,7 @@ export const AtomicEditor = React.forwardRef<AtomicEditorHandle, AtomicEditorPro
       placeholder: placeholderText,
       autofocus = false,
       focusNonce = 0,
-      autoHeight = false,
+      noteMode = false,
       className,
       documentId,
       initialSearchText = null,
@@ -82,8 +68,8 @@ export const AtomicEditor = React.forwardRef<AtomicEditorHandle, AtomicEditorPro
         ),
       ]
 
-      if (autoHeight) {
-        next.push(AUTO_HEIGHT_THEME, trailingLine)
+      if (noteMode) {
+        next.push(trailingLine)
       }
 
       if (placeholderText) {
@@ -91,7 +77,7 @@ export const AtomicEditor = React.forwardRef<AtomicEditorHandle, AtomicEditorPro
       }
 
       return next
-    }, [autoHeight, placeholderText])
+    }, [noteMode, placeholderText])
 
     const resolvedDocumentId =
       documentId === undefined || documentId === null ? value : String(documentId)
@@ -101,9 +87,9 @@ export const AtomicEditor = React.forwardRef<AtomicEditorHandle, AtomicEditorPro
     React.useEffect(() => {
       const editor = editorHandleRef.current
       if (!editor || !initialRevealText) return
-      editor.revealText(initialRevealText)
+      editor.revealText(initialRevealText, { scroll: !noteMode })
       onRevealApplied?.()
-    }, [initialRevealText, onRevealApplied, resolvedDocumentId])
+    }, [initialRevealText, noteMode, onRevealApplied, resolvedDocumentId])
 
     React.useEffect(() => {
       // The child mounts its CodeMirror view before this effect runs.
@@ -124,18 +110,18 @@ export const AtomicEditor = React.forwardRef<AtomicEditorHandle, AtomicEditorPro
 
     const handleMarkdownChange = React.useCallback(
       (markdown: string) => {
-        onUpdateRef.current?.(autoHeight ? noteText(markdown) : markdown)
+        onUpdateRef.current?.(noteMode ? noteText(markdown) : markdown)
       },
-      [autoHeight],
+      [noteMode],
     )
 
     return (
-      <div className={`${styles.editor} ${autoHeight ? styles.autoHeight : ""} ${className ?? ""}`}>
+      <div className={`${styles.editor} ${noteMode ? styles.note : ""} ${className ?? ""}`}>
         <AtomicCodeMirrorEditor
           documentId={resolvedDocumentId}
           fileType="md"
           nativeInput
-          markdownSource={autoHeight ? noteDocument(value) : value}
+          markdownSource={noteMode ? noteDocument(value) : value}
           onMarkdownChange={handleMarkdownChange}
           onLinkClick={handleLinkClick}
           editorHandleRef={editorHandleRef}

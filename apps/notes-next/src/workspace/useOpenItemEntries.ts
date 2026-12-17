@@ -6,7 +6,7 @@ import {
   type StatusRecord,
   type TagRecord,
 } from "@lib/db-items"
-import { type Dispatch, type SetStateAction, useCallback, useEffect, useMemo, useRef } from "react"
+import { type SetStateAction, useCallback, useEffect, useMemo, useRef } from "react"
 import { type TextCaptureFormState, itemToFormState } from "@/types/items"
 import { openItemWithDetachedSave } from "@/lib/saveEngine"
 import { serializeItemDraft } from "@/lib/itemDraft"
@@ -37,7 +37,6 @@ import type { ItemSaveEngineOutput } from "./useItemSaveEngine"
 export function useOpenItemEntries(ctx: WorkspaceStateOutput & ItemSaveEngineOutput) {
   const {
     activeEntry,
-    activeKey,
     activeView,
     categories,
     categoriesRef,
@@ -245,29 +244,19 @@ export function useOpenItemEntries(ctx: WorkspaceStateOutput & ItemSaveEngineOut
     [categoriesRef, itemsRef, openDraftEntry, openItemEntry, setItemsUrlSelectionReady, tagsRef],
   )
 
-  const handleCancelEdit = useCallback(() => {
-    // Adds a draft alongside the open notes rather than replacing one. The
-    // outgoing entry keeps autosaving in the background, so there is nothing
-    // to await here.
+  const handleAddItem = useCallback(() => {
+    // The outgoing entry continues saving in the background.
     clearMessages()
     openDraftEntry({ categoryId: null, statusId: null, tagIds: [] })
   }, [clearMessages, openDraftEntry])
 
-  const handleAddItemInCategory = useCallback(
-    (targetKey: OpenItemKey | null = activeKey) => {
-      clearMessages()
-      const form = useItemsAppStore
-        .getState()
-        .openItems.find((entry) => entry.key === targetKey)?.form
-      // The new note starts where the chosen note is filed.
-      const filing = existingFiling(categoriesRef.current, {
-        categoryId: form?.selectedCategoryId ?? null,
-        subcategoryId: form?.selectedSubcategoryId ?? null,
-      })
-      openDraftEntry({ ...filing, categoryLabel: filingLabel(categoriesRef.current, filing) })
-    },
-    [activeKey, categoriesRef, clearMessages, openDraftEntry],
-  )
+  const categoryId = activeEntry?.form.selectedCategoryId ?? null
+  const subcategoryId = activeEntry?.form.selectedSubcategoryId ?? null
+  const handleAddItemInCategory = useCallback(() => {
+    clearMessages()
+    const filing = existingFiling(categoriesRef.current, { categoryId, subcategoryId })
+    openDraftEntry({ ...filing, categoryLabel: filingLabel(categoriesRef.current, filing) })
+  }, [categoryId, subcategoryId, categoriesRef, clearMessages, openDraftEntry])
 
   const remapEntriesAfterCategoryChange = useCallback(
     (
@@ -335,15 +324,6 @@ export function useOpenItemEntries(ctx: WorkspaceStateOutput & ItemSaveEngineOut
       )
     },
     [patchEntryForm],
-  )
-
-  const setActiveForm = useCallback<Dispatch<SetStateAction<TextCaptureFormState>>>(
-    (value) => {
-      const key = useItemsAppStore.getState().activeKey
-      if (key === null) return
-      setFormForEntry(key, value)
-    },
-    [setFormForEntry],
   )
 
   const filingLabelFor = useCallback(
@@ -462,14 +442,13 @@ export function useOpenItemEntries(ctx: WorkspaceStateOutput & ItemSaveEngineOut
     openDraftEntry,
     rehydrateOpenItems,
     applyItemsUrlSelection,
-    handleCancelEdit,
+    handleAddItem,
     handleAddItemInCategory,
     remapEntriesAfterCategoryChange,
     applyServerItemToEntry,
     activeForm,
     openItemIds,
     setFormForEntry,
-    setActiveForm,
     filingLabelFor,
     handleCloseOpenItem,
     handleMaxOpenItemsChange,

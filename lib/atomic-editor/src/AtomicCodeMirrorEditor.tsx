@@ -87,13 +87,10 @@ export interface AtomicCodeMirrorEditorHandle {
   openSearch: (query?: string) => void;
   closeSearch: () => void;
   /**
-   * Scroll the first match of `query` into view with a brief fade-out
-   * highlight — no search panel, no cursor movement. Designed for
-   * navigation cases like "open this atom from a search result and
-   * take me to the relevant paragraph". Matches the behavior of
-   * `initialRevealText` but as an imperative action after mount.
+   * Briefly highlight the first match without moving the cursor.
+   * Pass `{ scroll: false }` to leave the viewport alone.
    */
-  revealText: (query: string) => void;
+  revealText: (query: string, options?: { scroll?: boolean }) => void;
   isSearchOpen: () => boolean;
   getMarkdown: () => string;
   getContentDOM: () => HTMLElement | null;
@@ -492,10 +489,10 @@ export function AtomicCodeMirrorEditor({
         const view = viewRef.current;
         if (view) closeSearchPanel(view);
       },
-      revealText: (query) => {
+      revealText: (query, options) => {
         const view = viewRef.current;
         if (!view || !query) return;
-        revealInitialMatch(viewRef, view, query, clearRevealTimerRef);
+        revealInitialMatch(viewRef, view, query, clearRevealTimerRef, options?.scroll);
       },
       isSearchOpen: () => {
         const view = viewRef.current;
@@ -522,12 +519,8 @@ export function AtomicCodeMirrorEditor({
 // ---------------------------------------------------------------------
 // Initial reveal
 //
-// "Reveal" is a one-shot highlight-and-scroll: when a consumer opens
-// the editor with an associated query (e.g. the user arrived from a
-// search result), we paint the first match with a subtle fade-out
-// background and scroll it near the top of the viewport. No cursor
-// move, no search panel. The highlight clears itself after a beat
-// so the reader can focus on the content.
+// A reveal briefly highlights the first match without changing the selection.
+// The caller can opt out of scrolling to the match.
 
 const setInitialReveal = StateEffect.define<{ from: number; to: number } | null>();
 
@@ -560,6 +553,7 @@ function revealInitialMatch(
   view: EditorView,
   queryText: string,
   clearRevealTimerRef: MutableRefObject<number | null>,
+  scroll = true,
 ) {
   const match = findInitialRevealRange(view.state.doc, queryText);
   if (!match) {
@@ -572,11 +566,11 @@ function revealInitialMatch(
   }
 
   const { from, to } = match;
+  const highlight = setInitialReveal.of({ from, to });
   view.dispatch({
-    effects: [
-      setInitialReveal.of({ from, to }),
-      EditorView.scrollIntoView(from, { y: 'start', yMargin: 72 }),
-    ],
+    effects: scroll
+      ? [highlight, EditorView.scrollIntoView(from, { y: 'start', yMargin: 72 })]
+      : highlight,
   });
 
   if (clearRevealTimerRef.current !== null) {

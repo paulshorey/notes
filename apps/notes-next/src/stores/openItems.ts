@@ -58,7 +58,7 @@ export interface OpenItemEntry {
   pendingTagLabels: string[]
   /** In-flight toolbar category/subcategory/status/tag creates targeting this entry. */
   pendingTaxonomyCount?: number
-  /** Search term to scroll to and highlight; cleared once it has fired. */
+  /** Search term to highlight on this activation. */
   revealText: string | null
   autofocus: boolean
   openedAt: number
@@ -66,7 +66,7 @@ export interface OpenItemEntry {
 }
 
 export interface OpenItemsState {
-  /** Stack-ordered (newest opened first); activeKey may sit at any index. */
+  /** Newest opened first. The active entry may be at any index. */
   openItems: OpenItemEntry[]
   activeKey: OpenItemKey | null
   /** Visit history, most recent last. Bounded to `cap * 2`. */
@@ -209,8 +209,7 @@ const entriesAfterActivation = (
   })
 
 /**
- * Make `key` active in place without reordering the stack, record the outgoing
- * entry on the back stack, and update its recency timestamp for LRU eviction.
+ * Activate `key`, remember the outgoing entry and update recency for eviction.
  * Does not evict: callers that add an entry must activate before evicting,
  * since eviction protects whichever entry is active.
  */
@@ -218,7 +217,6 @@ export const activate = (
   state: OpenItemsState,
   key: OpenItemKey,
   cap: number = MAX_OPEN_ITEMS_DEFAULT,
-  options: { discardEmptyOutgoing?: boolean } = {},
 ): OpenItemsState => {
   const entry = findEntry(state, key)
   if (!entry) return state
@@ -230,13 +228,9 @@ export const activate = (
     }
   }
 
-  // An untouched draft the user is walking away from is noise: it would sit in
-  // the recent list forever and push real notes out of the ring. Nothing is
-  // lost, since by definition it has no content. In-stack focus keeps it in
-  // place so cards below it do not jump under the user's pointer.
+  // An empty draft with no unsettled writes need not occupy a slot in Recent.
   const outgoing = getActiveEntry(state)
-  const discardOutgoing =
-    (options.discardEmptyOutgoing ?? true) && outgoing !== null && isEmptyDraft(outgoing)
+  const discardOutgoing = outgoing !== null && isEmptyDraft(outgoing)
 
   const backStack =
     state.activeKey === null || discardOutgoing
@@ -321,12 +315,11 @@ export const openExistingItem = (
   state: OpenItemsState,
   item: ItemRecord,
   cap: number = MAX_OPEN_ITEMS_DEFAULT,
-  options: { discardEmptyOutgoing?: boolean } = {},
 ): OpenItemsResult => {
   const existing = findEntryForItem(state, item)
   if (existing) {
     // Keep the in-memory draft; the entry is the source of truth while open.
-    return { state: activate(state, existing.key, cap, options), removed: [] }
+    return { state: activate(state, existing.key, cap), removed: [] }
   }
 
   const form = itemToFormState(item)
@@ -356,48 +349,23 @@ export const openNewDraft = (
   } = {},
   cap: number = MAX_OPEN_ITEMS_DEFAULT,
 ): OpenItemsResult => {
-  const top = state.openItems[0]
-  const reusable = top && isEmptyDraft(top) ? top : null
-
-  // Reusing a safe untouched draft already at the top keeps repeated `+`
-  // presses from pushing real notes out of the ring while ensuring newly
-  // added notes never jump down the stack.
-  if (reusable) {
-    const activatedAt = nextActivatedAt(state)
-    const baseForm =
-      state.activeKey === reusable.key ? reusable.form : createDefaultTextCaptureForm()
-    const reused: OpenItemEntry = {
-      ...reusable,
-      form: {
-        ...baseForm,
-        selectedCategoryId: options.categoryId ?? null,
-        selectedSubcategoryId: options.categoryId == null ? null : (options.subcategoryId ?? null),
-        selectedStatusId:
-          options.statusId === undefined ? baseForm.selectedStatusId : options.statusId,
-        selectedTagIds: options.tagIds ?? baseForm.selectedTagIds,
-      },
-      categoryInputValue: options.categoryLabel ?? "",
-      autofocus: true,
-      revealText: null,
-      lastActivatedAt: activatedAt,
-      editorSessionId: reusable.editorSessionId + 1,
-    }
-    const backStack =
-      state.activeKey !== null && state.activeKey !== reusable.key
-        ? boundBackStack(
-            [...state.backStack.filter((item) => item !== reusable.key), state.activeKey],
-            cap,
-          )
-        : state.backStack.filter((item) => item !== reusable.key)
+  const active = getActiveEntry(state)
+  if (active && isEmptyDraft(active)) {
+    // Repeated + presses reuse the visible draft without evicting saved notes.
     return {
-      state: {
-        ...state,
-        activeKey: reusable.key,
-        backStack,
-        openItems: entriesAfterActivation(state.openItems, reusable.key, activatedAt).map((entry) =>
-          entry.key === reusable.key ? reused : entry,
-        ),
-      },
+      state: patchEntry(activate(state, active.key, cap), active.key, {
+        form: {
+          ...active.form,
+          selectedCategoryId: options.categoryId ?? null,
+          selectedSubcategoryId: options.categoryId == null ? null : (options.subcategoryId ?? null),
+          selectedStatusId:
+            options.statusId === undefined ? active.form.selectedStatusId : options.statusId,
+          selectedTagIds: options.tagIds ?? active.form.selectedTagIds,
+        },
+        categoryInputValue: options.categoryLabel ?? "",
+        autofocus: true,
+        editorSessionId: active.editorSessionId + 1,
+      }),
       removed: [],
     }
   }

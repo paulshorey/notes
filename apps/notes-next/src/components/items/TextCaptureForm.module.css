@@ -9,11 +9,6 @@
   overflow: hidden;
 }
 
-.formColumnAutoHeight {
-  flex: 1 0 auto;
-  overflow: visible;
-}
-
 .saveIndicator {
   display: grid;
   width: 24px;
@@ -28,7 +23,7 @@
   position: absolute;
 }
 
-.form:not(.formAutoHeight) .saveIndicator[data-status] {
+.form:not(.noteForm) .saveIndicator[data-status] {
   background: var(--g-color-base-float);
 }
 
@@ -49,13 +44,11 @@
   overflow: hidden;
 }
 
-.formAutoHeight {
-  flex: 1 0 auto;
-  height: auto;
-  overflow: visible;
+.noteForm {
+  --note-toolbar-overlap: 28px;
 }
 
-.form:not(.formAutoHeight):has(.formSideButton, .saveIndicator[data-status]) {
+.form:not(.noteForm):has(.formSideButton, .saveIndicator[data-status]) {
   --notes-editor-padding-end: calc(var(--notes-navigation-inset, 0.95rem) + 48px);
 }
 
@@ -68,20 +61,20 @@
   margin-inline-end: var(--notes-navigation-inset, 0.95rem);
 }
 
-.form:not(.formAutoHeight) .formActions {
+.form:not(.noteForm) .formActions {
   position: absolute;
   top: 0;
   right: 0;
 }
 
-.formAutoHeight .formActions {
+.noteForm .formActions {
   position: relative;
   flex: 0 0 auto;
   justify-content: flex-end;
   gap: 8px;
 }
 
-.formAutoHeight .formActions > :is(.saveIndicator[data-status], .formSideButton) {
+.noteForm .formActions > :is(.saveIndicator[data-status], .formSideButton) {
   position: relative;
   top: 0.5rem;
 }
@@ -143,17 +136,17 @@
   text-align: right;
 }
 
-.formAutoHeight .formToolbar {
+.noteForm .formToolbar {
   position: relative;
   z-index: 1;
   flex-wrap: wrap;
-  margin-top: -28px;
+  margin-top: calc(-1 * var(--note-toolbar-overlap));
   padding-block: 0 4px;
   pointer-events: none;
 }
 
 /* Only controls intercept clicks on the editor's trailing line. */
-.formAutoHeight .formToolbar > * {
+.noteForm .formToolbar > * {
   pointer-events: auto;
 }
 

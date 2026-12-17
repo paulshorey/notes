@@ -107,7 +107,6 @@ export function useWorkspaceState() {
 
   const activateEntryInStore = useItemsAppStore((state) => state.activateEntry)
 
-  const focusEntryInStore = useItemsAppStore((state) => state.focusEntry)
 
   const closeEntryInStore = useItemsAppStore((state) => state.closeEntry)
 
@@ -200,7 +199,7 @@ export function useWorkspaceState() {
   const directWritesRef = useRef(new Set<Promise<boolean>>())
 
   // In-flight toolbar taxonomy creates and trash deletes: awaited by session
-  // flushes, without causing unrelated cards to cancel each other's writes.
+  // flushes, without causing unrelated entries to cancel each other's writes.
   const backgroundWritesRef = useRef(new Set<Promise<boolean>>())
 
   const queuedAutosaveKeysRef = useRef(new Set<OpenItemKey>())
@@ -344,7 +343,6 @@ export function useWorkspaceState() {
     openExistingItemInStore,
     openNewDraftInStore,
     activateEntryInStore,
-    focusEntryInStore,
     closeEntryInStore,
     closeEntriesForItemInStore,
     patchEntry,

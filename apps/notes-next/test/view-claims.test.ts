@@ -182,24 +182,6 @@ test("closing the sole open entry counts as an open request in Notes, but not in
   reset()
 })
 
-test("focusEntry activates in place without counting as an open request or discarding an empty draft", () => {
-  reset()
-  store().openExistingItem(item(1))
-  store().openNewDraft()
-  const draftKey = store().activeKey!
-  const before = store().openRequestCount
-
-  store().focusEntry("note:1")
-
-  assert.equal(store().activeKey, "note:1")
-  assert.deepEqual(
-    store().openItems.map((entry) => entry.key),
-    [draftKey, "note:1"],
-  )
-  assert.equal(store().openRequestCount, before, "focusing in place does not bump openRequestCount")
-  reset()
-})
-
 test("a draft is created by the rule of the view it was opened in", () => {
   reset()
   store().openNewDraft()
@@ -217,7 +199,7 @@ test("a draft is created by the rule of the view it was opened in", () => {
   reset()
 })
 
-test("focusEntry commits the ring before beforeViewClaim so in-flight save state survives clearing and Recent switch", async () => {
+test("activateEntry commits the ring before beforeViewClaim so in-flight save state survives clearing and Recent switch", async () => {
   reset()
   const replies: (Response | Promise<Response>)[] = []
   const requests: { method: string | undefined; body: Record<string, unknown> }[] = []
@@ -254,7 +236,7 @@ test("focusEntry commits the ring before beforeViewClaim so in-flight save state
     setStatusMessage: () => {},
   })
 
-  // Create a dirty draft in the task view, then switch to note view with another card active.
+  // Create a dirty draft in the task view, then switch to note view with another note active.
   store().setActiveView("task", false)
   store().openNewDraft()
   const taskDraftKey = store().activeKey!
@@ -264,7 +246,9 @@ test("focusEntry commits the ring before beforeViewClaim so in-flight save state
   store().openExistingItem(item(1))
   store().setActiveView("note", true)
   store().setBeforeViewClaim((entry) =>
-    isEntryDirty(entry) && canSaveEntry(entry) ? { wait: engine.saveEntry(entry.key, "flush") } : {},
+    isEntryDirty(entry) && canSaveEntry(entry)
+      ? { wait: engine.saveEntry(entry.key, "flush") }
+      : {},
   )
 
   let releaseCreate!: (reply: Response) => void
@@ -274,11 +258,19 @@ test("focusEntry commits the ring before beforeViewClaim so in-flight save state
     }),
   )
 
-  // Focus the background task draft in Notes: beforeViewClaim starts POST synchronously.
-  store().focusEntry(taskDraftKey)
+  // Select the background task draft in Notes: beforeViewClaim starts POST synchronously.
+  store().activateEntry(taskDraftKey)
   const focused = store().openItems.find((entry) => entry.key === taskDraftKey)!
-  assert.equal(focused.saveStatus, "saving", "focusEntry must not overwrite saveStatus set by beforeViewClaim")
-  assert.equal(focused.needsReconcile, true, "focusEntry must not overwrite needsReconcile set by beforeViewClaim")
+  assert.equal(
+    focused.saveStatus,
+    "saving",
+    "activateEntry must not overwrite saveStatus set by beforeViewClaim",
+  )
+  assert.equal(
+    focused.needsReconcile,
+    true,
+    "activateEntry must not overwrite needsReconcile set by beforeViewClaim",
+  )
 
   // Clear the draft while POST is still pending, then switch away via Recent (activateEntry).
   store().patchEntryForm(taskDraftKey, (form) => ({ ...form, description: "" }))
@@ -307,54 +299,38 @@ test("focusEntry commits the ring before beforeViewClaim so in-flight save state
   reset()
 })
 
-test("sidebar and Recent quick jumps in note view preserve a pristine blank draft in place, bump openRequestCount, and refresh LRU", () => {
+test("sidebar and Recent switch the active editor and release only an untouched draft", () => {
   reset()
   store().setActiveView("note", true)
   store().openExistingItem(item(2))
   store().openExistingItem(item(1))
-  store().openNewDraft()
-  const draftKey = store().activeKey!
-  assert.deepEqual(
-    store().openItems.map((entry) => entry.key),
-    [draftKey, "note:1", "note:2"],
-  )
   const note2Before = store().openItems.find((entry) => entry.key === "note:2")!.lastActivatedAt
+  store().openNewDraft()
   const beforeSidebar = store().openRequestCount
-
-  // Sidebar quick jump to already-open note:2 keeps [Blank, note:1, note:2] in place.
   store().openExistingItem(item(2))
   assert.equal(store().activeKey, "note:2")
-  assert.deepEqual(
-    store().openItems.map((entry) => entry.key),
-    [draftKey, "note:1", "note:2"],
-  )
+  assert.equal(store().openItems.length, 2)
   assert.equal(store().openRequestCount, beforeSidebar + 1)
-  const note2AfterSidebar = store().openItems.find((entry) => entry.key === "note:2")!.lastActivatedAt
-  assert.ok(note2AfterSidebar > note2Before)
+  assert.ok(
+    store().openItems.find((entry) => entry.key === "note:2")!.lastActivatedAt > note2Before,
+  )
 
-  // Return to the pristine blank draft, then jump to note:1 via Recent (activateEntry).
-  store().focusEntry(draftKey)
-  const note1Before = store().openItems.find((entry) => entry.key === "note:1")!.lastActivatedAt
+  store().openNewDraft()
   const beforeRecent = store().openRequestCount
   store().activateEntry("note:1")
   assert.equal(store().activeKey, "note:1")
-  assert.deepEqual(
-    store().openItems.map((entry) => entry.key),
-    [draftKey, "note:1", "note:2"],
-  )
+  assert.equal(store().openItems.length, 2)
   assert.equal(store().openRequestCount, beforeRecent + 1)
-  const note1AfterRecent = store().openItems.find((entry) => entry.key === "note:1")!.lastActivatedAt
-  assert.ok(note1AfterRecent > note1Before)
 
-  // In Tasks (`alwaysShowsEditor: false`), jumping away from an untouched blank draft still discards it.
-  reset()
-  store().setActiveView("task", false)
-  store().openExistingItem(item(1))
   store().openNewDraft()
-  store().activateEntry("note:1")
-  assert.deepEqual(
-    store().openItems.map((entry) => entry.key),
-    ["note:1"],
+  const draftKey = store().activeKey!
+  store().patchEntryForm(draftKey, (form) => ({ ...form, description: "unfinished" }))
+  store().activateEntry("note:2")
+  store().closeEntry("note:2")
+  assert.equal(store().activeKey, draftKey)
+  assert.equal(
+    store().openItems.find((entry) => entry.key === draftKey)?.form.description,
+    "unfinished",
   )
   reset()
 })

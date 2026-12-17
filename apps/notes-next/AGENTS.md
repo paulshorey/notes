@@ -60,7 +60,7 @@ src/                        — non-route code (import with "@/..." alias)
     useTaxonomyActions.ts   — category, subcategory, status, tag, and group actions
   views/
     registry.ts             — `ITEM_VIEWS`: each view's kind, selection rule, and route
-    notes/NotesView.tsx     — the `note` view: vertically stacked auto-height editors for every open entry
+    notes/NotesView.tsx     — the `note` view: one full-height editor for the active entry
     tasks/TasksView.tsx     — the `task` view: status groups with task cards
     tasks/taskLists.ts      — pure grouping and ordering rules for tasks
     time/TimeView.tsx       — the `time` view: the timeline at four ranges, and the block form
@@ -129,19 +129,15 @@ between views, so the session, the open-item ring, and pending saves carry acros
   all workspace items in every view. A task has a calendar icon, a time block has
   a clock, and an item that qualifies for both has both icons. Opening an item
   without a time block from the timeline's sidebar opens the note editor.
-  Every view edits through `ItemEditor`. The `note` view stacks every entry in the
-  open-item ring vertically in one scrollable column. A lone editor fills the column.
-  Stacked editors size to their content. Notes and tasks use native contenteditable
-  input so the browser manages selection and caret scrolling together. CodeMirror
-  scrolls to literal search matches once the editor mounts. The stack handles card
-  navigation and results without a literal match.
-  At normal zoom the stack uses bottom scroll padding for the portion obscured
-  by the keyboard. The note editor keeps a writable final line
-  outside the saved text, with toolbar controls floating over its right edge. Each
-  editor has its own save indicator and close button. Newly opened or added
-  entries appear at the top; clicking or selecting an already-open entry keeps cards in
-  place (scrolling to it on sidebar/Recent selection) while updating `activeKey` and
-  eviction recency. The `task` view opens a fixed-height `ItemEditor` in a dialog over the
+  Every view edits through `ItemEditor`. Notes renders only the active entry. Its
+  form fills the editor column, with long text scrolling inside CodeMirror. The
+  browser handles the keyboard, selection and caret visibility. Notes highlights
+  search matches without moving the viewport. The note editor keeps a writable
+  final line outside the saved text and leaves room for its floating toolbar.
+  The close button returns to the previous entry or starts a blank draft.
+  Other entries stay available in Recent and continue saving in the background.
+  Notes and Tasks both use native contenteditable input. The `task` view opens
+  a fixed-height `ItemEditor` in a dialog over the
   task list when the user opens an item. Each view names the parts it prioritizes in `editorProminent`.
   The `note` view prioritizes filing, status, and tags, and the `task` view prioritizes status and dates.
 - **Tasks.** `views/tasks/taskLists.ts` groups tasks by workspace status in position
@@ -294,7 +290,7 @@ A confirmed bootstrap `401` ends the expired Auth.js session on both cached and 
 
 Several notes are open at once, in a bounded most-recently-used **ring**. Opening a note adds an entry rather than replacing one, so switching never waits for a save.
 
-- `src/stores/openItems.ts` — pure, React-free reducers over the ring. New entries insert at index 0 while activating an already-open entry keeps stack positions stable and updates `lastActivatedAt` so eviction still drops the least-recently-used non-active entry. The open sequence is **insert → activate → evict**, and the order is load-bearing: eviction protects the active entry, so evicting first protects the _outgoing_ note and at a cap of 1 leaves nothing droppable. There is a unit test pinned at `cap === 1`; larger caps hide a wrong order.
+- `src/stores/openItems.ts` — pure, React-free reducers over the ring. New entries insert at index 0. Activating an existing entry updates `lastActivatedAt` for eviction and drops an outgoing blank draft only if it has no unsettled work. The open sequence is **insert → activate → evict**, and the order is load-bearing: eviction protects the active entry, so evicting first protects the _outgoing_ note and at a cap of 1 leaves nothing droppable. There is a unit test pinned at `cap === 1`; larger caps hide a wrong order.
 - `src/lib/openItemsStorage.ts` — persists a separate ring per `(userId, workspaceId)` and upgrades the `notes-open-notes-v1` and scoped `notes-open-notes-v2` shapes. It is deliberately **not** part of `itemsCache`, which expires after 14 days and contains only replaceable server data. A transient session-restore failure must not wipe either cache; it would remove the offline view and could destroy unsaved text. `reconcileOpenItems` is pure and takes a lookup rather than the note array.
 - `src/hooks/useOpenItemsAutosave.ts` — one debounce per dirty entry, re-armed only when that entry's own signature changes so typing in one note cannot starve a background save.
 

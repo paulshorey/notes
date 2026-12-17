@@ -29,12 +29,10 @@ interface TextCaptureFormProps extends ItemPickerProps {
   setForm: Dispatch<SetStateAction<TextCaptureFormState>>
   editingItemId: number | null
   statuses: StatusRecord[]
-  /** Stable per-entry identity for non-CodeMirror controls (dates, options panel). */
-  entryIdentity?: string | number
   descriptionEditorSessionId: string | number
   editorAutofocus: boolean
   editorFocusNonce?: number
-  autoHeight?: boolean
+  noteMode?: boolean
   saveStatus?: ItemSaveStatus
   canClose?: boolean
   closeLabel?: string
@@ -43,17 +41,12 @@ interface TextCaptureFormProps extends ItemPickerProps {
   createStatusPending: boolean
   onSelectStatusId: (rawId: string) => void
   onCreateStatus: (label: string) => void | Promise<void>
-  onCancelEdit: () => void
   onAddItem: () => void
   onAddItemInCategory: () => void
   /**
    * The parts the view prioritizes in the toolbar. Defaults to what a note is about.
    */
   prominent?: readonly EditorPart[]
-  /**
-   * Set when the form is shown in something that closes, such as a dialog. The corner
-   * button then always shows and closes it, instead of clearing the form.
-   */
   onClose?: () => void
 }
 
@@ -81,11 +74,10 @@ export function TextCaptureForm({
   statuses,
   tags,
   pendingTagLabels,
-  entryIdentity,
   descriptionEditorSessionId,
   editorAutofocus,
   editorFocusNonce = 0,
-  autoHeight = false,
+  noteMode = false,
   saveStatus = "idle",
   canClose = false,
   closeLabel,
@@ -101,7 +93,6 @@ export function TextCaptureForm({
   onCreateSubcategory,
   onCreateStatus,
   onTagValuesChange,
-  onCancelEdit,
   onAddItem,
   onAddItemInCategory,
   prominent = NOTE_PARTS,
@@ -149,12 +140,6 @@ export function TextCaptureForm({
     form.timeDue !== null ||
     form.remindExpanded ||
     form.timeRemind !== null
-  const showCancelButton =
-    onClose !== undefined || canClose || editingItemId !== null || newItemHasUserInput
-  const cancelLabel =
-    closeLabel ??
-    (onClose !== undefined ? "Close" : editingItemId !== null ? "Cancel editing" : "Cancel changes")
-
   const closeMoreDropdown = () => setMorePickerOpen(false)
 
   /** Each capability control changes its own slice of the form. */
@@ -162,24 +147,23 @@ export function TextCaptureForm({
     setForm((current) => ({ ...current, ...patch(current) }))
 
   return (
-    <section className={`${styles.formColumn} ${autoHeight ? styles.formColumnAutoHeight : ""}`}>
+    <section className={styles.formColumn}>
       {/* Notes save in the background, so there is no submit action. Enter in a
           date field would otherwise implicitly submit and reload the page. */}
       <form
-        className={`${styles.form} ${autoHeight ? styles.formAutoHeight : ""}`}
+        className={`${styles.form} ${noteMode ? styles.noteForm : ""}`}
         onSubmit={(event) => event.preventDefault()}
       >
         <div className={styles.formActions}>
           <SaveStatusIndicator status={saveStatus} />
-          {showCancelButton && (
+          {onClose && (canClose || newItemHasUserInput) && (
             <Button
               view="flat"
               size="s"
               pin="round-round"
               type="button"
-              data-close-entry="true"
-              onClick={onClose ?? onCancelEdit}
-              aria-label={cancelLabel}
+              onClick={onClose}
+              aria-label={closeLabel ?? "Close"}
               className={styles.formSideButton}
             >
               <X size={14} weight="regular" />
@@ -192,7 +176,7 @@ export function TextCaptureForm({
           onChange={patchForm}
           autofocus={editorAutofocus}
           focusNonce={editorFocusNonce}
-          autoHeight={autoHeight}
+          noteMode={noteMode}
           documentId={descriptionEditorSessionId}
           revealText={editorRevealText}
           onRevealApplied={onEditorRevealApplied}
@@ -271,10 +255,7 @@ export function TextCaptureForm({
             (field) =>
               (isScheduleFieldExpanded(form, field) || inToolbar("schedule")) && (
                 <ScheduleField
-                  // A date being retyped belongs to one entry: keep it keyed on entry
-                  // identity so text-only server refreshes (`editorSessionId` bumps)
-                  // do not unmount an in-progress date input.
-                  key={`${field}:${entryIdentity ?? descriptionEditorSessionId}`}
+                  key={field}
                   field={field}
                   draft={form}
                   onChange={patchForm}
@@ -310,7 +291,6 @@ export function TextCaptureForm({
             >
               {morePickerOpen && (
                 <ItemOptionsPanel
-                  key={entryIdentity ?? descriptionEditorSessionId}
                   itemId={editingItemId}
                   form={form}
                   pickers={pickers}
