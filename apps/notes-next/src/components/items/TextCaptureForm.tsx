@@ -125,11 +125,21 @@ function measureNoteToolbar(toolbar: HTMLDivElement) {
     .closest("form")
     ?.querySelector<HTMLElement>(`.${styles.editors} > :not([inert])`)
   if (!editor) return
-  const observer = new ResizeObserver(() => {
-    editor.style.setProperty("--notes-toolbar-height", `${toolbar.offsetHeight}px`)
+  let frame = 0
+  const observer = new ResizeObserver(([entry]) => {
+    cancelAnimationFrame(frame)
+    const height = entry?.borderBoxSize[0]?.blockSize
+    if (!height) return
+    // Let resize notifications finish before changing the editor's layout.
+    frame = requestAnimationFrame(() => {
+      editor.style.setProperty("--notes-toolbar-height", `${height}px`)
+    })
   })
   observer.observe(toolbar, { box: "border-box" })
-  return () => observer.disconnect()
+  return () => {
+    observer.disconnect()
+    cancelAnimationFrame(frame)
+  }
 }
 
 function TextCaptureToolbar({
