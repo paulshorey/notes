@@ -78,8 +78,8 @@ type State = OpenItemsState & {
    * changes nothing else.
    */
   openRequestCount: number
-  /** The activation that can explicitly focus the Notes editor. */
-  lastOpenRequest: { uid: string; activatedAt: number } | null
+  /** The pending autofocus request for an explicit open. */
+  pendingEditorFocus: { uid: string; activatedAt: number; view: ItemKindKey } | null
   /**
    * A hand-over waiting for the entry's pending edits to be saved under its outgoing
    * view. It completes after any successful save of that entry.
@@ -126,6 +126,7 @@ type Actions = {
     categoryLabel?: string
   }) => OpenItemEntry[]
   activateEntry: (key: OpenItemKey) => void
+  takeEditorFocusRequest: (uid: string, activatedAt: number, view: ItemKindKey) => boolean
   closeEntry: (key: OpenItemKey) => OpenItemEntry[]
   closeEntriesForItem: (itemId: ItemRef) => OpenItemEntry[]
   patchEntry: (
@@ -154,7 +155,7 @@ const defaultState: State = {
   activeViewAlwaysShowsEditor: true,
   beforeViewClaim: null,
   openRequestCount: 0,
-  lastOpenRequest: null,
+  pendingEditorFocus: null,
   pendingViewClaim: null,
 }
 
@@ -179,8 +180,12 @@ export const useItemsAppStore = create<ItemsAppStore>((set, get) => {
       ...(opened
         ? {
             openRequestCount: get().openRequestCount + 1,
-            lastOpenRequest: requested
-              ? { uid: requested.uid, activatedAt: requested.lastActivatedAt }
+            pendingEditorFocus: requested
+              ? {
+                  uid: requested.uid,
+                  activatedAt: requested.lastActivatedAt,
+                  view: get().activeViewKind,
+                }
               : null,
           }
         : {}),
@@ -239,7 +244,11 @@ export const useItemsAppStore = create<ItemsAppStore>((set, get) => {
   },
   setBeforeViewClaim: (beforeViewClaim) => set({ beforeViewClaim }),
   setActiveView: (kind, alwaysShowsEditor) => {
-    set({ activeViewKind: kind, activeViewAlwaysShowsEditor: alwaysShowsEditor })
+    set((current) => ({
+      activeViewKind: kind,
+      activeViewAlwaysShowsEditor: alwaysShowsEditor,
+      pendingEditorFocus: current.activeViewKind === kind ? current.pendingEditorFocus : null,
+    }))
     if (alwaysShowsEditor) commitRingWithClaim(openItemsSlice(get()))
   },
   setResultsListVisible: (visible) => {
@@ -281,6 +290,14 @@ export const useItemsAppStore = create<ItemsAppStore>((set, get) => {
   activateEntry: (key) => {
     const state = activateEntryIn(openItemsSlice(get()), key, get().maxOpenItems)
     commitRingWithClaim(state, { opened: true })
+  },
+  takeEditorFocusRequest: (uid, activatedAt, view) => {
+    const request = get().pendingEditorFocus
+    if (request?.uid !== uid || request.activatedAt !== activatedAt || request.view !== view) {
+      return false
+    }
+    set({ pendingEditorFocus: null })
+    return true
   },
   closeEntry: (key) => {
     const prevOpenCount = get().openItems.length

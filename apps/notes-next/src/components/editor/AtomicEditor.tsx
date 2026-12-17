@@ -15,8 +15,8 @@ export type AtomicEditorProps = {
   onUpdate?: (markdown: string) => void
   onLinkClick?: (url: string) => void
   placeholder?: string
-  autofocus?: boolean
-  focusNonce?: number
+  /** Returns true when this editor has a pending request for focus. */
+  takeFocusRequest?: () => boolean
   noteMode?: boolean
   className?: string
   documentId?: string | number | null
@@ -32,8 +32,7 @@ export const AtomicEditor = React.forwardRef<AtomicEditorHandle, AtomicEditorPro
       onUpdate,
       onLinkClick,
       placeholder: placeholderText,
-      autofocus = false,
-      focusNonce = 0,
+      takeFocusRequest,
       noteMode = false,
       className,
       documentId,
@@ -93,8 +92,9 @@ export const AtomicEditor = React.forwardRef<AtomicEditorHandle, AtomicEditorPro
 
     React.useEffect(() => {
       // The child mounts its CodeMirror view before this effect runs.
-      if (autofocus) editorHandleRef.current?.focus()
-    }, [autofocus, focusNonce, resolvedDocumentId])
+      const editor = editorHandleRef.current
+      if (editor && takeFocusRequest?.()) editor.focus()
+    }, [takeFocusRequest])
 
     const handleLinkClick = React.useCallback(
       (url: string) => {

@@ -1,5 +1,6 @@
 "use client"
 
+import type { ItemKindKey } from "@lib/db-items/contracts/item-kinds"
 import { memo, useCallback } from "react"
 import { TextEditorControl } from "@/capabilities/text/TextEditorControl"
 import { TextCaptureForm } from "@/components/items/TextCaptureForm"
@@ -12,8 +13,7 @@ import { EMPTY_PENDING_TAG_LABELS } from "@/workspace/shared"
 interface EntryTextProps {
   entry: OpenItemEntry
   active: boolean
-  noteMode: boolean
-  autofocus: boolean
+  view: ItemKindKey
   revealText: string | null
   onRevealApplied?: () => void
 }
@@ -22,21 +22,24 @@ interface EntryTextProps {
 const EntryText = memo(function EntryText({
   entry,
   active,
-  noteMode,
-  autofocus,
+  view,
   revealText,
   onRevealApplied,
 }: EntryTextProps) {
   const patchForm = useItemsAppStore((state) => state.patchEntryForm)
+  const { uid, lastActivatedAt } = entry
+  const takeFocusRequest = useCallback(
+    () => useItemsAppStore.getState().takeEditorFocusRequest(uid, lastActivatedAt, view),
+    [uid, lastActivatedAt, view],
+  )
   return (
     <div inert={!active}>
       <TextEditorControl
         draft={entry.form}
         onChange={(patch) => patchForm(entry.key, (form) => ({ ...form, ...patch(form) }))}
         documentId={`${entry.uid}:${entry.editorSessionId}`}
-        noteMode={noteMode}
-        autofocus={autofocus}
-        focusNonce={noteMode ? entry.lastActivatedAt : undefined}
+        noteMode={view === "note"}
+        takeFocusRequest={active && entry.autofocus ? takeFocusRequest : undefined}
         revealText={revealText}
         onRevealApplied={onRevealApplied}
         placeholder="Write now, organize later..."
@@ -85,10 +88,6 @@ export function ItemEditor({ allowSearchReveal = true, onClose }: ItemEditorProp
   const targetKey = activeEntry?.key ?? null
   const targetUid = activeEntry?.uid
   const activation = activeEntry?.lastActivatedAt
-  const explicitlyOpened = useItemsAppStore(
-    (state) =>
-      state.lastOpenRequest?.uid === targetUid && state.lastOpenRequest?.activatedAt === activation,
-  )
   const revealText = allowSearchReveal ? (activeEntry?.revealText ?? null) : null
   const acknowledgeReveal = useCallback(() => {
     if (targetKey === null || revealText === null) return
@@ -148,8 +147,7 @@ export function ItemEditor({ allowSearchReveal = true, onClose }: ItemEditorProp
             key={entry.uid}
             entry={entry}
             active={active}
-            noteMode={noteMode}
-            autofocus={active && entry.autofocus && (!noteMode || explicitlyOpened)}
+            view={activeView.kind}
             revealText={active ? revealText : null}
             onRevealApplied={active ? acknowledgeReveal : undefined}
           />

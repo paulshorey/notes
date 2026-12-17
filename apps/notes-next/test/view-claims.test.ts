@@ -206,20 +206,49 @@ test("closing into a previous note leaves the last explicit editor focus request
   store().openExistingItem(item(2))
   const second = store().openItems[0]!
   const requestCount = store().openRequestCount
-  const secondRequest = { uid: second.uid, activatedAt: second.lastActivatedAt }
-  assert.deepEqual(store().lastOpenRequest, secondRequest)
+  const secondRequest = { uid: second.uid, activatedAt: second.lastActivatedAt, view: "note" }
+  assert.deepEqual(store().pendingEditorFocus, secondRequest)
 
   store().closeEntry(second.key)
   assert.equal(store().activeKey, first.key)
   assert.equal(store().openRequestCount, requestCount)
-  assert.deepEqual(store().lastOpenRequest, secondRequest)
+  assert.deepEqual(store().pendingEditorFocus, secondRequest)
 
   store().activateEntry(first.key)
   const reactivated = store().openItems[0]!
-  assert.deepEqual(store().lastOpenRequest, {
+  assert.deepEqual(store().pendingEditorFocus, {
     uid: first.uid,
     activatedAt: reactivated.lastActivatedAt,
+    view: "note",
   })
+  reset()
+})
+
+test("a pending editor focus request survives mounting delays, is used once, and stays in its view", () => {
+  reset()
+  store().setActiveView("task", false)
+  store().openNewDraft()
+  const entry = store().openItems[0]!
+
+  store().setSearchQuery("changes during a lazy mount")
+  assert.equal(store().takeEditorFocusRequest(entry.uid, entry.lastActivatedAt, "note"), false)
+  assert.equal(store().takeEditorFocusRequest(entry.uid, entry.lastActivatedAt, "task"), true)
+  assert.equal(store().takeEditorFocusRequest(entry.uid, entry.lastActivatedAt, "task"), false)
+
+  store().openNewDraft()
+  const reused = store().openItems[0]!
+  assert.equal(reused.uid, entry.uid)
+  assert.equal(
+    store().takeEditorFocusRequest(reused.uid, reused.lastActivatedAt, "task"),
+    true,
+  )
+
+  store().openNewDraft()
+  const pending = store().openItems[0]!
+  store().setActiveView("note", true)
+  assert.equal(store().takeEditorFocusRequest(pending.uid, pending.lastActivatedAt, "note"), false)
+  store().setActiveView("task", false)
+  assert.equal(store().takeEditorFocusRequest(pending.uid, pending.lastActivatedAt, "task"), false)
   reset()
 })
 

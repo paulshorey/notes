@@ -133,8 +133,9 @@ between views, so the session, the open-item ring, and pending saves carry acros
   open entry in the same full-height grid cell. Only the active entry is visible
   and interactive. Each editor retains its own undo history, selection and scroll
   position while mounted. A single toolbar follows the active entry, keyed by UID.
-  Long text scrolls inside CodeMirror. The
-  browser handles the keyboard, selection and caret visibility. Notes highlights
+  Long text scrolls inside CodeMirror. The browser handles the keyboard, selection
+  and caret visibility. An explicit open or add can focus the editor once in the
+  requesting view. A text refresh or passive view change leaves focus alone. Notes highlights
   search matches without moving the viewport. The note editor keeps a writable
   final line outside the saved text. The toolbar sits below the scrollable text,
   with room for the caret on every visible line.

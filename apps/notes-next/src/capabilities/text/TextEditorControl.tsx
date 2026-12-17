@@ -15,8 +15,7 @@ const AtomicEditor = dynamic<AtomicEditorProps>(
 interface TextEditorControlProps extends DraftControlProps<TextDraft> {
   /** Identifies the document being edited; a new value swaps the editor's content. */
   documentId: string | number
-  autofocus: boolean
-  focusNonce?: number
+  takeFocusRequest?: () => boolean
   noteMode?: boolean
   revealText?: string | null
   onRevealApplied?: () => void
@@ -28,8 +27,7 @@ export function TextEditorControl({
   draft,
   onChange,
   documentId,
-  autofocus,
-  focusNonce = 0,
+  takeFocusRequest,
   noteMode = false,
   revealText = null,
   onRevealApplied,
@@ -37,8 +35,7 @@ export function TextEditorControl({
 }: TextEditorControlProps) {
   return (
     <AtomicEditor
-      autofocus={autofocus}
-      focusNonce={focusNonce}
+      takeFocusRequest={takeFocusRequest}
       noteMode={noteMode}
       documentId={documentId}
       initialRevealText={revealText}
