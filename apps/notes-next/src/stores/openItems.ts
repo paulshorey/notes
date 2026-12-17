@@ -357,7 +357,8 @@ export const openNewDraft = (
         form: {
           ...active.form,
           selectedCategoryId: options.categoryId ?? null,
-          selectedSubcategoryId: options.categoryId == null ? null : (options.subcategoryId ?? null),
+          selectedSubcategoryId:
+            options.categoryId == null ? null : (options.subcategoryId ?? null),
           selectedStatusId:
             options.statusId === undefined ? active.form.selectedStatusId : options.statusId,
           selectedTagIds: options.tagIds ?? active.form.selectedTagIds,
@@ -434,8 +435,14 @@ export const closeEntry = (
   }
 
   const orphaned: OpenItemsState = { ...withoutEntry, activeKey: null }
-  const backTarget = getBackTarget(orphaned)
-  const nextKey = backTarget?.key ?? orphaned.openItems[0]?.key ?? null
+  // Restored entries may outlive their history. Prefer the last visit over creation order.
+  const next =
+    getBackTarget(orphaned) ??
+    orphaned.openItems.reduce<OpenItemEntry | null>(
+      (latest, item) => (!latest || item.lastActivatedAt > latest.lastActivatedAt ? item : latest),
+      null,
+    )
+  const nextKey = next?.key ?? null
 
   if (nextKey === null) {
     const { state: withDraft } = openNewDraft(orphaned, {}, cap)

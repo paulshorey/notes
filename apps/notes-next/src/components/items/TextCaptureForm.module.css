@@ -48,6 +48,25 @@
   --notes-editor-padding-end: calc(var(--notes-navigation-inset, 0.95rem) + 48px);
 }
 
+/* Keep each editor at its full size so CodeMirror retains its own scroll position. */
+.editors {
+  display: grid;
+  grid-template: minmax(0, 1fr) / minmax(0, 1fr);
+  min-height: 0;
+  flex: 1 1 0;
+}
+
+.editors > div {
+  grid-area: 1 / 1;
+  display: flex;
+  min-width: 0;
+  min-height: 0;
+}
+
+.editors > [inert] {
+  visibility: hidden;
+}
+
 .formActions {
   z-index: 2;
   display: flex;

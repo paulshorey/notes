@@ -129,8 +129,11 @@ between views, so the session, the open-item ring, and pending saves carry acros
   all workspace items in every view. A task has a calendar icon, a time block has
   a clock, and an item that qualifies for both has both icons. Opening an item
   without a time block from the timeline's sidebar opens the note editor.
-  Every view edits through `ItemEditor`. Notes renders only the active entry. Its
-  form fills the editor column, with long text scrolling inside CodeMirror. The
+  Every view edits through `ItemEditor`. Notes keeps one CodeMirror instance per
+  open entry in the same full-height grid cell. Only the active entry is visible
+  and interactive. Each editor retains its own undo history, selection and scroll
+  position while mounted. A single toolbar follows the active entry, keyed by UID.
+  Long text scrolls inside CodeMirror. The
   browser handles the keyboard, selection and caret visibility. Notes highlights
   search matches without moving the viewport. The note editor keeps a writable
   final line outside the saved text. The toolbar sits below the scrollable text,

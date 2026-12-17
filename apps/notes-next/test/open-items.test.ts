@@ -186,6 +186,18 @@ test("closing the active entry falls back to the back target", () => {
   )
 })
 
+test("closing notes follows visit order even when restored history is incomplete", () => {
+  let state = openItems([1, 2, 3])
+  state = activate(state, itemEntryKey(1))
+  state = activate(state, itemEntryKey(2))
+  // The active note and its predecessor are both older than the newest opened note.
+  const restored = { ...state, backStack: [] }
+  const previous = closeEntry(restored, itemEntryKey(2)).state
+  assert.equal(previous.activeKey, itemEntryKey(1))
+  assert.equal(getActiveEntry(previous)?.uid, findEntry(state, itemEntryKey(1))?.uid)
+  assert.equal(closeEntry(previous, itemEntryKey(1)).state.activeKey, itemEntryKey(3))
+})
+
 test("closing the last entry opens a fresh empty draft", () => {
   const state = openItems([1])
   const { state: next } = closeEntry(state, itemEntryKey(1))

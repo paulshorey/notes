@@ -1,12 +1,49 @@
 "use client"
 
-import { useCallback } from "react"
+import { memo, useCallback } from "react"
+import { TextEditorControl } from "@/capabilities/text/TextEditorControl"
 import { TextCaptureForm } from "@/components/items/TextCaptureForm"
 import { itemHeadline } from "@/lib/strings"
 import { selectActiveEntry, useItemsAppStore } from "@/stores/itemsAppStore"
-import { isEmptyDraft } from "@/stores/openItems"
+import { isEmptyDraft, type OpenItemEntry } from "@/stores/openItems"
 import { useItemsWorkspace } from "@/workspace/ItemsWorkspaceProvider"
 import { EMPTY_PENDING_TAG_LABELS } from "@/workspace/shared"
+
+interface EntryTextProps {
+  entry: OpenItemEntry
+  active: boolean
+  noteMode: boolean
+  autofocus: boolean
+  revealText: string | null
+  onRevealApplied?: () => void
+}
+
+// Only the text surface stays mounted. Pickers and other form state belong to the active item.
+const EntryText = memo(function EntryText({
+  entry,
+  active,
+  noteMode,
+  autofocus,
+  revealText,
+  onRevealApplied,
+}: EntryTextProps) {
+  const patchForm = useItemsAppStore((state) => state.patchEntryForm)
+  return (
+    <div inert={!active}>
+      <TextEditorControl
+        draft={entry.form}
+        onChange={(patch) => patchForm(entry.key, (form) => ({ ...form, ...patch(form) }))}
+        documentId={`${entry.uid}:${entry.editorSessionId}`}
+        noteMode={noteMode}
+        autofocus={autofocus}
+        focusNonce={noteMode ? entry.lastActivatedAt : undefined}
+        revealText={revealText}
+        onRevealApplied={onRevealApplied}
+        placeholder="Write now, organize later..."
+      />
+    </div>
+  )
+})
 
 interface ItemEditorProps {
   allowSearchReveal?: boolean
@@ -50,8 +87,7 @@ export function ItemEditor({ allowSearchReveal = true, onClose }: ItemEditorProp
   const activation = activeEntry?.lastActivatedAt
   const explicitlyOpened = useItemsAppStore(
     (state) =>
-      state.lastOpenRequest?.uid === targetUid &&
-      state.lastOpenRequest?.activatedAt === activation,
+      state.lastOpenRequest?.uid === targetUid && state.lastOpenRequest?.activatedAt === activation,
   )
   const revealText = allowSearchReveal ? (activeEntry?.revealText ?? null) : null
   const acknowledgeReveal = useCallback(() => {
@@ -67,7 +103,7 @@ export function ItemEditor({ allowSearchReveal = true, onClose }: ItemEditorProp
       state.patchEntry(targetKey, { revealText: null })
     }
   }, [activation, revealText, targetKey, targetUid])
-  const identity = targetUid ?? targetKey ?? "none"
+  const editors = noteMode ? openItems : activeEntry ? [activeEntry] : []
   const closeNote = noteMode && activeEntry ? () => handleCloseOpenItem(activeEntry.key) : undefined
   const canClose = Boolean(
     onClose || (activeEntry && (openItems.length > 1 || !isEmptyDraft(activeEntry))),
@@ -75,7 +111,7 @@ export function ItemEditor({ allowSearchReveal = true, onClose }: ItemEditorProp
 
   return (
     <TextCaptureForm
-      key={identity}
+      entryUid={targetUid ?? "none"}
       prominent={activeView.editorProminent}
       onClose={onClose ?? closeNote}
       noteMode={noteMode}
@@ -92,11 +128,6 @@ export function ItemEditor({ allowSearchReveal = true, onClose }: ItemEditorProp
       statuses={statuses}
       tags={tags}
       pendingTagLabels={activeEntry?.pendingTagLabels ?? EMPTY_PENDING_TAG_LABELS}
-      descriptionEditorSessionId={`${identity}:${activeEntry?.editorSessionId ?? 0}`}
-      editorAutofocus={Boolean(activeEntry?.autofocus && (!noteMode || explicitlyOpened))}
-      editorFocusNonce={noteMode ? activation : undefined}
-      editorRevealText={revealText}
-      onEditorRevealApplied={acknowledgeReveal}
       createCategoryPending={createCategoryPending}
       createStatusPending={createStatusPending}
       createTagPending={createTagPending}
@@ -109,6 +140,21 @@ export function ItemEditor({ allowSearchReveal = true, onClose }: ItemEditorProp
       onTagValuesChange={(values) => handleTagValuesChange(values, targetKey)}
       onAddItem={handleAddItem}
       onAddItemInCategory={handleAddItemInCategory}
-    />
+    >
+      {editors.map((entry) => {
+        const active = entry.key === targetKey
+        return (
+          <EntryText
+            key={entry.uid}
+            entry={entry}
+            active={active}
+            noteMode={noteMode}
+            autofocus={active && entry.autofocus && (!noteMode || explicitlyOpened)}
+            revealText={active ? revealText : null}
+            onRevealApplied={active ? acknowledgeReveal : undefined}
+          />
+        )
+      })}
+    </TextCaptureForm>
   )
 }
