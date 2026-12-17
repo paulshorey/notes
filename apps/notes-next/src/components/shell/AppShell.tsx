@@ -63,7 +63,7 @@ export function AppShell({ children }: { children: ReactNode }) {
     filingLabelFor,
     handleAddItemForCategory,
     handleAddItemForTag,
-    handleCancelEdit,
+    handleAddItem,
     handleCloseOpenItem,
     handleConfirmDeleteTag,
     handleCreateWorkspace,
@@ -348,7 +348,7 @@ export function AppShell({ children }: { children: ReactNode }) {
               aria-label="jot.new, add item"
               className={styles.newItemButton}
               onClick={() => {
-                handleCancelEdit()
+                handleAddItem()
                 closeIfDrawer()
               }}
             >

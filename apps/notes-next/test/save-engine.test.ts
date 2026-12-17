@@ -213,9 +213,6 @@ function setup(
       ring = opened.state
       engine.detachRemovedEntries(opened.removed)
     },
-    focus(key: string) {
-      ring = activate(ring, key, 10, { discardEmptyOutgoing: false })
-    },
     editEntry(key: string, description: string) {
       const entry = ring.openItems.find((item) => item.key === key)
       assert.ok(entry)
@@ -710,7 +707,7 @@ test("a cleared draft with an in-flight POST is not reused by + and its delayed 
   // User clears the draft while POST is in flight, focuses another card, then presses +.
   h.edit("")
   h.openExisting(original)
-  h.focus(h.active().key)
+  h.activateEntry(h.active().key)
   h.newDraft()
 
   const secondKey = h.active().key
@@ -864,7 +861,7 @@ test("flushing before a pending tag request completes awaits the tag, saves it, 
   incrementPendingTaxonomy(h.pendingTaxonomyByUid, card1.uid)
   incrementPendingTaxonomy(h.pendingTaxonomyByUid, card2.uid)
 
-  h.focus(card1.key)
+  h.activateEntry(card1.key)
   const closedKey = h.close()
   assert.ok(h.detachedSaves.has(closedKey), "closing with pending tag detaches card 1")
 
@@ -922,7 +919,7 @@ test("flushing before a pending tag request completes awaits the tag, saves it, 
   h.patchEntry(card2.key, { pendingTagLabels: ["urgent"] })
   incrementPendingTaxonomy(h.pendingTaxonomyByUid, card1.uid)
   incrementPendingTaxonomy(h.pendingTaxonomyByUid, card2.uid)
-  h.focus(card1.key)
+  h.activateEntry(card1.key)
   h.close()
 
   let resolveRetry!: (tagId: number | null) => void
@@ -1561,7 +1558,7 @@ test("a failed tag creation on an unrelated blank draft does not reject directWr
   unmarkItemDeletedByUser(original.id)
 })
 
-test("overlapping deletes on stacked cards deduplicate same-item DELETE and prevent late 404 PATCH from recreating the item", async () => {
+test("overlapping deletes on open items deduplicate same-item DELETE and prevent late 404 PATCH from recreating the item", async () => {
   const itemB: ItemRecord = {
     ...original,
     id: 18,
@@ -1938,7 +1935,7 @@ test("a missing tag pruned by Trash or deleted in another tab is dropped on PATC
   })
 
   // Close A while the tag response is still held.
-  h.focus(entryA.key)
+  h.activateEntry(entryA.key)
   h.close()
   assert.ok(h.detachedSaves.has(entryA.key))
 

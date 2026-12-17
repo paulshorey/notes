@@ -78,6 +78,8 @@ type State = OpenItemsState & {
    * changes nothing else.
    */
   openRequestCount: number
+  /** The pending autofocus request for an explicit open. */
+  pendingEditorFocus: { uid: string; activatedAt: number; view: ItemKindKey } | null
   /**
    * A hand-over waiting for the entry's pending edits to be saved under its outgoing
    * view. It completes after any successful save of that entry.
@@ -124,11 +126,7 @@ type Actions = {
     categoryLabel?: string
   }) => OpenItemEntry[]
   activateEntry: (key: OpenItemKey) => void
-  /**
-   * Focus an already-open entry in place (e.g. clicking into a stacked editor)
-   * without reordering, discarding empty drafts, or counting as an open request.
-   */
-  focusEntry: (key: OpenItemKey) => void
+  takeEditorFocusRequest: (uid: string, activatedAt: number, view: ItemKindKey) => boolean
   closeEntry: (key: OpenItemKey) => OpenItemEntry[]
   closeEntriesForItem: (itemId: ItemRef) => OpenItemEntry[]
   patchEntry: (
@@ -157,6 +155,7 @@ const defaultState: State = {
   activeViewAlwaysShowsEditor: true,
   beforeViewClaim: null,
   openRequestCount: 0,
+  pendingEditorFocus: null,
   pendingViewClaim: null,
 }
 
@@ -175,9 +174,21 @@ export const useItemsAppStore = create<ItemsAppStore>((set, get) => {
    * overwritten by a stale pre-hook snapshot of the ring.
    */
   const commitRingWithClaim = (ring: OpenItemsState, { opened = false } = {}) => {
+    const requested = opened ? getActiveEntry(ring) : null
     set({
       ...ring,
-      ...(opened ? { openRequestCount: get().openRequestCount + 1 } : {}),
+      ...(opened
+        ? {
+            openRequestCount: get().openRequestCount + 1,
+            pendingEditorFocus: requested
+              ? {
+                  uid: requested.uid,
+                  activatedAt: requested.lastActivatedAt,
+                  view: get().activeViewKind,
+                }
+              : null,
+          }
+        : {}),
     })
     const current = get()
     // Nothing is decided here, so a hand-over already waiting keeps waiting.
@@ -233,7 +244,11 @@ export const useItemsAppStore = create<ItemsAppStore>((set, get) => {
   },
   setBeforeViewClaim: (beforeViewClaim) => set({ beforeViewClaim }),
   setActiveView: (kind, alwaysShowsEditor) => {
-    set({ activeViewKind: kind, activeViewAlwaysShowsEditor: alwaysShowsEditor })
+    set((current) => ({
+      activeViewKind: kind,
+      activeViewAlwaysShowsEditor: alwaysShowsEditor,
+      pendingEditorFocus: current.activeViewKind === kind ? current.pendingEditorFocus : null,
+    }))
     if (alwaysShowsEditor) commitRingWithClaim(openItemsSlice(get()))
   },
   setResultsListVisible: (visible) => {
@@ -263,7 +278,6 @@ export const useItemsAppStore = create<ItemsAppStore>((set, get) => {
       openItemsSlice(get()),
       item,
       get().maxOpenItems,
-      { discardEmptyOutgoing: !get().activeViewAlwaysShowsEditor },
     )
     commitRingWithClaim(state, { opened: true })
     return removed
@@ -274,16 +288,16 @@ export const useItemsAppStore = create<ItemsAppStore>((set, get) => {
     return removed
   },
   activateEntry: (key) => {
-    const state = activateEntryIn(openItemsSlice(get()), key, get().maxOpenItems, {
-      discardEmptyOutgoing: !get().activeViewAlwaysShowsEditor,
-    })
+    const state = activateEntryIn(openItemsSlice(get()), key, get().maxOpenItems)
     commitRingWithClaim(state, { opened: true })
   },
-  focusEntry: (key) => {
-    const state = activateEntryIn(openItemsSlice(get()), key, get().maxOpenItems, {
-      discardEmptyOutgoing: false,
-    })
-    commitRingWithClaim(state)
+  takeEditorFocusRequest: (uid, activatedAt, view) => {
+    const request = get().pendingEditorFocus
+    if (request?.uid !== uid || request.activatedAt !== activatedAt || request.view !== view) {
+      return false
+    }
+    set({ pendingEditorFocus: null })
+    return true
   },
   closeEntry: (key) => {
     const prevOpenCount = get().openItems.length

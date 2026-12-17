@@ -59,31 +59,11 @@
   color: var(--g-color-text-hint, #666);
 }
 
-.autoHeight {
-  flex: 1 0 auto;
-  overflow: visible;
+.note {
   padding-inline: 0;
 }
 
-.autoHeight :global(.atomic-cm-editor) {
-  display: flex;
-  flex-direction: column;
-  height: auto;
-}
-
-.autoHeight :global(.atomic-cm-editor .cm-content) {
-  align-self: stretch;
-  min-height: 2lh;
-  padding-inline-start: 0.75rem;
-}
-
-.autoHeight :global(.cm-editor) {
-  flex: 1 0 auto;
-  height: auto;
-}
-
-.autoHeight :global(.cm-scroller) {
-  flex: 1 0 auto;
-  height: auto;
-  overflow: visible;
+.note :global(.atomic-cm-editor .cm-content) {
+  padding-block: 0;
+  padding-inline: 0.75rem 0.5rem;
 }

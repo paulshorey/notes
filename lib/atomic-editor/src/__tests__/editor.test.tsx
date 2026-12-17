@@ -72,6 +72,22 @@ describe('AtomicCodeMirrorEditor', () => {
     expect(outer.current).toBeNull();
   });
 
+  it('highlights a result without requesting a scroll when navigation is disabled', () => {
+    const scroll = vi.spyOn(EditorView, 'scrollIntoView');
+    const handle = createRef<AtomicCodeMirrorEditorHandle>();
+    const { host, root } = mount(
+      <AtomicCodeMirrorEditor editorHandleRef={handle} markdownSource="one two" />,
+    );
+    try {
+      act(() => handle.current?.revealText('two', { scroll: false }));
+      expect(host.querySelector('.cm-initialRevealMatch')?.textContent).toBe('two');
+      expect(scroll).not.toHaveBeenCalled();
+    } finally {
+      scroll.mockRestore();
+      act(() => root.unmount());
+    }
+  });
+
   it('requests one CodeMirror scroll for a match and clears it for a semantic-only result', async () => {
     const scroll = vi.spyOn(EditorView, 'scrollIntoView');
     const handle = createRef<AtomicCodeMirrorEditorHandle>();

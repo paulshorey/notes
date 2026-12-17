@@ -166,7 +166,8 @@ progressively — exact, whitespace-collapsed, individual lines, then
 truncated prefixes (140 and 80 chars) — so hits still resolve when
 the query came from an LLM-massaged snippet that doesn't match the
 source byte-for-byte. For post-mount reveals, call
-`editorHandle.revealText(query)` via the imperative handle.
+`editorHandle.revealText(query)` via the imperative handle. Use
+`editorHandle.revealText(query, { scroll: false })` to highlight in place.
 
 The fade highlight uses CSS variables
 `--atomic-editor-initial-reveal-bg` and
