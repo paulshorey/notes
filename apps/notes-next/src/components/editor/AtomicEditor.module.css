@@ -64,6 +64,6 @@
 }
 
 .note :global(.atomic-cm-editor .cm-content) {
+  padding-block: 0;
   padding-inline: 0.75rem 0.5rem;
-  padding-bottom: var(--note-toolbar-overlap);
 }

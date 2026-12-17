@@ -133,7 +133,8 @@ between views, so the session, the open-item ring, and pending saves carry acros
   form fills the editor column, with long text scrolling inside CodeMirror. The
   browser handles the keyboard, selection and caret visibility. Notes highlights
   search matches without moving the viewport. The note editor keeps a writable
-  final line outside the saved text and leaves room for its floating toolbar.
+  final line outside the saved text. The toolbar sits below the scrollable text,
+  with room for the caret on every visible line.
   The close button returns to the previous entry or starts a blank draft.
   Other entries stay available in Recent and continue saving in the background.
   Notes and Tasks both use native contenteditable input. The `task` view opens

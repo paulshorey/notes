@@ -199,6 +199,30 @@ test("a draft is created by the rule of the view it was opened in", () => {
   reset()
 })
 
+test("closing into a previous note leaves the last explicit editor focus request untouched", () => {
+  reset()
+  store().openExistingItem(item(1))
+  const first = store().openItems[0]!
+  store().openExistingItem(item(2))
+  const second = store().openItems[0]!
+  const requestCount = store().openRequestCount
+  const secondRequest = { uid: second.uid, activatedAt: second.lastActivatedAt }
+  assert.deepEqual(store().lastOpenRequest, secondRequest)
+
+  store().closeEntry(second.key)
+  assert.equal(store().activeKey, first.key)
+  assert.equal(store().openRequestCount, requestCount)
+  assert.deepEqual(store().lastOpenRequest, secondRequest)
+
+  store().activateEntry(first.key)
+  const reactivated = store().openItems[0]!
+  assert.deepEqual(store().lastOpenRequest, {
+    uid: first.uid,
+    activatedAt: reactivated.lastActivatedAt,
+  })
+  reset()
+})
+
 test("activateEntry commits the ring before beforeViewClaim so in-flight save state survives clearing and Recent switch", async () => {
   reset()
   const replies: (Response | Promise<Response>)[] = []

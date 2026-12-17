@@ -48,6 +48,11 @@ export function ItemEditor({ allowSearchReveal = true, onClose }: ItemEditorProp
   const targetKey = activeEntry?.key ?? null
   const targetUid = activeEntry?.uid
   const activation = activeEntry?.lastActivatedAt
+  const explicitlyOpened = useItemsAppStore(
+    (state) =>
+      state.lastOpenRequest?.uid === targetUid &&
+      state.lastOpenRequest?.activatedAt === activation,
+  )
   const revealText = allowSearchReveal ? (activeEntry?.revealText ?? null) : null
   const acknowledgeReveal = useCallback(() => {
     if (targetKey === null || revealText === null) return
@@ -88,7 +93,7 @@ export function ItemEditor({ allowSearchReveal = true, onClose }: ItemEditorProp
       tags={tags}
       pendingTagLabels={activeEntry?.pendingTagLabels ?? EMPTY_PENDING_TAG_LABELS}
       descriptionEditorSessionId={`${identity}:${activeEntry?.editorSessionId ?? 0}`}
-      editorAutofocus={activeEntry?.autofocus ?? false}
+      editorAutofocus={Boolean(activeEntry?.autofocus && (!noteMode || explicitlyOpened))}
       editorFocusNonce={noteMode ? activation : undefined}
       editorRevealText={revealText}
       onEditorRevealApplied={acknowledgeReveal}

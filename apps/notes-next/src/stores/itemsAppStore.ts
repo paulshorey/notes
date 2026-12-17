@@ -78,6 +78,8 @@ type State = OpenItemsState & {
    * changes nothing else.
    */
   openRequestCount: number
+  /** The activation that can explicitly focus the Notes editor. */
+  lastOpenRequest: { uid: string; activatedAt: number } | null
   /**
    * A hand-over waiting for the entry's pending edits to be saved under its outgoing
    * view. It completes after any successful save of that entry.
@@ -152,6 +154,7 @@ const defaultState: State = {
   activeViewAlwaysShowsEditor: true,
   beforeViewClaim: null,
   openRequestCount: 0,
+  lastOpenRequest: null,
   pendingViewClaim: null,
 }
 
@@ -170,9 +173,17 @@ export const useItemsAppStore = create<ItemsAppStore>((set, get) => {
    * overwritten by a stale pre-hook snapshot of the ring.
    */
   const commitRingWithClaim = (ring: OpenItemsState, { opened = false } = {}) => {
+    const requested = opened ? getActiveEntry(ring) : null
     set({
       ...ring,
-      ...(opened ? { openRequestCount: get().openRequestCount + 1 } : {}),
+      ...(opened
+        ? {
+            openRequestCount: get().openRequestCount + 1,
+            lastOpenRequest: requested
+              ? { uid: requested.uid, activatedAt: requested.lastActivatedAt }
+              : null,
+          }
+        : {}),
     })
     const current = get()
     // Nothing is decided here, so a hand-over already waiting keeps waiting.

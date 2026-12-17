@@ -44,10 +44,6 @@
   overflow: hidden;
 }
 
-.noteForm {
-  --note-toolbar-overlap: 28px;
-}
-
 .form:not(.noteForm):has(.formSideButton, .saveIndicator[data-status]) {
   --notes-editor-padding-end: calc(var(--notes-navigation-inset, 0.95rem) + 48px);
 }
@@ -72,11 +68,6 @@
   flex: 0 0 auto;
   justify-content: flex-end;
   gap: 8px;
-}
-
-.noteForm .formActions > :is(.saveIndicator[data-status], .formSideButton) {
-  position: relative;
-  top: 0.5rem;
 }
 
 .formSideButton {
@@ -137,17 +128,8 @@
 }
 
 .noteForm .formToolbar {
-  position: relative;
-  z-index: 1;
   flex-wrap: wrap;
-  margin-top: calc(-1 * var(--note-toolbar-overlap));
   padding-block: 0 4px;
-  pointer-events: none;
-}
-
-/* Only controls intercept clicks on the editor's trailing line. */
-.noteForm .formToolbar > * {
-  pointer-events: auto;
 }
 
 .categoryControls {
