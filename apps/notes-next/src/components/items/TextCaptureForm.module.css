@@ -147,8 +147,22 @@
 }
 
 .noteForm .formToolbar {
+  position: absolute;
+  bottom: 0;
+  right: 0;
+  z-index: 1;
+  width: fit-content;
+  max-width: calc(100% - 48px);
   flex-wrap: wrap;
+  border-start-start-radius: 14px;
+  background-color: var(--g-color-base-background);
   padding-block: 0 4px;
+  pointer-events: none;
+}
+
+/* The blank part of the bottom row belongs to the editor. */
+.noteForm .formToolbar > * {
+  pointer-events: auto;
 }
 
 .categoryControls {
