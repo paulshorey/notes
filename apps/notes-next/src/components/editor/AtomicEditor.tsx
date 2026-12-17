@@ -3,7 +3,7 @@
 import { AtomicCodeMirrorEditor, type AtomicCodeMirrorEditorHandle } from "@atomic-editor/editor"
 import "@atomic-editor/editor/styles.css"
 import { Prec } from "@codemirror/state"
-import { keymap, placeholder } from "@codemirror/view"
+import { EditorView, keymap, placeholder } from "@codemirror/view"
 import React from "react"
 import { noteDocument, noteText, trailingLine } from "./extensions/trailingLine"
 import styles from "./AtomicEditor.module.css"
@@ -68,7 +68,13 @@ export const AtomicEditor = React.forwardRef<AtomicEditorHandle, AtomicEditorPro
       ]
 
       if (noteMode) {
-        next.push(trailingLine)
+        // Tell CodeMirror how much space the controls cover during its normal edits.
+        next.push(
+          trailingLine,
+          EditorView.scrollMargins.of((view) => ({
+            bottom: view.documentPadding.bottom + view.defaultLineHeight,
+          })),
+        )
       }
 
       if (placeholderText) {

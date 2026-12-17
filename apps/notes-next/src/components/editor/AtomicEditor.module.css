@@ -64,6 +64,6 @@
 }
 
 .note :global(.atomic-cm-editor .cm-content) {
-  padding-block: 0;
+  padding-block: 0 max(4px, calc(var(--notes-toolbar-height, 32px) - 1lh));
   padding-inline: 0.75rem 0.5rem;
 }

@@ -137,8 +137,10 @@ between views, so the session, the open-item ring, and pending saves carry acros
   and caret visibility. An explicit open or add can focus the editor once in the
   requesting view. A text refresh or passive view change leaves focus alone. Notes highlights
   search matches without moving the viewport. The note editor keeps a writable
-  final line outside the saved text. The toolbar sits below the scrollable text,
-  with room for the caret on every visible line.
+  final line outside the saved text. The toolbar floats at the bottom right.
+  Only its controls intercept taps. The final line shares the toolbar's top row,
+  and padding accounts for any additional rows. CodeMirror uses the space
+  occupied by the controls as a bottom margin during normal edits.
   The close button returns to the previous entry or starts a blank draft.
   Other entries stay available in Recent and continue saving in the background.
   Notes and Tasks both use native contenteditable input. The `task` view opens

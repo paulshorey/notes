@@ -112,13 +112,38 @@ export function TextCaptureForm({
         </div>
 
         <div className={styles.editors}>{children}</div>
-        <TextCaptureToolbar key={entryUid} {...toolbar} />
+        <TextCaptureToolbar key={entryUid} noteMode={noteMode} {...toolbar} />
       </form>
     </section>
   )
 }
 
+// Keep the final blank line beside the controls even when the toolbar wraps.
+function measureNoteToolbar(toolbar: HTMLDivElement) {
+  // Hidden editors keep their own bottom padding and scroll position.
+  const editor = toolbar
+    .closest("form")
+    ?.querySelector<HTMLElement>(`.${styles.editors} > :not([inert])`)
+  if (!editor) return
+  let frame = 0
+  const observer = new ResizeObserver(([entry]) => {
+    cancelAnimationFrame(frame)
+    const height = entry?.borderBoxSize[0]?.blockSize
+    if (!height) return
+    // Let resize notifications finish before changing the editor's layout.
+    frame = requestAnimationFrame(() => {
+      editor.style.setProperty("--notes-toolbar-height", `${height}px`)
+    })
+  })
+  observer.observe(toolbar, { box: "border-box" })
+  return () => {
+    observer.disconnect()
+    cancelAnimationFrame(frame)
+  }
+}
+
 function TextCaptureToolbar({
+  noteMode,
   form,
   setForm,
   editingItemId,
@@ -140,7 +165,7 @@ function TextCaptureToolbar({
   onAddItem,
   onAddItemInCategory,
   prominent = NOTE_PARTS,
-}: ToolbarProps) {
+}: ToolbarProps & { noteMode: boolean }) {
   const moreTriggerRef = useRef<HTMLButtonElement | null>(null)
   const [morePickerOpen, setMorePickerOpen] = useState(false)
   const [toolbarTagPickerOpen, setToolbarTagPickerOpen] = useState(false)
@@ -180,7 +205,7 @@ function TextCaptureToolbar({
     setForm((current) => ({ ...current, ...patch(current) }))
 
   return (
-    <div className={styles.formToolbar}>
+    <div ref={noteMode ? measureNoteToolbar : undefined} className={styles.formToolbar}>
       <div className={styles.categoryControls}>
         <button
           type="button"

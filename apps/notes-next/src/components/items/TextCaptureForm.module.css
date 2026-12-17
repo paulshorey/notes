@@ -147,8 +147,24 @@
 }
 
 .noteForm .formToolbar {
+  position: absolute;
+  bottom: 0;
+  right: 0;
+  z-index: 1;
+  width: fit-content;
+  max-width: calc(100% - 48px);
   flex-wrap: wrap;
+  gap: 0;
   padding-block: 0 4px;
+  pointer-events: none;
+}
+
+/* Back the controls with a continuous surface per row, leaving empty row space open. */
+.noteForm .formToolbar > * {
+  border-inline: 3px solid transparent;
+  border-radius: 0;
+  background-color: var(--g-color-base-background);
+  pointer-events: auto;
 }
 
 .categoryControls {
